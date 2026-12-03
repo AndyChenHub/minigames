@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Minigames iOS — Install &amp; Auto-Update from GitHub</title>
+  <meta name="theme-color" content="#0F1221" />
+  <style>
+    :root {
+      --bg1: #0E1120;
+      --bg2: #070810;
+      --card: rgba(255, 255, 255, 0.06);
+      --border: rgba(255, 255, 255, 0.12);
+      --gold1: #FFDA44;
+      --gold2: #FF9428;
+      --mint: #38E08F;
+      --sky: #47ADFF;
+      --coral: #FF5C3D;
+      --text: #FFFFFF;
+      --muted: rgba(255, 255, 255, 0.68);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Rounded", "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+      background: radial-gradient(circle at top center, #251B12 0%, var(--bg1) 38%, var(--bg2) 100%);
+      display: flex;
+      justify-content: center;
+      padding: 28px 18px 48px;
+    }
+    .wrap {
+      width: 100%;
+      max-width: 520px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .hero {
+      background: var(--card);
+      border: 1px solid rgba(255, 218, 68, 0.35);
+      border-radius: 26px;
+      padding: 26px 22px;
+      text-align: center;
+      backdrop-filter: blur(18px);
+    }
+    .icon {
+      width: 104px;
+      height: 104px;
+      border-radius: 24px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+      border: 2px solid rgba(255, 218, 68, 0.55);
+    }
+    h1 {
+      margin: 14px 0 4px;
+      font-size: 30px;
+      letter-spacing: 1px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(255, 218, 68, 0.16);
+      color: var(--gold1);
+      font-weight: 800;
+      font-size: 13px;
+      margin-bottom: 10px;
+    }
+    .sub {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+    .section-label {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 1.4px;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      text-decoration: none;
+      padding: 14px 16px;
+      border-radius: 15px;
+      font-weight: 800;
+      font-size: 15px;
+      transition: transform 0.12s ease;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--gold1), var(--gold2));
+      color: #160A02;
+    }
+    .btn-secondary {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .btn small {
+      display: block;
+      font-weight: 600;
+      font-size: 12px;
+      opacity: 0.78;
+      margin-top: 2px;
+    }
+    .pill {
+      font-size: 11px;
+      font-weight: 900;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.2);
+      white-space: nowrap;
+    }
+    .url-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      padding: 11px 12px;
+      border-radius: 12px;
+      background: rgba(0, 0, 0, 0.42);
+      border: 1px solid var(--border);
+      color: var(--gold1);
+      word-break: break-all;
+      cursor: pointer;
+    }
+    .notes {
+      font-size: 14px;
+      line-height: 1.55;
+      color: rgba(255, 255, 255, 0.88);
+    }
+    footer {
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    footer a { color: var(--gold1); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section class="hero">
+      <img class="icon" src="./icon.png" alt="Minigames App Icon" />
+      <h1>MINIGAMES</h1>
+      <div class="badge">v1.0.0 • iOS 17+ • GitHub Release .IPA</div>
+      <p class="sub">Zero-latency local P2P party minigames featuring <strong>WANTED!</strong> with automatic Apple Vision custom face cropping.</p>
+    </section>
+
+    <section class="card">
+      <div class="section-label">1-Tap Install &amp; GitHub Auto-Updates</div>
+
+      <a class="btn btn-primary" href="sidestore://source?url=https%3A%2F%2Fandychenhub.github.io%2Fminigames%2Fsource.json">
+        <div>
+          Add to SideStore
+          <small>Recommended • Wireless auto-updates straight from GitHub</small>
+        </div>
+        <span class="pill">OPEN</span>
+      </a>
+
+      <a class="btn btn-secondary" href="altstore://source?url=https%3A%2F%2Fandychenhub.github.io%2Fminigames%2Fsource.json">
+        <div>
+          Add to AltStore
+          <small>Subscribes to source.json for automatic release updates</small>
+        </div>
+        <span class="pill" style="background: rgba(56,224,143,0.2); color: var(--mint);">ALTSTORE</span>
+      </a>
+
+      <a class="btn btn-secondary" href="apple-magnifier://install?url=https%3A%2F%2Fgithub.com%2FAndyChenHub%2Fminigames%2Freleases%2Flatest%2Fdownload%2FMinigames-latest.ipa">
+        <div>
+          Install via TrollStore
+          <small>Direct permanent install straight from GitHub Release</small>
+        </div>
+        <span class="pill" style="background: rgba(255,92,61,0.2); color: var(--coral);">TROLLSTORE</span>
+      </a>
+
+      <a class="btn btn-secondary" href="https://github.com/AndyChenHub/minigames/releases/latest/download/Minigames-latest.ipa">
+        <div>
+          Download Latest .IPA
+          <small>For LiveContainer, Sideloadly, or manual signing</small>
+        </div>
+        <span class="pill" style="background: rgba(71,173,255,0.2); color: var(--sky);">.IPA</span>
+      </a>
+    </section>
+
+    <section class="card">
+      <div class="section-label">Source Feed URL (Tap to Copy)</div>
+      <div class="url-box" id="srcUrl" onclick="copySrc()">https://andychenhub.github.io/minigames/source.json</div>
+    </section>
+
+    <section class="card">
+      <div class="section-label">Release Notes — v1.0.0</div>
+      <div class="notes">Initial release with Wanted! custom-face multiplayer arcade.</div>
+    </section>
+
+    <footer>
+      Built automatically by GitHub Actions • <a href="https://github.com/AndyChenHub/minigames/releases">All GitHub Releases</a>
+    </footer>
+  </main>
+
+  <script>
+    function copySrc() {
+      const el = document.getElementById('srcUrl');
+      const txt = el.textContent.trim();
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(txt).then(() => {
+          const orig = txt;
+          el.textContent = 'Copied! Paste into SideStore or AltStore Sources.';
+          setTimeout(() => { el.textContent = orig; }, 2000);
+        });
+      }
+    }
+  </script>
+</body>
+</html>

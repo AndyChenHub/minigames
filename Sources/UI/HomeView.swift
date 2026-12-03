@@ -1,0 +1,357 @@
+import SwiftUI
+
+/// Main Minigames Hub screen with GitHub auto-update indicator, Custom Face Studio access,
+/// and Solo / Local P2P Multiplayer launching for Wanted! (and future minigames).
+public struct HomeView: View {
+    @ObservedObject var appState: AppState
+    @ObservedObject var faceStore: FaceStore
+    @ObservedObject var updater: GitHubUpdater
+    @ObservedObject var p2p: P2PMultiplayerSession
+
+    @State private var showFaceStudio = false
+    @State private var showUpdater = false
+    @State private var soundOn = true
+
+    public init(
+        appState: AppState,
+        faceStore: FaceStore,
+        updater: GitHubUpdater,
+        p2p: P2PMultiplayerSession
+    ) {
+        self.appState = appState
+        self.faceStore = faceStore
+        self.updater = updater
+        self.p2p = p2p
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ZStack {
+                ArcadeTheme.backgroundGradient.ignoresSafeArea()
+
+                ScrollView {
+                    VStack(spacing: 20) {
+                        topHeaderBar
+
+                        if updater.isUpdateAvailable, let latest = updater.latestRelease {
+                            updateAvailableBanner(version: latest.version)
+                        }
+
+                        featuredWantedCard
+
+                        customFacesQuickCard
+
+                        architectureReadyCard
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 12)
+                    .padding(.bottom, 34)
+                }
+            }
+            .sheet(isPresented: $showFaceStudio) {
+                FaceStudioView(faceStore: faceStore)
+            }
+            .sheet(isPresented: $appState.isShowingLobby, onDismiss: {
+                appState.handleLobbySheetDismissed()
+            }) {
+                LobbyView(appState: appState, p2p: p2p, faceStore: faceStore)
+            }
+            .sheet(isPresented: $showUpdater) {
+                UpdateSheetView(updater: updater)
+            }
+            .fullScreenCover(isPresented: $appState.isShowingWantedGame) {
+                WantedGameView(viewModel: appState.wantedViewModel) {
+                    appState.dismissGame()
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .onAppear {
+            soundOn = ArcadeFeedback.shared.soundEnabled
+        }
+    }
+
+    // MARK: - Top Brand & Controls Bar
+
+    private var topHeaderBar: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("MINIGAMES")
+                    .font(.system(size: 26, weight: .black, design: .rounded))
+                    .tracking(1.0)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [.white, ArcadeTheme.gold],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                Text("Zero-Lag Local Party Arcade")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .foregroundStyle(.white.opacity(0.62))
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("home.titleBlock")
+
+            Spacer(minLength: 6)
+
+            Button {
+                soundOn.toggle()
+                ArcadeFeedback.shared.soundEnabled = soundOn
+                if soundOn { ArcadeFeedback.shared.playButtonTap() }
+            } label: {
+                Image(systemName: soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(ArcadeTheme.cardSurface, in: Circle())
+                    .overlay(Circle().stroke(ArcadeTheme.cardBorder, lineWidth: 1))
+            }
+            .accessibilityIdentifier("home.soundButton")
+
+            Button {
+                showUpdater = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: updater.isUpdateAvailable ? "arrow.down.circle.fill" : "arrow.triangle.2.circlepath")
+                        .font(.system(size: 13, weight: .bold))
+                    Text("v\(updater.installedVersion)")
+                        .font(.system(size: 12, weight: .black, design: .monospaced))
+                        .lineLimit(1)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(updater.isUpdateAvailable ? .black : .white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    updater.isUpdateAvailable ? AnyShapeStyle(ArcadeTheme.gold) : AnyShapeStyle(ArcadeTheme.cardSurface),
+                    in: Capsule()
+                )
+                .overlay(Capsule().stroke(ArcadeTheme.cardBorder, lineWidth: 1))
+            }
+            .accessibilityIdentifier("home.updateButton")
+        }
+    }
+
+    private func updateAvailableBanner(version: String) -> some View {
+        Button {
+            showUpdater = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 18, weight: .black))
+                    .foregroundStyle(.black)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("New GitHub Build v\(version) Ready!")
+                        .font(.system(size: 14, weight: .black, design: .rounded))
+                        .foregroundStyle(.black)
+                    Text("Tap to update straight from GitHub")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(.black.opacity(0.75))
+                }
+                Spacer()
+                Image(systemName: "arrow.up.right.circle.fill")
+                    .font(.system(size: 20))
+                    .foregroundStyle(.black)
+            }
+            .padding(14)
+            .background(ArcadeTheme.goldButtonGradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+    }
+
+    // MARK: - Featured WANTED! Minigame Card
+
+    private var featuredWantedCard: some View {
+        VStack(spacing: 16) {
+            // Classic Wanted Poster Showcase Banner
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.98, green: 0.74, blue: 0.22),
+                        Color(red: 0.88, green: 0.44, blue: 0.14)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                VStack(spacing: 10) {
+                    HStack {
+                        Text("★ MINIGAME #1 ★")
+                            .font(.system(size: 11, weight: .black, design: .rounded))
+                            .tracking(1.8)
+                            .foregroundStyle(Color(red: 0.20, green: 0.08, blue: 0.02))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.35), in: Capsule())
+                        Spacer()
+                        Label("1–8 Players", systemImage: "person.2.fill")
+                            .font(.system(size: 11, weight: .black, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.35), in: Capsule())
+                    }
+
+                    Text("WANTED!")
+                        .font(.system(size: 40, weight: .black, design: .rounded))
+                        .tracking(2)
+                        .foregroundStyle(Color(red: 0.14, green: 0.05, blue: 0.01))
+
+                    // Cleanly spaced non-overlapping preview of active faces
+                    HStack(spacing: 8) {
+                        ForEach(Array(faceStore.activeLocalDeck.prefix(5))) { face in
+                            Image(uiImage: faceStore.image(for: face))
+                                .resizable()
+                                .interpolation(.high)
+                                .scaledToFit()
+                                .frame(width: 46, height: 46)
+                                .padding(4)
+                                .background(Color.black.opacity(0.88), in: Circle())
+                                .overlay(Circle().stroke(Color(red: 0.24, green: 0.10, blue: 0.02), lineWidth: 2))
+                                .shadow(color: .black.opacity(0.30), radius: 4, y: 2)
+                        }
+                    }
+
+                    Text("Spot the wanted face in moving, spinning & blackout crowds. Fastest tap wins big speed points!")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color(red: 0.16, green: 0.07, blue: 0.01).opacity(0.88))
+                        .multilineTextAlignment(.center)
+                }
+                .padding(18)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+
+            // Primary Play Actions
+            VStack(spacing: 10) {
+                Button {
+                    ArcadeFeedback.shared.playButtonTap()
+                    appState.launchSoloWanted()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "play.fill")
+                        Text("Play Solo Arcade")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        Spacer()
+                        if appState.wantedViewModel.soloHighScore > 0 {
+                            Text("HI \(appState.wantedViewModel.soloHighScore)")
+                                .font(.system(size: 12, weight: .black, design: .monospaced))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.black.opacity(0.22), in: Capsule())
+                        }
+                    }
+                    .font(.system(size: 17, weight: .black, design: .rounded))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 15)
+                    .background(ArcadeTheme.goldButtonGradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .accessibilityIdentifier("home.soloButton")
+
+                Button {
+                    ArcadeFeedback.shared.playButtonTap()
+                    appState.isShowingLobby = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "wifi")
+                        Text("Multiplayer Race (Host / Join)")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                        Spacer()
+                        Text("P2P")
+                            .font(.system(size: 11, weight: .black, design: .monospaced))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(ArcadeTheme.mint, in: Capsule())
+                    }
+                    .font(.system(size: 16, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 15)
+                    .background(Color.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(ArcadeTheme.mint.opacity(0.45), lineWidth: 1.5))
+                }
+                .accessibilityIdentifier("home.multiplayerButton")
+            }
+        }
+        .padding(16)
+        .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26).stroke(ArcadeTheme.cardBorder, lineWidth: 1))
+    }
+
+    // MARK: - Custom Face Studio Quick Entry
+
+    private var customFacesQuickCard: some View {
+        Button {
+            ArcadeFeedback.shared.playButtonTap()
+            showFaceStudio = true
+        } label: {
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(ArcadeTheme.coral.opacity(0.20))
+                        .frame(width: 54, height: 54)
+                    Image(systemName: "face.smiling.inverse")
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundStyle(ArcadeTheme.coral)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Custom Faces Studio")
+                        .font(.system(size: 17, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                    let customCount = faceStore.customFaces.filter(\.isEnabled).count
+                    Text(
+                        customCount >= 2
+                            ? "\(customCount) auto-cropped faces active in Wanted!"
+                            : "Upload photos — Vision auto-crops & matches face sizes"
+                    )
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .multilineTextAlignment(.leading)
+                }
+
+                Spacer()
+
+                Image(systemName: "plus.circle.fill")
+                    .font(.system(size: 24))
+                    .foregroundStyle(ArcadeTheme.gold)
+            }
+            .padding(16)
+            .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(ArcadeTheme.coral.opacity(0.35), lineWidth: 1.5))
+        }
+        .accessibilityIdentifier("home.faceStudioButton")
+    }
+
+    // MARK: - Future Minigames Platform Card
+
+    private var architectureReadyCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "square.grid.2x2.fill")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(ArcadeTheme.sky)
+                .frame(width: 42, height: 42)
+                .background(ArcadeTheme.sky.opacity(0.16), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("More Minigames Ready to Drop In")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("Push new games to GitHub and update right from inside the app.")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+            Spacer()
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
+    }
+}
