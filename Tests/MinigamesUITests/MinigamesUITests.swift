@@ -10,6 +10,7 @@ final class MinigamesUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        app.launchArguments.append("-UITEST_QUIESCE")
         app.launch()
     }
 

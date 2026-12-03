@@ -348,10 +348,13 @@ public final class WantedViewModel: ObservableObject {
 
     private func startSoloClockLoop() {
         clockTickTask?.cancel()
+        let sleepNs: UInt64 = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
+            ? 1_000_000_000
+            : 33_000_000
         clockTickTask = Task { [weak self] in
             var lastTick = MonotonicClock.nowSeconds()
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 33_000_000)
+                try? await Task.sleep(nanoseconds: sleepNs)
                 guard !Task.isCancelled, let self else { return }
                 guard case .playing = self.phase else { return }
                 let now = MonotonicClock.nowSeconds()

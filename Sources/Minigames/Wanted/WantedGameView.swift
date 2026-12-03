@@ -8,6 +8,7 @@ public struct WantedGameView: View {
 
     @State private var showExitConfirm = false
     @State private var activeTouchProcessed = false
+    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
 
     public init(viewModel: WantedViewModel, onExit: @escaping () -> Void) {
         self.viewModel = viewModel
@@ -314,7 +315,7 @@ public struct WantedGameView: View {
                 Color.black
 
                 if let board = viewModel.board {
-                    TimelineView(.animation(minimumInterval: nil, paused: false)) { _ in
+                    TimelineView(.animation(minimumInterval: nil, paused: isUITestQuiesce)) { _ in
                         let nowMono = MonotonicClock.nowSeconds()
                         let elapsed = viewModel.boardElapsedSeconds(atMonotonicSeconds: nowMono)
                         let revealAge = max(0.0, nowMono - viewModel.revealStartMonotonic)

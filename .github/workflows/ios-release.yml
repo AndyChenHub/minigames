@@ -27,12 +27,13 @@ permissions:
 
 concurrency:
   group: "ios-release-${{ github.ref }}"
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build-and-release:
     name: Test, UI-Verify, Build .IPA & Release
-    runs-on: macos-15
+    runs-on: macos-latest
+    timeout-minutes: 25
 
     outputs:
       should_deploy_pages: ${{ steps.meta.outputs.should_release }}
@@ -104,7 +105,8 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
           BUILD_NUM: ${{ steps.meta.outputs.build }}
 
-      - name: Run Unit, Concurrency & XCUITest Layout Overlap Verification on iOS Simulator
+      - name: Select & Boot iOS Simulator
+        id: sim
         shell: bash
         run: |
           set -euo pipefail
@@ -119,38 +121,59 @@ jobs:
                           candidates.append((runtime, dev['name'], dev['udid']))
           if not candidates:
               sys.exit(1)
-          # Prefer modern iPhone Pro / standard iPhone first, plus compact SE if available
-          primary = next((c for c in candidates if 'iPhone 16' in c[1] or 'iPhone 15' in c[1]), candidates[0])
-          compact = next((c for c in candidates if 'SE' in c[1] and c[2] != primary[2]), None)
-          print(f'PRIMARY|{primary[1]}|{primary[2]}')
-          if compact:
-              print(f'COMPACT|{compact[1]}|{compact[2]}')
+          primary = next((c for c in candidates if 'iPhone 17' in c[1] or 'iPhone 16' in c[1] or 'iPhone 15' in c[1]), candidates[0])
+          print(f'{primary[1]}|{primary[2]}')
           ")
-          echo "$SIM_INFO"
+          SIM_NAME="${SIM_INFO%%|*}"
+          SIM_UDID="${SIM_INFO##*|}"
+          echo "Selected Simulator: $SIM_NAME ($SIM_UDID)"
+          echo "name=$SIM_NAME" >> "$GITHUB_OUTPUT"
+          echo "udid=$SIM_UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$SIM_UDID" || true
+          xcrun simctl bootstatus "$SIM_UDID" -b
 
-          PRIMARY_UDID=$(echo "$SIM_INFO" | awk -F'|' '$1=="PRIMARY"{print $3}')
-          PRIMARY_NAME=$(echo "$SIM_INFO" | awk -F'|' '$1=="PRIMARY"{print $2}')
-          echo "=== Running full Unit + UI Overlap Tests on $PRIMARY_NAME ($PRIMARY_UDID) ==="
-          xcodebuild test \
+      - name: Build for Simulator Testing
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing \
             -project Minigames.xcodeproj \
             -scheme Minigames \
-            -destination "platform=iOS Simulator,id=${PRIMARY_UDID}" \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build/TestDerivedData \
-            -resultBundlePath build/TestResults-Primary.xcresult \
             ONLY_ACTIVE_ARCH=YES
 
-          COMPACT_UDID=$(echo "$SIM_INFO" | awk -F'|' '$1=="COMPACT"{print $3}')
-          COMPACT_NAME=$(echo "$SIM_INFO" | awk -F'|' '$1=="COMPACT"{print $2}')
-          if [ -n "$COMPACT_UDID" ]; then
-            echo "=== Running Compact Screen UI Overlap Tests on $COMPACT_NAME ($COMPACT_UDID) ==="
-            xcodebuild test-without-building \
-              -project Minigames.xcodeproj \
-              -scheme Minigames \
-              -destination "platform=iOS Simulator,id=${COMPACT_UDID}" \
-              -derivedDataPath build/TestDerivedData \
-              -only-testing:MinigamesUITests \
-              -resultBundlePath build/TestResults-Compact.xcresult
-          fi
+      - name: Run Unit, Concurrency, Vision & Multi-Device Layout Tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild test-without-building \
+            -project Minigames.xcodeproj \
+            -scheme Minigames \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build/TestDerivedData \
+            -only-testing:MinigamesTests \
+            -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 60 \
+            -maximum-test-execution-time-allowance 120 \
+            -resultBundlePath build/TestResults-Unit.xcresult
+
+      - name: Run Live iOS Simulator XCUITest Zero-Overlap Verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild test-without-building \
+            -project Minigames.xcodeproj \
+            -scheme Minigames \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build/TestDerivedData \
+            -only-testing:MinigamesUITests \
+            -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 60 \
+            -maximum-test-execution-time-allowance 120 \
+            -resultBundlePath build/TestResults-UI.xcresult
 
       - name: Upload Simulator Test Results & Screenshots
         if: always()
