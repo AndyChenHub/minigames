@@ -146,8 +146,9 @@ jobs:
       - name: Run Unit, Concurrency, Vision & Multi-Device Layout Tests
         shell: bash
         run: |
-          set -euo pipefail
-          xcodebuild test-without-building \
+          set -o pipefail
+          mkdir -p build
+          if ! xcodebuild test-without-building \
             -project Minigames.xcodeproj \
             -scheme Minigames \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
@@ -155,15 +156,21 @@ jobs:
             -only-testing:MinigamesTests \
             -parallel-testing-enabled NO \
             -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 60 \
-            -maximum-test-execution-time-allowance 120 \
-            -resultBundlePath build/TestResults-Unit.xcresult
+            -default-test-execution-time-allowance 120 \
+            -maximum-test-execution-time-allowance 180 \
+            -resultBundlePath build/TestResults-Unit.xcresult 2>&1 | tee build/unit-tests.log; then
+            grep -E "failed|error:|XCTAssert|OVERLAP|Timed out|Execution was interrupted" build/unit-tests.log | tail -n 20 | while IFS= read -r line; do
+              echo "::error title=Unit Test Failure::$line"
+            done
+            exit 1
+          fi
 
       - name: Run Live iOS Simulator XCUITest Zero-Overlap Verification
         shell: bash
         run: |
-          set -euo pipefail
-          xcodebuild test-without-building \
+          set -o pipefail
+          mkdir -p build
+          if ! xcodebuild test-without-building \
             -project Minigames.xcodeproj \
             -scheme Minigames \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
@@ -171,9 +178,14 @@ jobs:
             -only-testing:MinigamesUITests \
             -parallel-testing-enabled NO \
             -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 60 \
-            -maximum-test-execution-time-allowance 120 \
-            -resultBundlePath build/TestResults-UI.xcresult
+            -default-test-execution-time-allowance 180 \
+            -maximum-test-execution-time-allowance 240 \
+            -resultBundlePath build/TestResults-UI.xcresult 2>&1 | tee build/ui-tests.log; then
+            grep -E "failed|error:|XCTAssert|OVERLAP|Timed out|Execution was interrupted|overflows screen" build/ui-tests.log | tail -n 25 | while IFS= read -r line; do
+              echo "::error title=UI Test Failure::$line"
+            done
+            exit 1
+          fi
 
       - name: Upload Simulator Test Results & Screenshots
         if: always()

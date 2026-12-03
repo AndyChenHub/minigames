@@ -187,7 +187,9 @@ public struct UpdateSheetView: View {
         }
         .preferredColorScheme(.dark)
         .task {
-            await updater.checkForUpdates(silent: true)
+            if !ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE") {
+                await updater.checkForUpdates(silent: true)
+            }
         }
     }
 

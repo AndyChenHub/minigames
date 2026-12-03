@@ -107,6 +107,9 @@ final class MinigamesUITests: XCTestCase {
         let roomCodeText = app.staticTexts["lobby.roomCodeText"]
         let leaveRoomBtn = app.buttons["lobby.leaveRoomButton"]
         let startMatchBtn = app.buttons["lobby.startMatchButton"]
+        if !roomCodeText.waitForExistence(timeout: 3) {
+            dismissSystemPermissionAlertIfPresent()
+        }
         XCTAssertTrue(roomCodeText.waitForExistence(timeout: 6), "Room code should appear when hosting")
         XCTAssertEqual(roomCodeText.label.count, 4, "Room code should be 4 characters")
 
