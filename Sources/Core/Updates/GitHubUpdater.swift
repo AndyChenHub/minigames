@@ -74,11 +74,11 @@ public final class GitHubUpdater: ObservableObject {
     public let installedBuild: Int
 
     public var sourceJSONURL: URL {
-        URL(string: "\(pagesBaseURLString)/source.json")!
+        URL(string: "https://raw.githubusercontent.com/\(repoSlug)/main/docs/source.json")!
     }
 
     public var installPortalURL: URL {
-        URL(string: pagesBaseURLString)!
+        repoReleasesURL
     }
 
     public var repoReleasesURL: URL {

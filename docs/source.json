@@ -3,11 +3,11 @@
   "identifier": "com.andychenhub.minigames.source",
   "subtitle": "Zero-latency P2P iOS party minigames with Wanted! custom face cropping",
   "description": "Official automated release feed for Minigames. Add this source once in SideStore or AltStore to receive updates straight from GitHub.",
-  "iconURL": "https://andychenhub.github.io/minigames/icon.png",
-  "headerURL": "https://andychenhub.github.io/minigames/icon.png",
+  "iconURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/icon.png",
+  "headerURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/icon.png",
   "website": "https://github.com/AndyChenHub/minigames",
   "tintColor": "#FFC138",
-  "sourceURL": "https://andychenhub.github.io/minigames/source.json",
+  "sourceURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/source.json",
   "featuredApps": [
     "com.andychenhub.minigames"
   ],
@@ -18,22 +18,22 @@
       "developerName": "AndyChenHub",
       "subtitle": "Wanted! Custom Face Party Arcade",
       "localizedDescription": "Local zero-latency multiplayer party minigames built natively for iOS.\n\n\u2022 WANTED! \u2014 Classic DS-inspired find-the-face arcade with 10+ escalating levels, moving lanes, bouncing crowds, spinning vortexes, and Blackout spotlights.\n\u2022 Custom Face Studio \u2014 Upload photos and Apple Vision automatically crops, straightens, cuts out, and matches every face to identical size.\n\u2022 Direct P2P Wi-Fi / Bluetooth Multiplayer \u2014 Synchronized monotonic clocks & atomic race-free scoring.",
-      "iconURL": "https://andychenhub.github.io/minigames/icon.png",
+      "iconURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/icon.png",
       "tintColor": "#FFC138",
       "category": "games",
-      "version": "1.0.0",
-      "versionDate": "2026-12-03T05:44:14Z",
-      "versionDescription": "Initial release with Wanted! custom-face multiplayer arcade.",
-      "downloadURL": "https://github.com/AndyChenHub/minigames/releases/latest/download/Minigames-latest.ipa",
-      "size": 0,
+      "version": "1.0.4",
+      "versionDate": "2026-12-03T22:52:48Z",
+      "versionDescription": "Minigames iOS v1.0.4 featuring Wanted! custom Vision face studio and zero-latency P2P multiplayer.",
+      "downloadURL": "https://github.com/AndyChenHub/minigames/releases/download/v1.0.4/Minigames-1.0.4.ipa",
+      "size": 1231045,
       "versions": [
         {
-          "version": "1.0.0",
-          "buildVersion": "1",
-          "date": "2026-12-03T05:44:14Z",
-          "localizedDescription": "Initial release with Wanted! custom-face multiplayer arcade.",
-          "downloadURL": "https://github.com/AndyChenHub/minigames/releases/latest/download/Minigames-latest.ipa",
-          "size": 0,
+          "version": "1.0.4",
+          "buildVersion": "4",
+          "date": "2026-12-03T22:52:48Z",
+          "localizedDescription": "Minigames iOS v1.0.4 featuring Wanted! custom Vision face studio and zero-latency P2P multiplayer.",
+          "downloadURL": "https://github.com/AndyChenHub/minigames/releases/download/v1.0.4/Minigames-1.0.4.ipa",
+          "size": 1231045,
           "minOSVersion": "17.0"
         }
       ],
@@ -49,10 +49,10 @@
   ],
   "news": [
     {
-      "title": "Minigames v1.0.0 Live",
-      "identifier": "release-1.0.0",
+      "title": "Minigames v1.0.4 Live",
+      "identifier": "release-1.0.4",
       "caption": "Auto-built and deployed straight from GitHub Actions.",
-      "date": "2026-12-03T05:44:14Z",
+      "date": "2026-12-03T22:52:48Z",
       "tintColor": "#FFC138",
       "appID": "com.andychenhub.minigames",
       "notify": true

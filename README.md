@@ -46,10 +46,11 @@ Every push to `main` runs [`.github/workflows/ios-release.yml`](.github/workflow
 2. On GitHub, open **Settings → Pages** and set **Source** to **GitHub Actions**.
 3. Wait ~3–4 minutes for the first workflow run in the **Actions** tab to finish green.
 
-### Installing & Updating Straight from GitHub on iPhone
-- **Install Portal**: `https://andychenhub.github.io/minigames/`
-- **SideStore / AltStore Source URL**: `https://andychenhub.github.io/minigames/source.json`
-- **In-App Updater**: Tap the version pill (`v1.0.x`) at the top-right of the Home screen anytime. The app checks both `source.json` and the GitHub Releases API, displays the latest changelog, and gives 1-tap buttons to update via **SideStore**, **AltStore**, **TrollStore**, or direct `.IPA` download!
+### Installing & Updating Straight from GitHub on iPhone (Zero Setup Required!)
+- **SideStore / AltStore Source URL**: `https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/source.json`
+- **GitHub Releases (.IPA direct downloads)**: `https://github.com/AndyChenHub/minigames/releases`
+- **In-App Updater**: Tap the version pill (`v1.0.x`) at the top-right of the Home screen anytime. The app checks both `docs/source.json` and the GitHub Releases API, displays the latest changelog, and gives 1-tap buttons to update via **SideStore**, **AltStore**, **TrollStore**, or direct `.IPA` download!
+- *(Optional)* Enable **Settings → Pages → Source: GitHub Actions** if you also want the standalone web install page at `https://andychenhub.github.io/minigames/`.
 
 ---
 

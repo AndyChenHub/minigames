@@ -6,6 +6,7 @@ on:
       - main
     paths-ignore:
       - "README.md"
+      - "docs/**"
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -36,6 +37,7 @@ jobs:
 
     outputs:
       should_deploy_pages: ${{ steps.meta.outputs.should_release }}
+      pages_enabled: ${{ steps.pages_check.outputs.enabled }}
 
     steps:
       - name: Checkout repository
@@ -242,26 +244,7 @@ jobs:
             build/Minigames-latest.ipa
           retention-days: 30
 
-      - name: Publish GitHub Release
-        if: steps.meta.outputs.should_release == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          TAG="v${{ steps.meta.outputs.version }}"
-          IPA_PATH="${{ steps.ipa.outputs.ipa_path }}"
-
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$IPA_PATH" "build/Minigames-latest.ipa" --clobber
-          else
-            gh release create "$TAG" \
-              "$IPA_PATH" \
-              "build/Minigames-latest.ipa" \
-              --title "Minigames ${TAG}" \
-              --notes "${{ steps.meta.outputs.notes }}"
-          fi
-
-      - name: Generate AltStore / SideStore Source Feed & Pages Portal
+      - name: Generate AltStore / SideStore Source Feed & Portal
         if: steps.meta.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -272,23 +255,70 @@ jobs:
 
           python3 scripts/generate_altstore_source.py \
             --repo "${{ github.repository }}" \
-            --output-dir pages_site \
+            --output-dir docs \
             --version "${{ steps.meta.outputs.version }}" \
             --build "${{ steps.meta.outputs.build }}" \
             --ipa-url "$IPA_URL" \
             --ipa-size "${{ steps.ipa.outputs.ipa_size }}" \
             --notes "${{ steps.meta.outputs.notes }}"
 
-      - name: Upload GitHub Pages Artifact
+      - name: Publish GitHub Release (.IPA + source.json)
         if: steps.meta.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="v${{ steps.meta.outputs.version }}"
+          IPA_PATH="${{ steps.ipa.outputs.ipa_path }}"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA_PATH" "build/Minigames-latest.ipa" "docs/source.json" --clobber
+          else
+            gh release create "$TAG" \
+              "$IPA_PATH" \
+              "build/Minigames-latest.ipa" \
+              "docs/source.json" \
+              --title "Minigames ${TAG}" \
+              --notes "${{ steps.meta.outputs.notes }}"
+          fi
+
+      - name: Update docs/source.json on main for instant SideStore/AltStore updates
+        if: steps.meta.outputs.should_release == 'true' && github.ref_name == 'main'
+        run: |
+          set -euo pipefail
+          git checkout -- project.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/source.json docs/index.html
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update AltStore/SideStore source.json for v${{ steps.meta.outputs.version }} [skip ci]"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
+
+      - name: Check if GitHub Pages is enabled
+        id: pages_check
+        if: steps.meta.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" >/dev/null 2>&1; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GitHub Pages is not enabled yet (optional). SideStore/AltStore auto-updates already work immediately via https://raw.githubusercontent.com/${{ github.repository }}/main/docs/source.json"
+          fi
+
+      - name: Upload GitHub Pages Artifact
+        if: steps.meta.outputs.should_release == 'true' && steps.pages_check.outputs.enabled == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
-          path: pages_site
+          path: docs
 
   deploy-pages:
-    name: Deploy AltStore Source & Install Portal to GitHub Pages
+    name: Deploy Optional Install Portal to GitHub Pages
     needs: build-and-release
-    if: needs.build-and-release.outputs.should_deploy_pages == 'true'
+    if: needs.build-and-release.outputs.should_deploy_pages == 'true' && needs.build-and-release.outputs.pages_enabled == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

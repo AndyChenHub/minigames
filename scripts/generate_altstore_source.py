@@ -123,11 +123,14 @@ def build_versions_list(
     return versions
 
 
-def build_source_json(repo: str, pages_url: str, versions: list[dict[str, Any]]) -> dict[str, Any]:
+def build_source_json(
+    repo: str,
+    pages_url: str,
+    source_url: str,
+    icon_url: str,
+    versions: list[dict[str, Any]],
+) -> dict[str, Any]:
     owner, name = repo.split("/", 1)
-    pages_clean = pages_url.rstrip("/")
-    icon_url = f"{pages_clean}/icon.png"
-    source_url = f"{pages_clean}/source.json"
 
     latest = versions[0] if versions else {
         "version": "1.0.0",
@@ -197,12 +200,11 @@ def build_source_json(repo: str, pages_url: str, versions: list[dict[str, Any]])
     }
 
 
-def render_portal_html(repo: str, pages_url: str, source_data: dict[str, Any]) -> str:
+def render_portal_html(repo: str, source_json_url: str, source_data: dict[str, Any]) -> str:
     app = source_data["apps"][0]
     latest_version = html.escape(str(app["version"]))
     latest_notes = html.escape(str(app["versionDescription"])).replace("\n", "<br>")
     ipa_url = str(app["downloadURL"])
-    source_json_url = f"{pages_url.rstrip('/')}/source.json"
 
     encoded_source = urllib.parse.quote(source_json_url, safe="")
     encoded_ipa = urllib.parse.quote(ipa_url, safe="")
@@ -459,6 +461,9 @@ def main() -> None:
 
     owner, repo_name = args.repo.split("/", 1)
     pages_url = args.pages_url or f"https://{owner.lower()}.github.io/{repo_name}"
+    raw_base = f"https://raw.githubusercontent.com/{args.repo}/main/docs"
+    source_url = f"{raw_base}/source.json"
+    icon_url = f"{raw_base}/icon.png"
 
     releases: list[dict[str, Any]] = []
     if not args.offline:
@@ -474,8 +479,14 @@ def main() -> None:
         fallback_notes=args.notes,
     )
 
-    source_data = build_source_json(repo=args.repo, pages_url=pages_url, versions=versions)
-    portal_html = render_portal_html(repo=args.repo, pages_url=pages_url, source_data=source_data)
+    source_data = build_source_json(
+        repo=args.repo,
+        pages_url=pages_url,
+        source_url=source_url,
+        icon_url=icon_url,
+        versions=versions,
+    )
+    portal_html = render_portal_html(repo=args.repo, source_json_url=source_url, source_data=source_data)
 
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
