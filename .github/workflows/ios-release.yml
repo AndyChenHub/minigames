@@ -136,13 +136,19 @@ jobs:
       - name: Build for Simulator Testing
         shell: bash
         run: |
-          set -euo pipefail
-          xcodebuild build-for-testing \
+          set -o pipefail
+          mkdir -p build
+          if ! xcodebuild build-for-testing \
             -project Minigames.xcodeproj \
             -scheme Minigames \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build/TestDerivedData \
-            ONLY_ACTIVE_ARCH=YES
+            ONLY_ACTIVE_ARCH=YES 2>&1 | tee build/build-for-testing.log; then
+            grep -E "error:" build/build-for-testing.log | head -n 8 | while IFS= read -r line; do
+              echo "::error title=Compile Error::$line"
+            done
+            exit 1
+          fi
 
       - name: Run Unit, Concurrency, Vision & Multi-Device Layout Tests
         shell: bash

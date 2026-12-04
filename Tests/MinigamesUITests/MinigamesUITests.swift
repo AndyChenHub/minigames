@@ -58,7 +58,7 @@ final class MinigamesUITests: XCTestCase {
 
         // 2. Open Custom Face Studio & verify non-overlap
         let faceBtn = app.buttons["home.faceStudioButton"]
-        scrollUntilHittable(faceBtn)
+        scrollUntilHittable(faceBtn, in: screenBounds)
         XCTAssertTrue(faceBtn.waitForExistence(timeout: 6), "Face Studio button should exist on Home")
         faceBtn.tap()
         let uploadBtn = app.descendants(matching: .any)["faceStudio.uploadButton"].firstMatch
@@ -182,10 +182,11 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(leaveWantedConfirm.waitForExistence(timeout: 5))
         leaveWantedConfirm.tap()
         XCTAssertTrue(exitBtn.waitForNonExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 0.35)
 
         // 6. Launch TIMBER! Minigame #2, verify ZERO overlapping HUD frames, chop left & right, and exit!
         let timberSoloBtn = app.buttons["home.timberSoloButton"]
-        scrollUntilHittable(timberSoloBtn)
+        scrollUntilHittable(timberSoloBtn, in: screenBounds)
         XCTAssertTrue(timberSoloBtn.waitForExistence(timeout: 6), "Timber Solo button should exist on Home")
         timberSoloBtn.tap()
 
@@ -219,10 +220,11 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(leaveTimberConfirm.waitForExistence(timeout: 5))
         leaveTimberConfirm.tap()
         XCTAssertTrue(timberExit.waitForNonExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 0.35)
 
         // 7. Launch HOT ROPE JUMP (Mario Party #3), verify ZERO overlapping HUD & Jump Zone, tap jump & exit!
         let hotRopeSoloBtn = app.buttons["home.hotRopeSoloButton"]
-        scrollUntilHittable(hotRopeSoloBtn)
+        scrollUntilHittable(hotRopeSoloBtn, in: screenBounds)
         XCTAssertTrue(hotRopeSoloBtn.waitForExistence(timeout: 6), "Hot Rope Jump Solo button should exist on Home")
         hotRopeSoloBtn.tap()
 
@@ -253,10 +255,11 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(leaveRopeConfirm.waitForExistence(timeout: 5))
         leaveRopeConfirm.tap()
         XCTAssertTrue(ropeExit.waitForNonExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 0.35)
 
         // 8. Launch SNOWBALL SUMMIT (Mario Party #4), verify ZERO overlapping HUD, Arena & Throw Dock, and exit!
         let snowballSoloBtn = app.buttons["home.snowballSoloButton"]
-        scrollUntilHittable(snowballSoloBtn)
+        scrollUntilHittable(snowballSoloBtn, in: screenBounds)
         XCTAssertTrue(snowballSoloBtn.waitForExistence(timeout: 6), "Snowball Summit Solo button should exist on Home")
         snowballSoloBtn.tap()
 
@@ -289,10 +292,11 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(leaveSnowConfirm.waitForExistence(timeout: 5))
         leaveSnowConfirm.tap()
         XCTAssertTrue(snowExit.waitForNonExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 0.35)
 
         // 9. Launch BOOKSQUIRM (Mario Party #5), verify ZERO overlapping HUD, Storybook Canvas & Status Dock, and exit!
         let bookSoloBtn = app.buttons["home.booksquirmSoloButton"]
-        scrollUntilHittable(bookSoloBtn)
+        scrollUntilHittable(bookSoloBtn, in: screenBounds)
         XCTAssertTrue(bookSoloBtn.waitForExistence(timeout: 6), "Booksquirm Solo button should exist on Home")
         bookSoloBtn.tap()
 
@@ -329,10 +333,12 @@ final class MinigamesUITests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func scrollUntilHittable(_ element: XCUIElement, maxSwipes: Int = 6) {
+    private func scrollUntilHittable(_ element: XCUIElement, in screenBounds: CGRect, maxSwipes: Int = 8) {
+        let safeTapZone = screenBounds.insetBy(dx: 0, dy: 56)
         var swipes = 0
-        while (!element.exists || !element.isHittable) && swipes < maxSwipes {
+        while (!element.exists || !element.isHittable || !safeTapZone.contains(element.frame)) && swipes < maxSwipes {
             app.swipeUp()
+            Thread.sleep(forTimeInterval: 0.2)
             swipes += 1
         }
     }
