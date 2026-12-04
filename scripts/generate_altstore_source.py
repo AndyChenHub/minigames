@@ -142,13 +142,15 @@ def build_source_json(
         "minOSVersion": "17.0",
     }
 
+    versioned_icon_url = f"{icon_url}?v={latest['version']}"
+
     return {
         "name": f"{APP_NAME} (GitHub Releases)",
         "identifier": f"com.{owner.lower()}.{name.lower()}.source",
         "subtitle": "Zero-latency P2P iOS party minigames with Wanted! custom face cropping",
         "description": "Official automated release feed for Minigames. Add this source once in SideStore or AltStore to receive updates straight from GitHub.",
-        "iconURL": icon_url,
-        "headerURL": icon_url,
+        "iconURL": versioned_icon_url,
+        "headerURL": versioned_icon_url,
         "website": f"https://github.com/{repo}",
         "tintColor": TINT_COLOR,
         "sourceURL": source_url,
@@ -167,7 +169,7 @@ def build_source_json(
                     "cuts out, and matches every face to identical size.\n"
                     "• Direct P2P Wi-Fi / Bluetooth Multiplayer — Synchronized monotonic clocks & atomic race-free scoring."
                 ),
-                "iconURL": icon_url,
+                "iconURL": versioned_icon_url,
                 "tintColor": TINT_COLOR,
                 "category": "games",
                 "version": latest["version"],
