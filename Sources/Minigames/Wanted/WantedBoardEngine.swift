@@ -46,8 +46,8 @@ public enum BoardHitResult: Sendable, Equatable {
 }
 
 /// Pure, 100% deterministic board generator, analytical physics evaluator, and hit tester.
-/// Every device running the same `(boardSeed, level, deckFaceIds, targetFaceId)` renders
-/// identical pixel-accurate boards at every millisecond `t` with zero per-frame network traffic.
+/// Every face on the board shares the exact same uniform size (`scaleFactor = 1.0`),
+/// while difficulty escalates through denser clutter and layered peek-a-boo hiding.
 public struct WantedBoardEngine: Sendable {
     /// Fixed virtual board aspect ratio (`width / height`) so every iPhone screen size
     /// sees identical relative face spacing, overlap, and fairness.
@@ -78,20 +78,36 @@ public struct WantedBoardEngine: Sendable {
         var rng = SplitMix64(seed: seed)
         let count = max(2, spec.totalFaces)
         let halfD = spec.faceDiameterNormalized * 0.5
-        let marginX = min(0.18, halfD + 0.025)
-        let marginY = min(0.18, (halfD * Self.boardAspectRatio) + 0.025)
+        let marginX = min(0.16, halfD + 0.012)
+        let marginY = min(0.14, (halfD * Self.boardAspectRatio) + 0.012)
 
-        // Pick a fair, non-trivial layer slot for the target (never dead-bottom, rarely dead-top)
-        let targetSlotMin = max(1, Int(Double(count) * 0.48))
-        let targetSlotMax = max(targetSlotMin, Int(Double(count) * 0.88))
+        // Place target deeper in heavily cluttered stationary stacks so neighbors naturally
+        // tuck around its edges (classic DS Wanted! peek-a-boo hiding!) while staying fair.
+        let targetSlotMin: Int
+        let targetSlotMax: Int
+        if spec.pattern == .stationaryClutter {
+            targetSlotMin = max(1, Int(Double(count) * 0.28))
+            targetSlotMax = max(targetSlotMin, Int(Double(count) * 0.65))
+        } else {
+            targetSlotMin = max(1, Int(Double(count) * 0.45))
+            targetSlotMax = max(targetSlotMin, Int(Double(count) * 0.85))
+        }
         let targetLayer = rng.nextInt(in: targetSlotMin...targetSlotMax)
 
-        // Pre-compute balanced grid coordinates for staticGrid (e.g. 4x4 for 16 faces -> zero overlap)
-        let gridCols = spec.pattern == .staticGrid
-            ? max(3, Int(ceil(sqrt(Double(count)))))
-            : max(3, Int(sqrt(Double(count) * Self.boardAspectRatio).rounded()))
-        let gridRows = max(3, Int(ceil(Double(count) / Double(gridCols))))
+        // Pre-compute stratified grid coordinates for both clean Level 1 grid and
+        // wall-to-wall stationary cluttered mosaics (avoids awkward empty voids!).
+        let gridCols: Int
+        let gridRows: Int
+        if spec.pattern == .staticGrid {
+            gridCols = max(3, Int(ceil(sqrt(Double(count)))))
+            gridRows = max(3, Int(ceil(Double(count) / Double(gridCols))))
+        } else {
+            gridCols = max(4, Int(sqrt(Double(count) * Self.boardAspectRatio).rounded()))
+            gridRows = max(4, Int(ceil(Double(count) / Double(gridCols))))
+        }
+
         var gridCells: [(Double, Double)] = []
+        gridCells.reserveCapacity(gridCols * gridRows)
         for row in 0..<gridRows {
             for col in 0..<gridCols {
                 let u = gridCols > 1 ? Double(col) / Double(gridCols - 1) : 0.5
@@ -125,50 +141,67 @@ public struct WantedBoardEngine: Sendable {
 
             switch spec.pattern {
             case .staticGrid:
+                // Level 1 Warmup: crisp 4x4 grid with strictly zero face overlap
                 let cell = gridCells[idx % gridCells.count]
-                baseX = DeterministicMath.clamp(cell.0 + rng.nextDouble(in: -0.012...0.012), min: marginX, max: 1.0 - marginX)
-                baseY = DeterministicMath.clamp(cell.1 + rng.nextDouble(in: -0.012...0.012), min: marginY, max: 1.0 - marginY)
+                baseX = DeterministicMath.clamp(cell.0 + rng.nextDouble(in: -0.008...0.008), min: marginX, max: 1.0 - marginX)
+                baseY = DeterministicMath.clamp(cell.1 + rng.nextDouble(in: -0.008...0.008), min: marginY, max: 1.0 - marginY)
 
-            case .denseCrowd:
-                // Organic scattered crowd with slight clustering
-                baseX = rng.nextDouble(in: marginX...(1.0 - marginX))
-                baseY = rng.nextDouble(in: marginY...(1.0 - marginY))
+            case .stationaryClutter:
+                // Classic DS Wanted! dense stationary portrait pile covering the whole stage wall-to-wall
+                let cell = gridCells[idx % gridCells.count]
+                let cellStepX = (1.0 - 2.0 * marginX) / Double(max(1, gridCols - 1))
+                let cellStepY = (1.0 - 2.0 * marginY) / Double(max(1, gridRows - 1))
+                let jitterX = max(0.055, cellStepX * 0.65)
+                let jitterY = max(0.045, cellStepY * 0.65)
+                baseX = DeterministicMath.clamp(
+                    cell.0 + rng.nextDouble(in: -jitterX...jitterX),
+                    min: marginX,
+                    max: 1.0 - marginX
+                )
+                baseY = DeterministicMath.clamp(
+                    cell.1 + rng.nextDouble(in: -jitterY...jitterY),
+                    min: marginY,
+                    max: 1.0 - marginY
+                )
 
             case .scrollingLanes:
-                let laneCount = max(5, min(10, Int((Double(count) / 5.5).rounded())))
+                let laneCount = max(5, min(9, Int((Double(count) / 7.0).rounded())))
                 let lane = idx % laneCount
                 let laneV = laneCount > 1 ? Double(lane) / Double(laneCount - 1) : 0.5
-                baseY = marginY + laneV * (1.0 - 2.0 * marginY) + rng.nextDouble(in: -0.015...0.015)
+                baseY = marginY + laneV * (1.0 - 2.0 * marginY) + rng.nextDouble(in: -0.020...0.020)
                 baseY = DeterministicMath.clamp(baseY, min: marginY, max: 1.0 - marginY)
                 baseX = rng.nextDouble(in: 0.0...1.0)
                 let dir = (lane % 2 == 0) ? 1.0 : -1.0
-                let laneSpeedFactor = 0.8 + Double(lane % 3) * 0.2
+                let laneSpeedFactor = 0.85 + Double(lane % 3) * 0.12
                 velX = dir * spec.motionSpeed * laneSpeedFactor
 
-            case .elasticBounce, .frenzyBounce:
+            case .elasticBounce:
                 let angle = rng.nextDouble(in: 0...(2.0 * .pi))
-                let speed = spec.motionSpeed * rng.nextDouble(in: 0.72...1.28)
+                let speed = spec.motionSpeed * rng.nextDouble(in: 0.82...1.15)
                 velX = cos(angle) * speed
                 velY = sin(angle) * speed * Self.boardAspectRatio
 
             case .swirlOrbit:
                 let ringCount = 4
                 let ring = idx % ringCount
-                let ringFraction = 0.14 + (Double(ring) / Double(ringCount)) * 0.31
+                let ringFraction = 0.13 + (Double(ring) / Double(ringCount)) * 0.30
                 orbitCX = 0.5
                 orbitCY = 0.5
                 orbitRX = ringFraction
                 orbitRY = ringFraction * Self.boardAspectRatio * 1.15
                 orbitA0 = rng.nextDouble(in: 0...(2.0 * .pi))
                 let dir = (ring % 2 == 0) ? 1.0 : -1.0
-                orbitW = dir * (spec.motionSpeed * 2.2) / max(0.18, ringFraction + 0.15)
+                orbitW = dir * (spec.motionSpeed * 1.65) / max(0.22, ringFraction + 0.16)
                 baseX = orbitCX + cos(orbitA0) * orbitRX
                 baseY = orbitCY + sin(orbitA0) * orbitRY
 
             case .spotlightDarkness:
-                // Gentle drift in darkness so players scan with the beams
+                // Nearly stationary heavily cluttered dark stage illuminated by sweeping spotlights
+                let cell = gridCells[idx % gridCells.count]
+                baseX = DeterministicMath.clamp(cell.0 + rng.nextDouble(in: -0.06...0.06), min: marginX, max: 1.0 - marginX)
+                baseY = DeterministicMath.clamp(cell.1 + rng.nextDouble(in: -0.05...0.05), min: marginY, max: 1.0 - marginY)
                 let angle = rng.nextDouble(in: 0...(2.0 * .pi))
-                let speed = spec.motionSpeed * rng.nextDouble(in: 0.55...1.15)
+                let speed = spec.motionSpeed * rng.nextDouble(in: 0.70...1.10)
                 velX = cos(angle) * speed
                 velY = sin(angle) * speed * Self.boardAspectRatio
 
@@ -179,32 +212,20 @@ public struct WantedBoardEngine: Sendable {
                     let lane = (idx / 2) % laneCount
                     baseY = marginY + (Double(lane) / Double(laneCount - 1)) * (1.0 - 2.0 * marginY)
                     baseX = rng.nextDouble(in: 0.0...1.0)
-                    velX = (lane % 2 == 0 ? 1.0 : -1.0) * spec.motionSpeed * rng.nextDouble(in: 0.85...1.2)
+                    velX = (lane % 2 == 0 ? 1.0 : -1.0) * spec.motionSpeed * rng.nextDouble(in: 0.88...1.12)
                 } else {
                     let colCount = 5
                     let col = (idx / 2) % colCount
                     baseX = marginX + (Double(col) / Double(colCount - 1)) * (1.0 - 2.0 * marginX)
                     baseY = rng.nextDouble(in: 0.0...1.0)
-                    velY = (col % 2 == 0 ? 1.0 : -1.0) * spec.motionSpeed * Self.boardAspectRatio * rng.nextDouble(in: 0.85...1.2)
+                    velY = (col % 2 == 0 ? 1.0 : -1.0) * spec.motionSpeed * Self.boardAspectRatio * rng.nextDouble(in: 0.88...1.12)
                 }
-
-            case .vortexSpin:
-                let radius = rng.nextDouble(in: 0.09...0.43)
-                orbitCX = 0.5 + rng.nextDouble(in: -0.04...0.04)
-                orbitCY = 0.5 + rng.nextDouble(in: -0.04...0.04)
-                orbitRX = radius
-                orbitRY = radius * Self.boardAspectRatio * 1.12
-                orbitA0 = rng.nextDouble(in: 0...(2.0 * .pi))
-                let dir = (idx % 3 == 0) ? -1.0 : 1.0
-                orbitW = dir * (spec.motionSpeed * 2.5) / max(0.22, radius + 0.14)
-                baseX = orbitCX + cos(orbitA0) * orbitRX
-                baseY = orbitCY + sin(orbitA0) * orbitRY
             }
 
-            let baseRot = spec.enableHeadTilt ? rng.nextDouble(in: -0.26...0.26) : rng.nextDouble(in: -0.05...0.05)
-            let wobbleSpeed = spec.enableHeadTilt ? rng.nextDouble(in: 1.4...3.2) : 0.0
-            let wobbleAmp = spec.enableHeadTilt ? rng.nextDouble(in: 0.05...0.16) : 0.0
-            let scaleFactor = rng.nextDouble(in: 0.96...1.04)
+            // Strictly upright and strictly identical size (scaleFactor = 1.0) on every face!
+            let baseRot = spec.enableHeadTilt ? rng.nextDouble(in: -0.18...0.18) : 0.0
+            let wobbleSpeed = spec.enableHeadTilt ? rng.nextDouble(in: 1.2...2.2) : 0.0
+            let wobbleAmp = spec.enableHeadTilt ? rng.nextDouble(in: 0.04...0.10) : 0.0
 
             rawEntities.append(
                 WantedBoardEntity(
@@ -225,56 +246,34 @@ public struct WantedBoardEngine: Sendable {
                     baseRotation: baseRot,
                     wobbleSpeed: wobbleSpeed,
                     wobbleAmplitude: wobbleAmp,
-                    scaleFactor: scaleFactor
+                    scaleFactor: 1.0
                 )
             )
         }
 
-        // Deterministic relaxation pass for denseCrowd so static crowds spread evenly without clumping
-        if spec.pattern == .denseCrowd {
-            let minSep = spec.faceDiameterNormalized * 0.90
-            var xs = rawEntities.map(\.baseX)
-            var ys = rawEntities.map(\.baseY)
-            for _ in 0..<4 {
-                for i in 0..<count {
-                    for j in (i + 1)..<count {
-                        let dx = xs[j] - xs[i]
-                        let dy = (ys[j] - ys[i]) / Self.boardAspectRatio
-                        let dist = hypot(dx, dy)
-                        if dist < minSep {
-                            let safeDist = max(1e-4, dist)
-                            let push = (minSep - dist) * 0.45
-                            let ux = dx / safeDist
-                            let uy = dy / safeDist
-                            xs[i] = DeterministicMath.clamp(xs[i] - ux * push, min: marginX, max: 1.0 - marginX)
-                            ys[i] = DeterministicMath.clamp(ys[i] - uy * push * Self.boardAspectRatio, min: marginY, max: 1.0 - marginY)
-                            xs[j] = DeterministicMath.clamp(xs[j] + ux * push, min: marginX, max: 1.0 - marginX)
-                            ys[j] = DeterministicMath.clamp(ys[j] + uy * push * Self.boardAspectRatio, min: marginY, max: 1.0 - marginY)
-                        }
-                    }
-                }
+        // Smart Peek-a-Boo Anti-Occlusion Pass:
+        // On heavily cluttered stationary stages, allow upper-layer decoys to overlap the outer rim
+        // of the target (making it legitimately hard to spot!) while ALWAYS keeping the target's
+        // recognizable core (eyes/nose/mouth) unobstructed and fairly tappable.
+        let targetEntity = rawEntities[targetLayer]
+        let isOrbitalBoard = (spec.pattern == .swirlOrbit)
+        let coreClearance: Double
+        if spec.pattern == .stationaryClutter {
+            // Denser stationary levels tuck decoys slightly tighter around the outer rim while keeping center clear
+            if count >= 100 {
+                coreClearance = spec.faceDiameterNormalized * 0.56
+            } else if count >= 65 {
+                coreClearance = spec.faceDiameterNormalized * 0.60
+            } else {
+                coreClearance = spec.faceDiameterNormalized * 0.68
             }
-            for i in 0..<count {
-                let e = rawEntities[i]
-                rawEntities[i] = WantedBoardEntity(
-                    id: e.id, faceId: e.faceId, isTarget: e.isTarget, layerIndex: e.layerIndex,
-                    baseX: xs[i], baseY: ys[i], velX: e.velX, velY: e.velY,
-                    orbitCenterX: e.orbitCenterX, orbitCenterY: e.orbitCenterY,
-                    orbitRadiusX: e.orbitRadiusX, orbitRadiusY: e.orbitRadiusY,
-                    orbitAngle0: e.orbitAngle0, orbitAngularSpeed: e.orbitAngularSpeed,
-                    baseRotation: e.baseRotation, wobbleSpeed: e.wobbleSpeed,
-                    wobbleAmplitude: e.wobbleAmplitude, scaleFactor: e.scaleFactor
-                )
-            }
+        } else {
+            coreClearance = spec.faceDiameterNormalized * 0.72
         }
 
-        // Anti-occlusion fairness pass:
-        // Ensure no decoy rendered ABOVE the target covers the target face at t = 0
-        // (and permanently on static boards), so every single round is 100% fair and solvable!
-        let targetEntity = rawEntities[targetLayer]
-        let isStaticBoard = (spec.pattern == .staticGrid || spec.pattern == .denseCrowd)
-        let isOrbitalBoard = (spec.pattern == .swirlOrbit || spec.pattern == .vortexSpin)
-        let minClearance = spec.faceDiameterNormalized * (isStaticBoard ? 0.88 : 0.76)
+        let rimZone = spec.faceDiameterNormalized * 0.88
+        var rimOverlapCount = 0
+        let maxRimNeighbors = (spec.pattern == .stationaryClutter) ? 3 : 2
 
         for idx in (targetLayer + 1)..<rawEntities.count {
             let decoy = rawEntities[idx]
@@ -282,28 +281,55 @@ public struct WantedBoardEngine: Sendable {
                 x1: decoy.baseX, y1: decoy.baseY,
                 x2: targetEntity.baseX, y2: targetEntity.baseY
             )
-            if dist < minClearance {
-                let pushAngle = rng.nextDouble(in: 0...(2.0 * .pi))
-                let pushDist = minClearance + spec.faceDiameterNormalized * 0.38
-                var nx = targetEntity.baseX + cos(pushAngle) * pushDist
-                var ny = targetEntity.baseY + sin(pushAngle) * pushDist * Self.boardAspectRatio
-                if nx < marginX || nx > 1.0 - marginX {
-                    nx = targetEntity.baseX - cos(pushAngle) * pushDist
+
+            let violatesCore = dist < coreClearance
+            let inRimZone = !violatesCore && dist < rimZone
+            var shouldRelocate = violatesCore
+
+            if inRimZone {
+                if rimOverlapCount < maxRimNeighbors {
+                    rimOverlapCount += 1
+                } else {
+                    shouldRelocate = true
                 }
-                if ny < marginY || ny > 1.0 - marginY {
-                    ny = targetEntity.baseY - sin(pushAngle) * pushDist * Self.boardAspectRatio
+            }
+
+            if shouldRelocate {
+                var nx = decoy.baseX
+                var ny = decoy.baseY
+                // Pick a deterministic spot well clear of the target across the arena
+                for _ in 0..<12 {
+                    let candX = rng.nextDouble(in: marginX...(1.0 - marginX))
+                    let candY = rng.nextDouble(in: marginY...(1.0 - marginY))
+                    if Self.aspectDistance(x1: candX, y1: candY, x2: targetEntity.baseX, y2: targetEntity.baseY) >= rimZone + 0.05 {
+                        nx = candX
+                        ny = candY
+                        break
+                    }
                 }
-                nx = DeterministicMath.clamp(nx, min: marginX, max: 1.0 - marginX)
-                ny = DeterministicMath.clamp(ny, min: marginY, max: 1.0 - marginY)
+                // Fallback direct push if arena is extreme
+                if Self.aspectDistance(x1: nx, y1: ny, x2: targetEntity.baseX, y2: targetEntity.baseY) < coreClearance {
+                    let pushAngle = rng.nextDouble(in: 0...(2.0 * .pi))
+                    let pushDist = rimZone + 0.08
+                    nx = targetEntity.baseX + cos(pushAngle) * pushDist
+                    ny = targetEntity.baseY + sin(pushAngle) * pushDist * Self.boardAspectRatio
+                    if nx < marginX || nx > 1.0 - marginX {
+                        nx = targetEntity.baseX - cos(pushAngle) * pushDist
+                    }
+                    if ny < marginY || ny > 1.0 - marginY {
+                        ny = targetEntity.baseY - sin(pushAngle) * pushDist * Self.boardAspectRatio
+                    }
+                    nx = DeterministicMath.clamp(nx, min: marginX, max: 1.0 - marginX)
+                    ny = DeterministicMath.clamp(ny, min: marginY, max: 1.0 - marginY)
+                }
 
                 var newOrbitA0 = decoy.orbitAngle0
                 var newOrbitRX = decoy.orbitRadiusX
                 var newOrbitRY = decoy.orbitRadiusY
                 if isOrbitalBoard {
-                    // Place obstructing orbital decoy on the opposite side of the ring & ensure safe separation
                     newOrbitA0 = decoy.orbitAngle0 + .pi
-                    if newOrbitRX < minClearance * 0.65 {
-                        newOrbitRX = min(0.42, minClearance * 0.85)
+                    if newOrbitRX < coreClearance * 0.65 {
+                        newOrbitRX = min(0.42, coreClearance * 0.85)
                         newOrbitRY = newOrbitRX * Self.boardAspectRatio * 1.12
                     }
                     nx = DeterministicMath.clamp(decoy.orbitCenterX + cos(newOrbitA0) * newOrbitRX, min: marginX, max: 1.0 - marginX)
@@ -328,7 +354,7 @@ public struct WantedBoardEngine: Sendable {
                     baseRotation: decoy.baseRotation,
                     wobbleSpeed: decoy.wobbleSpeed,
                     wobbleAmplitude: decoy.wobbleAmplitude,
-                    scaleFactor: decoy.scaleFactor
+                    scaleFactor: 1.0
                 )
             }
         }
@@ -341,21 +367,21 @@ public struct WantedBoardEngine: Sendable {
     /// Analytical (no iterative physics) -> zero drift across devices forever.
     public func pose(for entity: WantedBoardEntity, at elapsedSeconds: Double) -> EntityPose {
         let t = max(0.0, elapsedSeconds)
-        let d = levelSpec.faceDiameterNormalized * entity.scaleFactor
+        // Strictly identical uniform diameter for every entity on every level!
+        let d = levelSpec.faceDiameterNormalized
         let halfD = d * 0.5
-        let minX = min(0.18, halfD + 0.015)
+        let minX = min(0.16, halfD + 0.012)
         let maxX = 1.0 - minX
-        let minY = min(0.18, (halfD * Self.boardAspectRatio) + 0.015)
+        let minY = min(0.14, (halfD * Self.boardAspectRatio) + 0.012)
         let maxY = 1.0 - minY
 
         var x = entity.baseX
         var y = entity.baseY
 
         switch levelSpec.pattern {
-        case .staticGrid, .denseCrowd:
-            // Subtle alive micro-breathing bob
-            let bobPhase = Double(entity.id) * 0.73
-            y += sin(t * 2.1 + bobPhase) * 0.0025
+        case .staticGrid, .stationaryClutter:
+            // Authentic stationary Wanted! board — rock-still portraits
+            break
 
         case .scrollingLanes:
             let wrapPad = halfD + 0.04
@@ -383,11 +409,11 @@ public struct WantedBoardEngine: Sendable {
                 )
             }
 
-        case .elasticBounce, .spotlightDarkness, .frenzyBounce:
+        case .elasticBounce, .spotlightDarkness:
             x = DeterministicMath.triangleWave(value: entity.baseX + entity.velX * t, minBound: minX, maxBound: maxX)
             y = DeterministicMath.triangleWave(value: entity.baseY + entity.velY * t, minBound: minY, maxBound: maxY)
 
-        case .swirlOrbit, .vortexSpin:
+        case .swirlOrbit:
             let angle = entity.orbitAngle0 + entity.orbitAngularSpeed * t
             x = DeterministicMath.clamp(entity.orbitCenterX + cos(angle) * entity.orbitRadiusX, min: minX, max: maxX)
             y = DeterministicMath.clamp(entity.orbitCenterY + sin(angle) * entity.orbitRadiusY, min: minY, max: maxY)
@@ -407,21 +433,20 @@ public struct WantedBoardEngine: Sendable {
         let p3 = rng.nextDouble(in: 0...(2.0 * .pi))
 
         let beam1 = SpotlightBeam(
-            x: 0.5 + 0.36 * sin(t * 0.95 + p1),
-            y: 0.5 + 0.38 * cos(t * 0.72 + p1 * 0.5),
-            radius: 0.25
+            x: 0.5 + 0.36 * sin(t * 0.85 + p1),
+            y: 0.5 + 0.38 * cos(t * 0.65 + p1 * 0.5),
+            radius: 0.27
         )
         let beam2 = SpotlightBeam(
-            x: 0.5 + 0.35 * cos(t * 0.83 + p2),
-            y: 0.5 + 0.37 * sin(t * 1.08 + p2 * 0.7),
-            radius: 0.23
+            x: 0.5 + 0.35 * cos(t * 0.74 + p2),
+            y: 0.5 + 0.37 * sin(t * 0.92 + p2 * 0.7),
+            radius: 0.25
         )
-        // Third beam gently tracks a figure-8 around the target's hemisphere so players aren't waiting forever
         let targetPose = pose(for: entities[targetEntityIndex], at: t)
         let beam3 = SpotlightBeam(
-            x: DeterministicMath.clamp(targetPose.x + 0.22 * sin(t * 1.15 + p3), min: 0.14, max: 0.86),
-            y: DeterministicMath.clamp(targetPose.y + 0.22 * cos(t * 0.89 + p3), min: 0.14, max: 0.86),
-            radius: 0.21
+            x: DeterministicMath.clamp(targetPose.x + 0.22 * sin(t * 0.95 + p3), min: 0.14, max: 0.86),
+            y: DeterministicMath.clamp(targetPose.y + 0.22 * cos(t * 0.78 + p3), min: 0.14, max: 0.86),
+            radius: 0.23
         )
         return [beam1, beam2, beam3]
     }
@@ -443,7 +468,7 @@ public struct WantedBoardEngine: Sendable {
         let targetHitRadius = (targetPose.diameter * 0.5) * 1.12
 
         if targetDist <= targetHitRadius {
-            // Confirm no higher-layer decoy sits squarely over the tap point itself
+            // Confirm no higher-layer decoy sits squarely over the exact tapped spot
             var blockedByUpperDecoy = false
             if targetEntityIndex + 1 < entities.count {
                 for idx in (targetEntityIndex + 1)..<entities.count {

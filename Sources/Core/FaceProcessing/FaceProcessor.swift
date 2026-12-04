@@ -17,11 +17,11 @@ public struct ProcessedFaceOutput: Sendable {
 
 public enum FaceProcessor {
     public static let canonicalCanvasSize: CGFloat = 256.0
-    /// Target height of the facial core (eyes-to-chin / face box) inside the 256px sprite
-    /// so every person's head appears identical in visual scale inside Wanted!.
-    public static let canonicalFaceCoreHeight: CGFloat = 132.0
-    public static let canonicalEyeLineY: CGFloat = 118.0
-    public static let canonicalHeadOvalRect = CGRect(x: 22, y: 12, width: 212, height: 232)
+    /// Enlarged canonical height of the facial core (eyes-to-chin / face box) inside the 256px sprite
+    /// so every person's head fills the sprite identically and reads crisply inside dense Wanted! crowds.
+    public static let canonicalFaceCoreHeight: CGFloat = 148.0
+    public static let canonicalEyeLineY: CGFloat = 114.0
+    public static let canonicalHeadOvalRect = CGRect(x: 12, y: 6, width: 232, height: 244)
 
     private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
 
@@ -309,6 +309,10 @@ public enum FaceProcessor {
             maskedFace = faceImage
         }
 
+        // Normalize visible opaque pixel bounds so EVERY cutout (segmented human, short/tall hair,
+        // or oval fallback) occupies the exact same canonical 232px visual diameter inside 256x256!
+        let sizeMatchedFace = normalizeVisibleBounds(of: maskedFace, targetSpan: 232.0)
+
         // Add subtle crisp arcade rim/drop shadow so heads separate crisply when overlapping
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
@@ -323,7 +327,7 @@ public enum FaceProcessor {
                 blur: 5,
                 color: UIColor.black.withAlphaComponent(0.75).cgColor
             )
-            maskedFace.draw(in: canvasRect)
+            sizeMatchedFace.draw(in: canvasRect)
             cg.restoreGState()
 
             // When no person segmentation was used, draw a crisp subtle sticker rim along the oval
@@ -339,6 +343,77 @@ public enum FaceProcessor {
                 innerHighlight.lineWidth = 1.5
                 innerHighlight.stroke()
             }
+        }
+    }
+
+    /// Measures the actual non-transparent silhouette bounding box of a masked 256x256 head
+    /// and scales + centers it so every face has the exact same visual span (`targetSpan`).
+    private static func normalizeVisibleBounds(of image: UIImage, targetSpan: CGFloat) -> UIImage {
+        guard let cg = image.cgImage else { return image }
+        let width = cg.width
+        let height = cg.height
+        guard width > 0 && height > 0 else { return image }
+
+        let bytesPerRow = width * 4
+        var buffer = [UInt8](repeating: 0, count: bytesPerRow * height)
+        guard let ctx = CGContext(
+            data: &buffer,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return image
+        }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        var minX = width
+        var minY = height
+        var maxX = -1
+        var maxY = -1
+        let alphaThreshold: UInt8 = 48
+
+        for y in 0..<height {
+            let rowOffset = y * bytesPerRow
+            for x in 0..<width {
+                let alpha = buffer[rowOffset + x * 4 + 3]
+                if alpha >= alphaThreshold {
+                    if x < minX { minX = x }
+                    if x > maxX { maxX = x }
+                    if y < minY { minY = y }
+                    if y > maxY { maxY = y }
+                }
+            }
+        }
+
+        guard maxX > minX && maxY > minY else { return image }
+        let visW = CGFloat(maxX - minX + 1)
+        let visH = CGFloat(maxY - minY + 1)
+        let currentSpan = max(visW, visH)
+        guard currentSpan > 16.0 else { return image }
+
+        // Clamp rescale factor safely so partial-edge artifacts don't distort excessively
+        let scale = max(0.85, min(1.55, targetSpan / currentSpan))
+        guard abs(scale - 1.0) > 0.02 else { return image }
+
+        let visMidX = CGFloat(minX) + visW * 0.5
+        let visMidY = CGFloat(minY) + visH * 0.5
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = false
+        let canvas = CGSize(width: canonicalCanvasSize, height: canonicalCanvasSize)
+        let renderer = UIGraphicsImageRenderer(size: canvas, format: format)
+
+        return renderer.image { rCtx in
+            let rCG = rCtx.cgContext
+            rCG.interpolationQuality = .high
+            rCG.translateBy(x: canonicalCanvasSize * 0.5, y: canonicalCanvasSize * 0.5)
+            rCG.scaleBy(x: scale, y: scale)
+            rCG.translateBy(x: -visMidX, y: -visMidY)
+            image.draw(in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
         }
     }
 

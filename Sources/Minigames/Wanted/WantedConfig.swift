@@ -2,31 +2,39 @@ import Foundation
 
 public enum WantedMotionPattern: String, Codable, Sendable, CaseIterable {
     case staticGrid
-    case denseCrowd
+    case stationaryClutter
     case scrollingLanes
     case elasticBounce
     case swirlOrbit
     case spotlightDarkness
     case crossTraffic
-    case vortexSpin
-    case frenzyBounce
 }
 
 public struct WantedLevelSpec: Sendable, Equatable {
+    /// Constant, generously enlarged face diameter across ALL levels and ALL entities
+    /// (fraction of board width — identical uniform size just like the original DS Wanted!).
+    public static let uniformFaceDiameterNormalized: Double = 0.215
+
     public let level: Int
     public let title: String
     public let pattern: WantedMotionPattern
     public let totalFaces: Int
-    /// Face diameter expressed as a fraction of the board width (e.g. 0.16 = 16% of width).
+    /// Constant uniform face diameter expressed as a fraction of the board width.
     public let faceDiameterNormalized: Double
-    /// Base speed in normalized board widths per second.
+    /// Calm base speed in normalized board widths per second (0.0 for stationary stages).
     public let motionSpeed: Double
     public let enableSpotlightDarkness: Bool
     public let enableHeadTilt: Bool
     public let soloTimeBonusSeconds: Double
 
+    public var isStationary: Bool {
+        motionSpeed <= 1e-6
+    }
+
     public static func spec(for rawLevel: Int) -> WantedLevelSpec {
         let level = max(1, rawLevel)
+        let size = uniformFaceDiameterNormalized
+
         switch level {
         case 1:
             return WantedLevelSpec(
@@ -34,7 +42,7 @@ public struct WantedLevelSpec: Sendable, Equatable {
                 title: "WARMUP",
                 pattern: .staticGrid,
                 totalFaces: 16,
-                faceDiameterNormalized: 0.180,
+                faceDiameterNormalized: size,
                 motionSpeed: 0.0,
                 enableSpotlightDarkness: false,
                 enableHeadTilt: false,
@@ -43,10 +51,10 @@ public struct WantedLevelSpec: Sendable, Equatable {
         case 2:
             return WantedLevelSpec(
                 level: 2,
-                title: "CROWDED",
-                pattern: .denseCrowd,
-                totalFaces: 28,
-                faceDiameterNormalized: 0.165,
+                title: "CLUTTERED",
+                pattern: .stationaryClutter,
+                totalFaces: 44,
+                faceDiameterNormalized: size,
                 motionSpeed: 0.0,
                 enableSpotlightDarkness: false,
                 enableHeadTilt: false,
@@ -55,11 +63,11 @@ public struct WantedLevelSpec: Sendable, Equatable {
         case 3:
             return WantedLevelSpec(
                 level: 3,
-                title: "CONVEYOR",
+                title: "SLOW LANES",
                 pattern: .scrollingLanes,
-                totalFaces: 38,
-                faceDiameterNormalized: 0.152,
-                motionSpeed: 0.14,
+                totalFaces: 48,
+                faceDiameterNormalized: size,
+                motionSpeed: 0.11,
                 enableSpotlightDarkness: false,
                 enableHeadTilt: false,
                 soloTimeBonusSeconds: 5.0
@@ -67,25 +75,25 @@ public struct WantedLevelSpec: Sendable, Equatable {
         case 4:
             return WantedLevelSpec(
                 level: 4,
-                title: "BOUNCE HOUSE",
-                pattern: .elasticBounce,
-                totalFaces: 50,
-                faceDiameterNormalized: 0.142,
-                motionSpeed: 0.19,
+                title: "PACKED PILE",
+                pattern: .stationaryClutter,
+                totalFaces: 76,
+                faceDiameterNormalized: size,
+                motionSpeed: 0.0,
                 enableSpotlightDarkness: false,
-                enableHeadTilt: true,
+                enableHeadTilt: false,
                 soloTimeBonusSeconds: 5.0
             )
         case 5:
             return WantedLevelSpec(
                 level: 5,
-                title: "CAROUSEL",
-                pattern: .swirlOrbit,
-                totalFaces: 66,
-                faceDiameterNormalized: 0.132,
-                motionSpeed: 0.22,
+                title: "GENTLE DRIFT",
+                pattern: .elasticBounce,
+                totalFaces: 68,
+                faceDiameterNormalized: size,
+                motionSpeed: 0.12,
                 enableSpotlightDarkness: false,
-                enableHeadTilt: true,
+                enableHeadTilt: false,
                 soloTimeBonusSeconds: 5.0
             )
         case 6:
@@ -93,9 +101,9 @@ public struct WantedLevelSpec: Sendable, Equatable {
                 level: 6,
                 title: "BLACKOUT!",
                 pattern: .spotlightDarkness,
-                totalFaces: 62,
-                faceDiameterNormalized: 0.132,
-                motionSpeed: 0.12,
+                totalFaces: 78,
+                faceDiameterNormalized: size,
+                motionSpeed: 0.04,
                 enableSpotlightDarkness: true,
                 enableHeadTilt: false,
                 soloTimeBonusSeconds: 5.0
@@ -103,69 +111,92 @@ public struct WantedLevelSpec: Sendable, Equatable {
         case 7:
             return WantedLevelSpec(
                 level: 7,
-                title: "CROSSFIRE",
-                pattern: .crossTraffic,
-                totalFaces: 86,
-                faceDiameterNormalized: 0.122,
-                motionSpeed: 0.24,
+                title: "MEGA CLUTTER",
+                pattern: .stationaryClutter,
+                totalFaces: 112,
+                faceDiameterNormalized: size,
+                motionSpeed: 0.0,
                 enableSpotlightDarkness: false,
-                enableHeadTilt: true,
+                enableHeadTilt: false,
                 soloTimeBonusSeconds: 5.0
             )
         case 8:
             return WantedLevelSpec(
                 level: 8,
-                title: "VORTEX",
-                pattern: .vortexSpin,
-                totalFaces: 102,
-                faceDiameterNormalized: 0.114,
-                motionSpeed: 0.28,
+                title: "CAROUSEL",
+                pattern: .swirlOrbit,
+                totalFaces: 92,
+                faceDiameterNormalized: size,
+                motionSpeed: 0.11,
                 enableSpotlightDarkness: false,
-                enableHeadTilt: true,
+                enableHeadTilt: false,
                 soloTimeBonusSeconds: 5.0
             )
         case 9:
             return WantedLevelSpec(
                 level: 9,
-                title: "FRENZY",
-                pattern: .frenzyBounce,
-                totalFaces: 124,
-                faceDiameterNormalized: 0.106,
-                motionSpeed: 0.30,
+                title: "CROSS LANES",
+                pattern: .crossTraffic,
+                totalFaces: 110,
+                faceDiameterNormalized: size,
+                motionSpeed: 0.12,
                 enableSpotlightDarkness: false,
-                enableHeadTilt: true,
+                enableHeadTilt: false,
+                soloTimeBonusSeconds: 5.0
+            )
+        case 10:
+            return WantedLevelSpec(
+                level: 10,
+                title: "FACE MOUNTAIN",
+                pattern: .stationaryClutter,
+                totalFaces: 150,
+                faceDiameterNormalized: size,
+                motionSpeed: 0.0,
+                enableSpotlightDarkness: false,
+                enableHeadTilt: false,
                 soloTimeBonusSeconds: 5.0
             )
         default:
-            // Endless competitive escalation for Level 10+
-            let extra = level - 10
+            // Endless scaling: keep face size identical and speed calm — escalate ONLY via heavier clutter!
+            let extra = level - 11
             let cyclePatterns: [WantedMotionPattern] = [
+                .stationaryClutter,
                 .spotlightDarkness,
-                .crossTraffic,
-                .vortexSpin,
-                .frenzyBounce
+                .scrollingLanes,
+                .stationaryClutter,
+                .elasticBounce
             ]
             let pattern = cyclePatterns[extra % cyclePatterns.count]
             let isDark = (pattern == .spotlightDarkness)
-            let faces = min(176, (isDark ? 96 : 132) + extra * 8)
-            let diameter = max(0.088, 0.104 - Double(extra) * 0.0025)
-            let speed = min(0.44, (isDark ? 0.18 : 0.31) + Double(extra) * 0.018)
+            let isStill = (pattern == .stationaryClutter)
+
+            let baseFaces = isStill ? 162 : (isDark ? 104 : 124)
+            let faces = min(220, baseFaces + extra * 10)
+            let speed: Double
+            switch pattern {
+            case .stationaryClutter: speed = 0.0
+            case .spotlightDarkness: speed = 0.04
+            case .scrollingLanes: speed = 0.12
+            default: speed = 0.12
+            }
+
             let title: String
             switch pattern {
-            case .spotlightDarkness: title = "HYPER BLACKOUT!"
-            case .crossTraffic: title = "HYPER CROSSFIRE"
-            case .vortexSpin: title = "HYPER VORTEX"
-            default: title = "GRANDMASTER"
+            case .stationaryClutter: title = "ENDLESS PILE"
+            case .spotlightDarkness: title = "DEEP BLACKOUT!"
+            case .scrollingLanes: title = "CROWDED LANES"
+            default: title = "CROWDED DRIFT"
             }
+
             return WantedLevelSpec(
                 level: level,
                 title: title,
                 pattern: pattern,
                 totalFaces: faces,
-                faceDiameterNormalized: diameter,
+                faceDiameterNormalized: size,
                 motionSpeed: speed,
                 enableSpotlightDarkness: isDark,
-                enableHeadTilt: true,
+                enableHeadTilt: false,
                 soloTimeBonusSeconds: 5.0
             )
         }

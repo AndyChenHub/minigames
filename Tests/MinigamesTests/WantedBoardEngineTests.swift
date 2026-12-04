@@ -51,19 +51,50 @@ final class WantedBoardEngineTests: XCTestCase {
         }
     }
 
-    func testEscalatingDifficultyCurve() {
+    func testEscalatingClutterUniformSizeAndCalmSpeed() {
         let lv1 = WantedLevelSpec.spec(for: 1)
+        let lv2 = WantedLevelSpec.spec(for: 2)
         let lv4 = WantedLevelSpec.spec(for: 4)
         let lv6 = WantedLevelSpec.spec(for: 6)
-        let lv9 = WantedLevelSpec.spec(for: 9)
-        let lv12 = WantedLevelSpec.spec(for: 12)
+        let lv7 = WantedLevelSpec.spec(for: 7)
+        let lv10 = WantedLevelSpec.spec(for: 10)
+        let lv14 = WantedLevelSpec.spec(for: 14)
 
-        XCTAssertLessThan(lv1.totalFaces, lv4.totalFaces)
-        XCTAssertLessThan(lv4.totalFaces, lv9.totalFaces)
-        XCTAssertGreaterThan(lv1.faceDiameterNormalized, lv9.faceDiameterNormalized)
+        // Clutter increases steadily across levels
+        XCTAssertLessThan(lv1.totalFaces, lv2.totalFaces)
+        XCTAssertLessThan(lv2.totalFaces, lv4.totalFaces)
+        XCTAssertLessThan(lv4.totalFaces, lv7.totalFaces)
+        XCTAssertLessThan(lv7.totalFaces, lv10.totalFaces)
+
+        // Stationary heavily cluttered levels exist (Lv.2, Lv.4, Lv.7, Lv.10)
+        XCTAssertTrue(lv2.isStationary)
+        XCTAssertTrue(lv4.isStationary)
+        XCTAssertTrue(lv7.isStationary)
+        XCTAssertTrue(lv10.isStationary)
+        XCTAssertGreaterThanOrEqual(lv7.totalFaces, 100)
+        XCTAssertGreaterThanOrEqual(lv10.totalFaces, 140)
+
+        // Blackout spotlight stage remains active at Lv.6
         XCTAssertTrue(lv6.enableSpotlightDarkness)
         XCTAssertFalse(lv1.enableSpotlightDarkness)
-        XCTAssertGreaterThan(lv12.motionSpeed, lv4.motionSpeed)
+
+        // Every single level & entity has the EXACT SAME enlarged face size and calm capped speed!
+        for level in 1...16 {
+            let spec = WantedLevelSpec.spec(for: level)
+            XCTAssertEqual(spec.faceDiameterNormalized, WantedLevelSpec.uniformFaceDiameterNormalized, accuracy: 1e-9)
+            XCTAssertGreaterThanOrEqual(spec.faceDiameterNormalized, 0.21)
+            XCTAssertLessThanOrEqual(spec.motionSpeed, 0.13, "Speed should stay calm on level \(level)")
+
+            let board = WantedBoardEngine(level: level, seed: UInt64(level * 41 + 7), deckFaceIds: sampleDeck, targetFaceId: "face-a")
+            for entity in board.entities {
+                XCTAssertEqual(entity.scaleFactor, 1.0, accuracy: 1e-9)
+                let pose = board.pose(for: entity, at: 3.5)
+                XCTAssertEqual(pose.diameter, WantedLevelSpec.uniformFaceDiameterNormalized, accuracy: 1e-9)
+            }
+        }
+
+        // Endless scaling still grows clutter without speeding up
+        XCTAssertGreaterThanOrEqual(lv14.totalFaces, lv6.totalFaces)
     }
 
     func testCompetitiveSpeedScoring() {

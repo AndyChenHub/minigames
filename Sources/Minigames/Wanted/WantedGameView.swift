@@ -163,7 +163,7 @@ public struct WantedGameView: View {
                     ZStack {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .fill(Color(red: 0.10, green: 0.08, blue: 0.12))
-                            .frame(width: 86, height: 86)
+                            .frame(width: 88, height: 88)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                                     .stroke(Color(red: 0.22, green: 0.10, blue: 0.02), lineWidth: 4)
@@ -175,7 +175,7 @@ public struct WantedGameView: View {
                                 .resizable()
                                 .interpolation(.high)
                                 .scaledToFit()
-                                .frame(width: 74, height: 74)
+                                .frame(width: 80, height: 80)
                         }
                     }
                 }

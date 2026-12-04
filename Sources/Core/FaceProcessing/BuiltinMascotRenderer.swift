@@ -85,6 +85,10 @@ public enum BuiltinMascotRenderer {
 
             let scale = size / 256.0
             cg.scaleBy(x: scale, y: scale)
+            // Slightly enlarge mascot fill around center to match the enlarged 232x244 custom Vision cutouts 1:1
+            cg.translateBy(x: 128, y: 128)
+            cg.scaleBy(x: 1.07, y: 1.07)
+            cg.translateBy(x: -128, y: -128)
 
             let outlineColor = UIColor(red: 0.06, green: 0.07, blue: 0.11, alpha: 1)
 
