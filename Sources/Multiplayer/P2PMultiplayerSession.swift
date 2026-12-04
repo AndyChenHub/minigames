@@ -32,7 +32,22 @@ public final class P2PMultiplayerSession: ObservableObject {
     @Published public private(set) var players: [PlayerProfile] = []
     @Published public private(set) var syncedPlayerIds: Set<String> = []
     @Published public private(set) var nearbyRooms: [NearbyRoom] = []
+    @Published public var selectedGame: MinigameID = .wanted {
+        didSet {
+            if role == .host && phase == .inLobby {
+                startAdvertising()
+                broadcastLobbySnapshot()
+            }
+        }
+    }
     @Published public var matchConfig: WantedMatchConfig = .standard {
+        didSet {
+            if role == .host && phase == .inLobby {
+                broadcastLobbySnapshot()
+            }
+        }
+    }
+    @Published public var timberConfig: TimberMatchConfig = .standard {
         didSet {
             if role == .host && phase == .inLobby {
                 broadcastLobbySnapshot()
@@ -65,6 +80,10 @@ public final class P2PMultiplayerSession: ObservableObject {
     public var onWrongTapNotice: ((UInt64, Int, String, [PlayerMatchStats]) -> Void)?
     public var onRoundResolved: ((RoundResolutionPayload) -> Void)?
     public var onMatchFinished: ((UInt64, [PlayerMatchStats]) -> Void)?
+    public var onTimberMatchStarted: ((TimberMatchStartPayload) -> Void)?
+    public var onTimberProgressReceived: ((TimberProgressPayload, String) -> Void)?
+    public var onTimberStandingsSync: ((UInt64, [TimberPlayerProgress]) -> Void)?
+    public var onTimberMatchFinished: ((UInt64, [TimberPlayerProgress]) -> Void)?
     public var onReturnToLobby: ((UInt64) -> Void)?
     public var onPlayerDisconnectedDuringMatch: ((String) -> Void)?
     public var onHostDisconnected: (() -> Void)?
@@ -290,7 +309,7 @@ public final class P2PMultiplayerSession: ObservableObject {
         let info: [String: String] = [
             "code": roomCode,
             "host": String(localDisplayName.prefix(16)),
-            "game": MinigameID.wanted.rawValue,
+            "game": selectedGame.rawValue,
             "players": "\(players.count)"
         ]
         let adv = MCNearbyServiceAdvertiser(
@@ -308,7 +327,9 @@ public final class P2PMultiplayerSession: ObservableObject {
         let deck = faceStore?.activeLocalDeck ?? []
         let snapshot = WireMessage.lobbySnapshot(
             roomCode: roomCode,
+            selectedGame: selectedGame,
             config: matchConfig,
+            timberConfig: timberConfig,
             players: players,
             deckManifest: deck,
             syncedPlayerIds: Array(syncedPlayerIds)
@@ -404,10 +425,12 @@ public final class P2PMultiplayerSession: ObservableObject {
             startAdvertising()
             broadcastLobbySnapshot()
 
-        case .lobbySnapshot(let code, let config, let roster, let deckManifest, let syncedIds):
+        case .lobbySnapshot(let code, let game, let config, let tConfig, let roster, let deckManifest, let syncedIds):
             guard role == .client else { return }
             self.roomCode = code
+            self.selectedGame = game
             self.matchConfig = config
+            self.timberConfig = tConfig
             self.players = roster
             self.syncedPlayerIds = Set(syncedIds)
             handleClientDeckManifest(deckManifest)
@@ -477,6 +500,21 @@ public final class P2PMultiplayerSession: ObservableObject {
 
         case .matchFinished(let epoch, let standings):
             onMatchFinished?(epoch, standings)
+
+        case .timberMatchStarted(let payload):
+            phase = .inMatch
+            onTimberMatchStarted?(payload)
+
+        case .timberProgress(let update):
+            guard role == .host else { return }
+            let senderId = peerToPlayerId[peer] ?? update.playerId
+            onTimberProgressReceived?(update, senderId)
+
+        case .timberStandingsSync(let epoch, let standings):
+            onTimberStandingsSync?(epoch, standings)
+
+        case .timberMatchFinished(let epoch, let finalStandings):
+            onTimberMatchFinished?(epoch, finalStandings)
 
         case .returnToLobby(let epoch):
             phase = .inLobby

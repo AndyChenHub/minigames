@@ -64,6 +64,22 @@ final class SwiftUILayoutTests: XCTestCase {
                 label: "WantedResultsView-\(deviceName)"
             )
             appState.wantedViewModel.leaveMatch()
+
+            // 7. TimberGameView (endless tree chop)
+            appState.timberViewModel.startSoloSprint()
+            assertRendersCleanly(
+                TimberGameView(viewModel: appState.timberViewModel, onExit: {}),
+                size: size,
+                label: "TimberGameView-\(deviceName)"
+            )
+
+            // 8. TimberResultsView
+            assertRendersCleanly(
+                TimberResultsView(viewModel: appState.timberViewModel, onPlayAgain: {}, onExit: {}),
+                size: size,
+                label: "TimberResultsView-\(deviceName)"
+            )
+            appState.timberViewModel.leaveMatch()
         }
     }
 

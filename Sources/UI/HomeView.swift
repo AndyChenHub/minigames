@@ -41,6 +41,8 @@ public struct HomeView: View {
 
                         customFacesQuickCard
 
+                        featuredTimberCard
+
                         architectureReadyCard
                     }
                     .padding(.horizontal, 18)
@@ -59,9 +61,16 @@ public struct HomeView: View {
             .sheet(isPresented: $showUpdater) {
                 UpdateSheetView(updater: updater)
             }
-            .fullScreenCover(isPresented: $appState.isShowingWantedGame) {
-                WantedGameView(viewModel: appState.wantedViewModel) {
-                    appState.dismissGame()
+            .fullScreenCover(item: $appState.activeGame) { game in
+                switch game {
+                case .wanted:
+                    WantedGameView(viewModel: appState.wantedViewModel) {
+                        appState.dismissGame()
+                    }
+                case .timber:
+                    TimberGameView(viewModel: appState.timberViewModel) {
+                        appState.dismissGame()
+                    }
                 }
             }
         }
@@ -255,7 +264,7 @@ public struct HomeView: View {
 
                 Button {
                     ArcadeFeedback.shared.playButtonTap()
-                    appState.isShowingLobby = true
+                    appState.openLobby(for: .wanted)
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "wifi")
@@ -328,6 +337,124 @@ public struct HomeView: View {
             .overlay(RoundedRectangle(cornerRadius: 22).stroke(ArcadeTheme.coral.opacity(0.35), lineWidth: 1.5))
         }
         .accessibilityIdentifier("home.faceStudioButton")
+    }
+
+    // MARK: - Featured TIMBER! Minigame Card
+
+    private var featuredTimberCard: some View {
+        VStack(spacing: 16) {
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.16, green: 0.72, blue: 0.44),
+                        Color(red: 0.08, green: 0.36, blue: 0.24)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                VStack(spacing: 10) {
+                    HStack {
+                        Text("★ MINIGAME #2 ★")
+                            .font(.system(size: 11, weight: .black, design: .rounded))
+                            .tracking(1.8)
+                            .foregroundStyle(Color(red: 0.04, green: 0.18, blue: 0.10))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.45), in: Capsule())
+                        Spacer()
+                        Label("1–8 Players", systemImage: "person.2.fill")
+                            .font(.system(size: 11, weight: .black, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.35), in: Capsule())
+                    }
+
+                    HStack(spacing: 10) {
+                        Text("🪓")
+                            .font(.system(size: 34))
+                        Text("TIMBER!")
+                            .font(.system(size: 36, weight: .black, design: .rounded))
+                            .tracking(2)
+                            .foregroundStyle(.white)
+                        Text("🌲")
+                            .font(.system(size: 34))
+                    }
+
+                    Text("Chop an endless tree from the safe side opposite each branch. Wrong side costs a 0.5s bonk penalty!")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.90))
+                        .multilineTextAlignment(.center)
+                }
+                .padding(18)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+
+            VStack(spacing: 10) {
+                Button {
+                    ArcadeFeedback.shared.playButtonTap()
+                    appState.launchSoloTimber()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "play.fill")
+                        Text("Play Solo Chop Blitz")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        Spacer()
+                        if appState.timberViewModel.soloBestChops > 0 {
+                            Text("BEST \(appState.timberViewModel.soloBestChops)")
+                                .font(.system(size: 12, weight: .black, design: .monospaced))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.black.opacity(0.22), in: Capsule())
+                        }
+                    }
+                    .font(.system(size: 17, weight: .black, design: .rounded))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 15)
+                    .background(
+                        LinearGradient(
+                            colors: [ArcadeTheme.mint, Color(red: 0.14, green: 0.72, blue: 0.44)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    )
+                }
+                .accessibilityIdentifier("home.timberSoloButton")
+
+                Button {
+                    ArcadeFeedback.shared.playButtonTap()
+                    appState.openLobby(for: .timber)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "wifi")
+                        Text("Timber Race (Host / Join)")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                        Spacer()
+                        Text("P2P")
+                            .font(.system(size: 11, weight: .black, design: .monospaced))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(ArcadeTheme.mint, in: Capsule())
+                    }
+                    .font(.system(size: 16, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 15)
+                    .background(Color.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(ArcadeTheme.mint.opacity(0.45), lineWidth: 1.5))
+                }
+                .accessibilityIdentifier("home.timberMultiplayerButton")
+            }
+        }
+        .padding(16)
+        .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26).stroke(ArcadeTheme.mint.opacity(0.28), lineWidth: 1))
     }
 
     // MARK: - Future Minigames Platform Card

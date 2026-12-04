@@ -31,6 +31,7 @@ public final class ArcadeFeedback {
     private var tickBuffer: AVAudioPCMBuffer?
     private var victoryBuffer: AVAudioPCMBuffer?
     private var tapBuffer: AVAudioPCMBuffer?
+    private var chopBuffer: AVAudioPCMBuffer?
 
     private let notificationHaptic = UINotificationFeedbackGenerator()
     private let lightImpact = UIImpactFeedbackGenerator(style: .light)
@@ -101,6 +102,12 @@ public final class ArcadeFeedback {
             (freq: 660.0, duration: 0.025, wave: .sine, gain: 0.24)
         ])
 
+        // Punchy wooden axe chop thwack
+        chopBuffer = synthesizeSequence([
+            (freq: 290.0, duration: 0.024, wave: .triangle, gain: 0.65),
+            (freq: 165.0, duration: 0.032, wave: .saw, gain: 0.42)
+        ])
+
         // Match victory fanfare
         victoryBuffer = synthesizeSequence([
             (freq: 523.25, duration: 0.085, wave: .squareSoft, gain: 0.55),
@@ -159,6 +166,13 @@ public final class ArcadeFeedback {
         if hapticsEnabled {
             mediumImpact.impactOccurred(intensity: 1.0)
         }
+    }
+
+    public func playWoodChop() {
+        if hapticsEnabled {
+            lightImpact.impactOccurred(intensity: 0.85)
+        }
+        play(buffer: chopBuffer)
     }
 
     public func playVictory() {

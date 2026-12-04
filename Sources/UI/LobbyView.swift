@@ -250,7 +250,7 @@ public struct LobbyView: View {
                                 Text("\(room.hostName)'s Room")
                                     .font(.system(size: 15, weight: .bold, design: .rounded))
                                     .foregroundStyle(.white)
-                                Text("WANTED! • \(room.playerCount) player\(room.playerCount == 1 ? "" : "s")")
+                                Text("\(MinigameCatalog.definition(for: room.gameId).title) • \(room.playerCount) player\(room.playerCount == 1 ? "" : "s")")
                                     .font(.system(size: 12, weight: .medium, design: .rounded))
                                     .foregroundStyle(.white.opacity(0.65))
                             }
@@ -323,7 +323,7 @@ public struct LobbyView: View {
                         .tracking(1.4)
                         .foregroundStyle(.white.opacity(0.6))
                     Spacer()
-                    if p2p.role == .host {
+                    if p2p.role == .host && p2p.selectedGame == .wanted {
                         Button {
                             showFaceStudio = true
                         } label: {
@@ -373,41 +373,82 @@ public struct LobbyView: View {
             // Host Match Config Controls
             if p2p.role == .host {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("RACE SETTINGS")
+                    Text("GAME & RACE SETTINGS")
                         .font(.system(size: 11, weight: .black, design: .rounded))
                         .tracking(1.4)
                         .foregroundStyle(.white.opacity(0.6))
 
-                    HStack {
-                        Text("Rounds")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                        Spacer(minLength: 8)
-                        Picker("Rounds", selection: $p2p.matchConfig.totalRounds) {
-                            Text("5").tag(5)
-                            Text("10").tag(10)
-                            Text("15").tag(15)
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(width: 156)
+                    Picker("Minigame", selection: $p2p.selectedGame) {
+                        Text("WANTED!").tag(MinigameID.wanted)
+                        Text("TIMBER!").tag(MinigameID.timber)
                     }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("lobby.gamePicker")
 
-                    HStack {
-                        Text("Starting Level")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                        Spacer(minLength: 8)
-                        Picker("Starting Level", selection: $p2p.matchConfig.startingLevel) {
-                            Text("Lv.1").tag(1)
-                            Text("Lv.3").tag(3)
-                            Text("Lv.6").tag(6)
+                    if p2p.selectedGame == .wanted {
+                        HStack {
+                            Text("Rounds")
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Spacer(minLength: 8)
+                            Picker("Rounds", selection: $p2p.matchConfig.totalRounds) {
+                                Text("5").tag(5)
+                                Text("10").tag(10)
+                                Text("15").tag(15)
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 156)
                         }
-                        .pickerStyle(.segmented)
-                        .frame(width: 156)
+
+                        HStack {
+                            Text("Starting Level")
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Spacer(minLength: 8)
+                            Picker("Starting Level", selection: $p2p.matchConfig.startingLevel) {
+                                Text("Lv.1").tag(1)
+                                Text("Lv.3").tag(3)
+                                Text("Lv.6").tag(6)
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 156)
+                        }
+                    } else {
+                        HStack {
+                            Text("Target Chops")
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Spacer(minLength: 8)
+                            Picker("Target Chops", selection: $p2p.timberConfig.targetChops) {
+                                Text("40").tag(40)
+                                Text("60").tag(60)
+                                Text("100").tag(100)
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 156)
+                        }
+
+                        HStack {
+                            Text("Time Limit")
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Spacer(minLength: 8)
+                            Picker("Time Limit", selection: $p2p.timberConfig.durationSeconds) {
+                                Text("30s").tag(30.0)
+                                Text("45s").tag(45.0)
+                                Text("60s").tag(60.0)
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 156)
+                        }
                     }
                 }
                 .padding(16)
@@ -416,11 +457,12 @@ public struct LobbyView: View {
 
                 Button {
                     ArcadeFeedback.shared.playButtonTap()
-                    appState.launchHostMultiplayerWanted()
+                    appState.launchHostMultiplayerGame()
                 } label: {
+                    let gameTitle = MinigameCatalog.definition(for: p2p.selectedGame).title
                     HStack(spacing: 10) {
                         Image(systemName: "play.fill")
-                        Text(p2p.players.count > 1 ? "START WANTED! RACE (\(p2p.players.count) PLAYERS)" : "START WANTED! RACE")
+                        Text(p2p.players.count > 1 ? "START \(gameTitle) (\(p2p.players.count) PLAYERS)" : "START \(gameTitle)")
                             .lineLimit(1)
                             .minimumScaleFactor(0.82)
                     }
@@ -432,14 +474,21 @@ public struct LobbyView: View {
                 }
                 .accessibilityIdentifier("lobby.startMatchButton")
             } else {
+                let gameTitle = MinigameCatalog.definition(for: p2p.selectedGame).title
                 VStack(spacing: 6) {
                     ProgressView().tint(ArcadeTheme.gold)
-                    Text("Waiting for host to launch Wanted!...")
+                    Text("Waiting for host to launch \(gameTitle)...")
                         .font(.system(size: 14, weight: .bold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.8))
-                    Text("\(p2p.matchConfig.totalRounds) escalating rounds starting at Lv.\(p2p.matchConfig.startingLevel)")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.55))
+                    if p2p.selectedGame == .wanted {
+                        Text("\(p2p.matchConfig.totalRounds) escalating rounds starting at Lv.\(p2p.matchConfig.startingLevel)")
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.55))
+                    } else {
+                        Text("First to \(p2p.timberConfig.targetChops) chops • \(Int(p2p.timberConfig.durationSeconds))s cap")
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(18)

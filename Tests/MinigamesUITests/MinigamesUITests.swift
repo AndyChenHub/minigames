@@ -167,12 +167,53 @@ final class MinigamesUITests: XCTestCase {
         arenaCanvas.tap()
         Thread.sleep(forTimeInterval: 0.25)
 
-        // Exit cleanly back to Home
+        // Exit Wanted cleanly back to Home
         exitBtn.tap()
         let leaveConfirm = app.buttons["Leave Match"]
         XCTAssertTrue(leaveConfirm.waitForExistence(timeout: 5), "Leave confirmation sheet should appear")
         leaveConfirm.tap()
         XCTAssertTrue(soloBtn.waitForExistence(timeout: 6), "Should return cleanly to Home screen")
+
+        // 6. Scroll to TIMBER! Minigame #2, launch it, verify ZERO overlapping HUD frames, chop left & right, and exit!
+        let timberSoloBtn = app.buttons["home.timberSoloButton"]
+        if !timberSoloBtn.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(timberSoloBtn.waitForExistence(timeout: 6), "Timber Solo button should exist on Home")
+        timberSoloBtn.tap()
+
+        let timberExit = app.buttons["timber.exitButton"]
+        let timberChops = app.descendants(matching: .any)["timber.chopsBadge"].firstMatch
+        let timberTimer = app.descendants(matching: .any)["timber.timerBadge"].firstMatch
+        let leftZone = app.descendants(matching: .any)["timber.leftTapZone"].firstMatch
+        let rightZone = app.descendants(matching: .any)["timber.rightTapZone"].firstMatch
+
+        XCTAssertTrue(timberExit.waitForExistence(timeout: 8), "Timber game should open")
+        XCTAssertTrue(leftZone.waitForExistence(timeout: 6), "Timber left chop zone should exist")
+        XCTAssertTrue(rightZone.exists, "Timber right chop zone should exist")
+
+        assertNoOverlapsAndInBounds(
+            screen: "TimberGame",
+            elements: [
+                ("timber.exitButton", timberExit),
+                ("timber.chopsBadge", timberChops),
+                ("timber.timerBadge", timberTimer),
+                ("timber.leftTapZone", leftZone),
+                ("timber.rightTapZone", rightZone)
+            ],
+            screenBounds: screenBounds
+        )
+        attachScreenshot(named: "07_TimberGameplay")
+
+        // Exercise both left and right chops cleanly
+        leftZone.tap()
+        rightZone.tap()
+
+        timberExit.tap()
+        let leaveTimberConfirm = app.buttons["Leave Game"]
+        XCTAssertTrue(leaveTimberConfirm.waitForExistence(timeout: 5), "Leave Timber confirmation should appear")
+        leaveTimberConfirm.tap()
+        XCTAssertTrue(timberExit.waitForNonExistence(timeout: 6), "Should dismiss Timber cleanly back to Home")
     }
 
     // MARK: - Frame Overlap & Bounds Checker

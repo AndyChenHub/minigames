@@ -160,13 +160,12 @@ def build_source_json(
                 "name": APP_NAME,
                 "bundleIdentifier": BUNDLE_ID,
                 "developerName": DEVELOPER_NAME,
-                "subtitle": "Wanted! Custom Face Party Arcade",
+                "subtitle": "Wanted! & Timber! Party Arcade",
                 "localizedDescription": (
                     "Local zero-latency multiplayer party minigames built natively for iOS.\n\n"
-                    "• WANTED! — Classic DS-inspired find-the-face arcade with 10+ escalating levels, "
-                    "moving lanes, bouncing crowds, spinning vortexes, and Blackout spotlights.\n"
-                    "• Custom Face Studio — Upload photos and Apple Vision automatically crops, straightens, "
-                    "cuts out, and matches every face to identical size.\n"
+                    "• WANTED! — Classic DS-inspired find-the-face arcade with cluttered stationary piles, "
+                    "calm moving lanes, Blackout spotlights, and Apple Vision custom face cropping.\n"
+                    "• TIMBER! — Endless tree-chopping blitz: tap the safe side opposite each branch or take a 0.5s bonk penalty! Solo sprint & live P2P races.\n"
                     "• Direct P2P Wi-Fi / Bluetooth Multiplayer — Synchronized monotonic clocks & atomic race-free scoring."
                 ),
                 "iconURL": versioned_icon_url,

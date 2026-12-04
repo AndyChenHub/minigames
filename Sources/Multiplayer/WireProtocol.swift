@@ -108,11 +108,116 @@ public struct RoundResolutionPayload: Codable, Hashable, Sendable {
     }
 }
 
+public struct TimberMatchConfig: Codable, Hashable, Sendable {
+    public var targetChops: Int
+    public var durationSeconds: Double
+
+    public static let standard = TimberMatchConfig(
+        targetChops: 60,
+        durationSeconds: 30.0
+    )
+
+    public init(targetChops: Int = 60, durationSeconds: Double = 30.0) {
+        self.targetChops = max(20, min(200, targetChops))
+        self.durationSeconds = max(15.0, min(90.0, durationSeconds))
+    }
+}
+
+public struct TimberPlayerProgress: Codable, Hashable, Sendable, Identifiable {
+    public var id: String { playerId }
+    public let playerId: String
+    public var displayName: String
+    public var badgeEmoji: String
+    public var chops: Int
+    public var score: Int
+    public var currentStreak: Int
+    public var bestStreak: Int
+    public var penalties: Int
+    public var finishedElapsedMs: Int?
+
+    public init(
+        playerId: String,
+        displayName: String,
+        badgeEmoji: String = "🪓",
+        chops: Int = 0,
+        score: Int = 0,
+        currentStreak: Int = 0,
+        bestStreak: Int = 0,
+        penalties: Int = 0,
+        finishedElapsedMs: Int? = nil
+    ) {
+        self.playerId = playerId
+        self.displayName = displayName
+        self.badgeEmoji = badgeEmoji
+        self.chops = chops
+        self.score = score
+        self.currentStreak = currentStreak
+        self.bestStreak = bestStreak
+        self.penalties = penalties
+        self.finishedElapsedMs = finishedElapsedMs
+    }
+}
+
+public struct TimberMatchStartPayload: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let config: TimberMatchConfig
+    public let treeSeed: UInt64
+    public let hostStartUptimeMs: Int64
+    public let standings: [TimberPlayerProgress]
+
+    public init(
+        epoch: UInt64,
+        config: TimberMatchConfig,
+        treeSeed: UInt64,
+        hostStartUptimeMs: Int64,
+        standings: [TimberPlayerProgress]
+    ) {
+        self.epoch = epoch
+        self.config = config
+        self.treeSeed = treeSeed
+        self.hostStartUptimeMs = hostStartUptimeMs
+        self.standings = standings
+    }
+}
+
+public struct TimberProgressPayload: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let playerId: String
+    public let chops: Int
+    public let score: Int
+    public let currentStreak: Int
+    public let bestStreak: Int
+    public let penalties: Int
+    public let finishedElapsedMs: Int?
+
+    public init(
+        epoch: UInt64,
+        playerId: String,
+        chops: Int,
+        score: Int,
+        currentStreak: Int,
+        bestStreak: Int,
+        penalties: Int,
+        finishedElapsedMs: Int?
+    ) {
+        self.epoch = epoch
+        self.playerId = playerId
+        self.chops = chops
+        self.score = score
+        self.currentStreak = currentStreak
+        self.bestStreak = bestStreak
+        self.penalties = penalties
+        self.finishedElapsedMs = finishedElapsedMs
+    }
+}
+
 public enum WireMessage: Codable, Sendable {
     case hello(profile: PlayerProfile)
     case lobbySnapshot(
         roomCode: String,
+        selectedGame: MinigameID,
         config: WantedMatchConfig,
+        timberConfig: TimberMatchConfig,
         players: [PlayerProfile],
         deckManifest: [FaceAsset],
         syncedPlayerIds: [String]
@@ -139,5 +244,9 @@ public enum WireMessage: Codable, Sendable {
     )
     case roundResolved(resolution: RoundResolutionPayload)
     case matchFinished(epoch: UInt64, finalStandings: [PlayerMatchStats])
+    case timberMatchStarted(payload: TimberMatchStartPayload)
+    case timberProgress(update: TimberProgressPayload)
+    case timberStandingsSync(epoch: UInt64, standings: [TimberPlayerProgress])
+    case timberMatchFinished(epoch: UInt64, finalStandings: [TimberPlayerProgress])
     case returnToLobby(epoch: UInt64)
 }
