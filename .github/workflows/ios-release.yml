@@ -160,10 +160,16 @@ jobs:
             -default-test-execution-time-allowance 120 \
             -maximum-test-execution-time-allowance 180 \
             -resultBundlePath build/TestResults-Unit.xcresult 2>&1 | tee build/unit-tests.log; then
-            grep -Ev "canOpenURL|fopen failed|IOSurfaceClientSetSurfaceNotify|OSStatus error" build/unit-tests.log \
-              | grep -E "Test Case.*failed|Test Suite.*failed|error:|XCTAssert|OVERLAP|Timed out|Execution was interrupted|Fatal error|crashed|TEST FAILED" \
-              | tail -n 8 | while IFS= read -r line; do
-              echo "::error title=Unit Test Failure::$line"
+            SUMMARY=$(xcrun xcresulttool get test-results summary --path build/TestResults-Unit.xcresult 2>/dev/null | tr '\n' ' ' | cut -c1-500 || true)
+            [ -n "$SUMMARY" ] && echo "::error title=Unit Test Summary::$SUMMARY"
+            MATCHES=$(grep -Ev "canOpenURL|fopen failed|IOSurfaceClientSetSurfaceNotify|OSStatus error" build/unit-tests.log \
+              | grep -iE "test case.*failed|test suite.*failed|testing failed|test execute failed|restarting after|crash|fatal error|assertion|xctassert|timed out|interrupted|signal|exception|error:" \
+              | tail -n 7 || true)
+            if [ -z "$MATCHES" ]; then
+              MATCHES=$(grep -Ev "canOpenURL|fopen failed|IOSurfaceClientSetSurfaceNotify|^\s*$" build/unit-tests.log | tail -n 7 || true)
+            fi
+            printf '%s\n' "$MATCHES" | while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error title=Unit Test Failure::$line"
             done
             exit 1
           fi
@@ -184,10 +190,14 @@ jobs:
             -default-test-execution-time-allowance 180 \
             -maximum-test-execution-time-allowance 240 \
             -resultBundlePath build/TestResults-UI.xcresult 2>&1 | tee build/ui-tests.log; then
-            grep -Ev "canOpenURL|fopen failed|IOSurfaceClientSetSurfaceNotify|OSStatus error" build/ui-tests.log \
-              | grep -E "Test Case.*failed|Test Suite.*failed|error:|XCTAssert|OVERLAP|Timed out|Execution was interrupted|overflows screen|Fatal error|crashed|TEST FAILED" \
-              | tail -n 8 | while IFS= read -r line; do
-              echo "::error title=UI Test Failure::$line"
+            MATCHES=$(grep -Ev "canOpenURL|fopen failed|IOSurfaceClientSetSurfaceNotify|OSStatus error" build/ui-tests.log \
+              | grep -iE "test case.*failed|test suite.*failed|testing failed|test execute failed|restarting after|crash|fatal error|assertion|xctassert|overlap|overflows screen|timed out|interrupted|signal|exception|error:" \
+              | tail -n 8 || true)
+            if [ -z "$MATCHES" ]; then
+              MATCHES=$(grep -Ev "canOpenURL|fopen failed|IOSurfaceClientSetSurfaceNotify|^\s*$" build/ui-tests.log | tail -n 8 || true)
+            fi
+            printf '%s\n' "$MATCHES" | while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error title=UI Test Failure::$line"
             done
             exit 1
           fi
