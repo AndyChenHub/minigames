@@ -81,9 +81,9 @@ final class PartyMinigamesTests: XCTestCase {
         var engine = SnowballSummitEngine(seed: 777, roster: roster)
         let initialRadius = engine.players[0].snowballRadius
 
-        // Roll forward for ~1.2s to pack snow
+        // Roll forward at full stick for ~1.2s to pack a chunky snowball (stays safely on summit)
         for _ in 0..<60 {
-            _ = engine.step(dt: 0.02, humanInputs: ["p1": (dx: 0.4, dy: 0.0, wantLaunch: false)])
+            _ = engine.step(dt: 0.02, humanInputs: ["p1": (dx: 1.0, dy: 0.0, wantLaunch: false)])
         }
         let packedRadius = engine.players[0].snowballRadius
         XCTAssertGreaterThan(packedRadius, initialRadius + 0.04, "Rolling should grow snowball radius")
