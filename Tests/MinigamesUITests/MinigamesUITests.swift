@@ -146,7 +146,6 @@ final class MinigamesUITests: XCTestCase {
         let soloBtn = app.buttons["home.soloButton"]
         scrollUntilHittable(soloBtn, in: screenBounds)
         XCTAssertTrue(soloBtn.waitForExistence(timeout: 6), "Wanted Solo button should exist under Play Solo")
-        soloBtn.tap()
 
         let exitBtn = app.buttons["wanted.exitButton"]
         let levelHeader = app.descendants(matching: .any)["wanted.levelHeader"].firstMatch
@@ -156,9 +155,9 @@ final class MinigamesUITests: XCTestCase {
         let rightStatBox = app.descendants(matching: .any)["wanted.rightStatBox"].firstMatch
         let arenaCanvas = app.descendants(matching: .any)["wanted.arenaCanvas"].firstMatch
 
-        XCTAssertTrue(exitBtn.waitForExistence(timeout: 8), "Wanted game should open")
+        XCTAssertTrue(tapAndWait(soloBtn, for: exitBtn, timeout: 10), "Wanted game should open")
         XCTAssertTrue(arenaCanvas.waitForExistence(timeout: 8), "Wanted crowd canvas should render")
-        Thread.sleep(forTimeInterval: 0.9)
+        Thread.sleep(forTimeInterval: 0.7)
 
         assertNoOverlapsAndInBounds(
             screen: "WantedGame",
@@ -184,16 +183,15 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(leaveWantedConfirm.waitForExistence(timeout: 5))
         leaveWantedConfirm.tap()
         XCTAssertTrue(exitBtn.waitForNonExistence(timeout: 6))
-        Thread.sleep(forTimeInterval: 0.35)
+        Thread.sleep(forTimeInterval: 0.45)
 
         // 6. Open Custom Face Studio & verify non-overlap
         let faceBtn = app.buttons["home.faceStudioButton"]
         scrollUntilHittable(faceBtn, in: screenBounds)
         XCTAssertTrue(faceBtn.waitForExistence(timeout: 6), "Face Studio button should exist on Home")
-        faceBtn.tap()
         let uploadBtn = app.descendants(matching: .any)["faceStudio.uploadButton"].firstMatch
         let faceDoneBtn = app.buttons["faceStudio.doneButton"]
-        XCTAssertTrue(faceDoneBtn.waitForExistence(timeout: 6), "Face Studio should open")
+        XCTAssertTrue(tapAndWait(faceBtn, for: faceDoneBtn, timeout: 8), "Face Studio should open")
         XCTAssertTrue(uploadBtn.waitForExistence(timeout: 6), "Upload Photos button should appear")
 
         assertNoOverlapsAndInBounds(
@@ -206,13 +204,13 @@ final class MinigamesUITests: XCTestCase {
         )
         attachScreenshot(named: "06_FaceStudio")
         faceDoneBtn.tap()
-        Thread.sleep(forTimeInterval: 0.35)
+        XCTAssertTrue(faceDoneBtn.waitForNonExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 0.45)
 
         // 7. Launch TIMBER! Minigame #2, verify ZERO overlapping HUD frames, chop left & right, and exit!
         let timberSoloBtn = app.buttons["home.timberSoloButton"]
         scrollUntilHittable(timberSoloBtn, in: screenBounds)
         XCTAssertTrue(timberSoloBtn.waitForExistence(timeout: 6), "Timber Solo button should exist on Home")
-        timberSoloBtn.tap()
 
         let timberExit = app.buttons["timber.exitButton"]
         let timberChops = app.descendants(matching: .any)["timber.chopsBadge"].firstMatch
@@ -220,7 +218,7 @@ final class MinigamesUITests: XCTestCase {
         let leftZone = app.descendants(matching: .any)["timber.leftTapZone"].firstMatch
         let rightZone = app.descendants(matching: .any)["timber.rightTapZone"].firstMatch
 
-        XCTAssertTrue(timberExit.waitForExistence(timeout: 8), "Timber game should open")
+        XCTAssertTrue(tapAndWait(timberSoloBtn, for: timberExit, timeout: 10), "Timber game should open")
         XCTAssertTrue(leftZone.waitForExistence(timeout: 6))
         XCTAssertTrue(rightZone.exists)
 
@@ -244,22 +242,20 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(leaveTimberConfirm.waitForExistence(timeout: 5))
         leaveTimberConfirm.tap()
         XCTAssertTrue(timberExit.waitForNonExistence(timeout: 6))
-        Thread.sleep(forTimeInterval: 0.35)
+        Thread.sleep(forTimeInterval: 0.45)
 
         // 8. Launch HOT ROPE JUMP (Mario Party #3), verify ZERO overlapping HUD & Jump Zone, tap jump & exit!
         let hotRopeSoloBtn = app.buttons["home.hotRopeSoloButton"]
         scrollUntilHittable(hotRopeSoloBtn, in: screenBounds)
         XCTAssertTrue(hotRopeSoloBtn.waitForExistence(timeout: 6), "Hot Rope Jump Solo button should exist on Home")
-        hotRopeSoloBtn.tap()
 
         let ropeExit = app.buttons["hotRope.exitButton"]
         let ropeJumps = app.descendants(matching: .any)["hotRope.jumpsBadge"].firstMatch
         let ropeStatus = app.descendants(matching: .any)["hotRope.statusBadge"].firstMatch
         let ropeZone = app.descendants(matching: .any)["hotRope.jumpZone"].firstMatch
 
-        XCTAssertTrue(ropeExit.waitForExistence(timeout: 8), "Hot Rope Jump should open")
+        XCTAssertTrue(tapAndWait(hotRopeSoloBtn, for: ropeExit, timeout: 10), "Hot Rope Jump should open")
         XCTAssertTrue(ropeZone.waitForExistence(timeout: 6))
-        Thread.sleep(forTimeInterval: 0.15)
 
         assertNoOverlapsAndInBounds(
             screen: "HotRopeJump",
@@ -279,13 +275,12 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(leaveRopeConfirm.waitForExistence(timeout: 5))
         leaveRopeConfirm.tap()
         XCTAssertTrue(ropeExit.waitForNonExistence(timeout: 6))
-        Thread.sleep(forTimeInterval: 0.35)
+        Thread.sleep(forTimeInterval: 0.45)
 
         // 9. Launch SNOWBALL SUMMIT (Mario Party #4), verify ZERO overlapping HUD, Arena & Throw Dock, and exit!
         let snowballSoloBtn = app.buttons["home.snowballSoloButton"]
         scrollUntilHittable(snowballSoloBtn, in: screenBounds)
         XCTAssertTrue(snowballSoloBtn.waitForExistence(timeout: 6), "Snowball Summit Solo button should exist on Home")
-        snowballSoloBtn.tap()
 
         let snowExit = app.buttons["snowball.exitButton"]
         let snowAlive = app.descendants(matching: .any)["snowball.aliveBadge"].firstMatch
@@ -293,10 +288,9 @@ final class MinigamesUITests: XCTestCase {
         let snowArena = app.descendants(matching: .any)["snowball.arenaCanvas"].firstMatch
         let snowThrow = app.buttons["snowball.throwButton"]
 
-        XCTAssertTrue(snowExit.waitForExistence(timeout: 8), "Snowball Summit should open")
+        XCTAssertTrue(tapAndWait(snowballSoloBtn, for: snowExit, timeout: 10), "Snowball Summit should open")
         XCTAssertTrue(snowArena.waitForExistence(timeout: 6))
         XCTAssertTrue(snowThrow.exists)
-        Thread.sleep(forTimeInterval: 0.7)
 
         assertNoOverlapsAndInBounds(
             screen: "SnowballSummit",
@@ -316,13 +310,12 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(leaveSnowConfirm.waitForExistence(timeout: 5))
         leaveSnowConfirm.tap()
         XCTAssertTrue(snowExit.waitForNonExistence(timeout: 6))
-        Thread.sleep(forTimeInterval: 0.35)
+        Thread.sleep(forTimeInterval: 0.45)
 
         // 10. Launch BOOKSQUIRM (Mario Party #5), verify ZERO overlapping HUD, Storybook Canvas & Status Dock, and exit!
         let bookSoloBtn = app.buttons["home.booksquirmSoloButton"]
         scrollUntilHittable(bookSoloBtn, in: screenBounds)
         XCTAssertTrue(bookSoloBtn.waitForExistence(timeout: 6), "Booksquirm Solo button should exist on Home")
-        bookSoloBtn.tap()
 
         let bookExit = app.buttons["booksquirm.exitButton"]
         let bookPage = app.descendants(matching: .any)["booksquirm.pageBadge"].firstMatch
@@ -330,10 +323,9 @@ final class MinigamesUITests: XCTestCase {
         let bookArena = app.descendants(matching: .any)["booksquirm.arenaCanvas"].firstMatch
         let bookDock = app.descendants(matching: .any)["booksquirm.statusDock"].firstMatch
 
-        XCTAssertTrue(bookExit.waitForExistence(timeout: 8), "Booksquirm should open")
+        XCTAssertTrue(tapAndWait(bookSoloBtn, for: bookExit, timeout: 10), "Booksquirm should open")
         XCTAssertTrue(bookArena.waitForExistence(timeout: 6))
         XCTAssertTrue(bookDock.exists)
-        Thread.sleep(forTimeInterval: 0.7)
 
         assertNoOverlapsAndInBounds(
             screen: "Booksquirm",
@@ -357,14 +349,29 @@ final class MinigamesUITests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func scrollUntilHittable(_ element: XCUIElement, in screenBounds: CGRect, maxSwipes: Int = 8) {
-        let safeTapZone = screenBounds.insetBy(dx: 0, dy: 56)
+    /// Scrolls smoothly with zero inertial momentum so subsequent button taps are never swallowed by deceleration.
+    private func scrollUntilHittable(_ element: XCUIElement, in screenBounds: CGRect, maxSwipes: Int = 10) {
+        let safeTapZone = screenBounds.insetBy(dx: 0, dy: 84)
         var swipes = 0
         while (!element.exists || !element.isHittable || !safeTapZone.contains(element.frame)) && swipes < maxSwipes {
-            app.swipeUp()
-            Thread.sleep(forTimeInterval: 0.2)
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32))
+            start.press(forDuration: 0.05, thenDragTo: end)
+            Thread.sleep(forTimeInterval: 0.35)
             swipes += 1
         }
+    }
+
+    /// Taps a button and retries once if iOS swallowed the first tap while finishing a scroll or sheet transition.
+    private func tapAndWait(_ button: XCUIElement, for expected: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+        button.tap()
+        if expected.waitForExistence(timeout: 3.0) {
+            return true
+        }
+        if button.exists && button.isHittable {
+            button.tap()
+        }
+        return expected.waitForExistence(timeout: max(2.0, timeout - 3.0))
     }
 
     private func assertNoOverlapsAndInBounds(
