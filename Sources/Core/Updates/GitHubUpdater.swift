@@ -174,6 +174,35 @@ public final class GitHubUpdater: ObservableObject {
         }
     }
 
+    /// Resolves the single best direct update URL automatically based on what installer is present
+    /// on the user's device (TrollStore -> SideStore -> AltStore -> direct GitHub Release .IPA).
+    public func preferredUpdateURL(
+        hasTrollStore: Bool? = nil,
+        hasSideStore: Bool? = nil,
+        hasAltStore: Bool? = nil
+    ) -> URL {
+        let troll = hasTrollStore ?? canOpenTrollStore
+        let side = hasSideStore ?? canOpenSideStore
+        let alt = hasAltStore ?? canOpenAltStore
+
+        if troll, let trollURL = trollStoreDirectInstallURL {
+            return trollURL
+        }
+        if side, let sideURL = sideStoreAddSourceURL {
+            return sideURL
+        }
+        if alt, let altURL = altStoreAddSourceURL {
+            return altURL
+        }
+        return latestRelease?.ipaDownloadURL ?? repoReleasesURL
+    }
+
+    /// Triggers a single-tap update with zero menus or manual options.
+    public func performOneTapUpdate() {
+        let targetURL = preferredUpdateURL()
+        openURL(targetURL)
+    }
+
     public func openURL(_ url: URL?) {
         guard let url else { return }
         UIApplication.shared.open(url)

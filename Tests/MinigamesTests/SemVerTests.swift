@@ -15,4 +15,21 @@ final class SemVerTests: XCTestCase {
         XCTAssertLessThan(v120, v200)
         XCTAssertNil(SemVer(parsing: "not-a-version"))
     }
+
+    @MainActor
+    func testOneTapPreferredUpdateURLPriority() {
+        let updater = GitHubUpdater()
+
+        // SideStore takes precedence over AltStore and Safari fallback
+        let sideURL = updater.preferredUpdateURL(hasTrollStore: false, hasSideStore: true, hasAltStore: true)
+        XCTAssertTrue(sideURL.absoluteString.hasPrefix("sidestore://source?url="))
+
+        // AltStore used when SideStore is not installed
+        let altURL = updater.preferredUpdateURL(hasTrollStore: false, hasSideStore: false, hasAltStore: true)
+        XCTAssertTrue(altURL.absoluteString.hasPrefix("altstore://source?url="))
+
+        // Direct GitHub fallback when no third-party store scheme is installed
+        let directURL = updater.preferredUpdateURL(hasTrollStore: false, hasSideStore: false, hasAltStore: false)
+        XCTAssertTrue(directURL.absoluteString.hasPrefix("https://github.com/"))
+    }
 }

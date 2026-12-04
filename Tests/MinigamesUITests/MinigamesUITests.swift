@@ -78,20 +78,20 @@ final class MinigamesUITests: XCTestCase {
         faceDoneBtn.tap()
         XCTAssertTrue(updateBtn.waitForExistence(timeout: 6))
 
-        // 3. Open GitHub App Updates sheet & verify non-overlap
+        // 3. Open GitHub App Updates sheet & verify minimal single-button layout with zero overlap
         if !updateBtn.isHittable {
             app.swipeDown()
         }
         updateBtn.tap()
-        let checkNowBtn = app.buttons["updater.checkNowButton"]
+        let actionBtn = app.buttons["updater.actionButton"]
         let updaterDoneBtn = app.buttons["updater.doneButton"]
-        XCTAssertTrue(checkNowBtn.waitForExistence(timeout: 6), "Updater sheet should open")
+        XCTAssertTrue(actionBtn.waitForExistence(timeout: 6), "Updater sheet should open with single primary button")
 
         assertNoOverlapsAndInBounds(
             screen: "AppUpdates",
             elements: [
                 ("updater.doneButton", updaterDoneBtn),
-                ("updater.checkNowButton", checkNowBtn)
+                ("updater.actionButton", actionBtn)
             ],
             screenBounds: screenBounds
         )

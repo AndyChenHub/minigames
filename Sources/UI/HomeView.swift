@@ -169,28 +169,33 @@ public struct HomeView: View {
 
     private func updateAvailableBanner(version: String) -> some View {
         Button {
-            showUpdater = true
+            ArcadeFeedback.shared.playButtonTap()
+            updater.performOneTapUpdate()
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 18, weight: .black))
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 22, weight: .black))
                     .foregroundStyle(.black)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("New GitHub Build v\(version) Ready!")
-                        .font(.system(size: 14, weight: .black, design: .rounded))
+                    Text("Update v\(version) Ready")
+                        .font(.system(size: 15, weight: .black, design: .rounded))
                         .foregroundStyle(.black)
-                    Text("Tap to update straight from GitHub")
+                    Text("Tap to update now")
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(.black.opacity(0.75))
                 }
                 Spacer()
-                Image(systemName: "arrow.up.right.circle.fill")
-                    .font(.system(size: 20))
-                    .foregroundStyle(.black)
+                Text("UPDATE")
+                    .font(.system(size: 12, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.black.opacity(0.85), in: Capsule())
             }
             .padding(14)
             .background(ArcadeTheme.goldButtonGradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
+        .accessibilityIdentifier("home.updateNowBanner")
     }
 
     // MARK: - Featured WANTED! Minigame Card

@@ -15,8 +15,10 @@ public struct MinigamesApp: App {
                 p2p: appState.p2pSession
             )
             .task {
-                // Quietly check GitHub for newer releases on launch
-                await appState.updater.checkForUpdates(silent: true)
+                if !ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE") {
+                    // Quietly check GitHub for newer releases on launch
+                    await appState.updater.checkForUpdates(silent: true)
+                }
             }
         }
     }
