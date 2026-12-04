@@ -323,8 +323,9 @@ public final class HotRopeJumpViewModel: ObservableObject {
             }
 
             // Check rope collision for locally-authoritative jumpers (local human + Host's AI bots)
+            let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
             let locallyAuthoritative = (jumpers[i].id == localPlayerId) || (jumpers[i].isBot && isAuthoritativeForBots)
-            if locallyAuthoritative && jumpers[i].isAlive {
+            if !isUITestQuiesce && locallyAuthoritative && jumpers[i].isAlive {
                 if HotRopeJumpEngine.isSinged(jumper: jumpers[i], rope: rope) {
                     jumpers[i].isAlive = false
                     jumpers[i].survivedMs = elapsedMs

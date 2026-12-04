@@ -296,16 +296,19 @@ public final class BooksquirmViewModel: ObservableObject {
                 }
             }
 
-            for elimId in stepResult.eliminatedPlayerIds {
-                let p = engine.players.first(where: { $0.id == elimId })
-                reportElimination(
-                    playerId: elimId,
-                    survivedMs: p?.survivedMs ?? Int(engine.elapsedSeconds * 1000),
-                    pagesSurvived: p?.pagesSurvived ?? 0
-                )
+            let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
+            if !isUITestQuiesce {
+                for elimId in stepResult.eliminatedPlayerIds {
+                    let p = engine.players.first(where: { $0.id == elimId })
+                    reportElimination(
+                        playerId: elimId,
+                        survivedMs: p?.survivedMs ?? Int(engine.elapsedSeconds * 1000),
+                        pagesSurvived: p?.pagesSurvived ?? 0
+                    )
+                }
             }
 
-            if mode == .soloWithBots && stepResult.eliminatedPlayerIds.contains(localPlayerId) && !soloFinishScheduled {
+            if !isUITestQuiesce && mode == .soloWithBots && stepResult.eliminatedPlayerIds.contains(localPlayerId) && !soloFinishScheduled {
                 soloFinishScheduled = true
                 let finishEpoch = currentEpoch
                 Task { [weak self] in
