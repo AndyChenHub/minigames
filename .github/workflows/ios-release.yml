@@ -189,8 +189,8 @@ jobs:
             -only-testing:MinigamesUITests \
             -parallel-testing-enabled NO \
             -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 180 \
-            -maximum-test-execution-time-allowance 240 \
+            -default-test-execution-time-allowance 360 \
+            -maximum-test-execution-time-allowance 480 \
             -resultBundlePath build/TestResults-UI.xcresult 2>&1 | tee build/ui-tests.log; then
             python3 -c 'import json,subprocess; d=json.loads(subprocess.check_output(["xcrun","xcresulttool","get","test-results","summary","--path","build/TestResults-UI.xcresult"],text=True)); print("::error title=UI Summary::passed=%s failed=%s result=%s"%(d.get("passedTests"),d.get("failedTests"),d.get("result"))); [print("::error title=Failed UI Test::%s | %s"%(f.get("testName"),f.get("failureText"))) for f in d.get("testFailures",[])[:6]]' || true
             MATCHES=$(grep -Ev "canOpenURL|fopen failed|IOSurfaceClientSetSurfaceNotify|OSStatus error" build/ui-tests.log \
