@@ -63,6 +63,8 @@ public struct HomeView: View {
 
                         featuredBooksquirmCard
 
+                        featuredMathleticsCard
+
                         architectureReadyCard
                     }
                     .padding(.horizontal, 18)
@@ -101,6 +103,10 @@ public struct HomeView: View {
                     }
                 case .booksquirm:
                     BooksquirmView(viewModel: appState.booksquirmViewModel) {
+                        appState.dismissGame()
+                    }
+                case .mathletics:
+                    MathleticsGameView(viewModel: appState.mathleticsViewModel) {
                         appState.dismissGame()
                     }
                 }
@@ -558,6 +564,24 @@ public struct HomeView: View {
         )
     }
 
+    // MARK: - Solo MATHLETICS Card
+
+    private var featuredMathleticsCard: some View {
+        soloGameCard(
+            badge: "★ MINIGAME #6 ★",
+            title: "MATHLETICS",
+            emojiLead: "🧮",
+            emojiTrail: "⏱️",
+            summary: "Solve rapid-fire arithmetic like 2+23 and 4×10 on the 0ms number pad in 60 seconds!",
+            gradient: [Color(red: 0.22, green: 0.72, blue: 1.00), Color(red: 0.06, green: 0.42, blue: 0.86)],
+            accentColor: Color(red: 0.36, green: 0.84, blue: 1.00),
+            soloTitle: "Play Solo — Mathletics",
+            soloBadge: appState.mathleticsViewModel.soloBestScore > 0 ? "BEST \(appState.mathleticsViewModel.soloBestScore)" : nil,
+            soloId: "home.mathleticsSoloButton",
+            onSolo: { appState.launchSoloMathletics() }
+        )
+    }
+
     // MARK: - Shared Solo Minigame Card Template
 
     private func soloGameCard(
@@ -662,10 +686,10 @@ public struct HomeView: View {
                 .background(ArcadeTheme.sky.opacity(0.16), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("5 Party Minigames • Host-Synced P2P")
+                Text("6 Party Minigames • Host-Synced P2P")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("Create a room to host all 5 games, join nearby friends, or play solo anytime.")
+                Text("Create a room to host all 6 games, join nearby friends, or play solo anytime.")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.6))
             }

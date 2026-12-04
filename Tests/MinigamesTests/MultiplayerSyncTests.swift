@@ -355,7 +355,86 @@ final class MultiplayerSyncTests: XCTestCase {
         }
     }
 
-    // MARK: - 6. Clock Sync Resilience Against Multi-Day Uptime Skew
+    // MARK: - 6. Mathletics: Zero-Latency Live Score Sync & Strictly Joined Players Only
+
+    func testMathleticsMultiplayerZeroLatencySyncAndOnlyJoinedPlayers() async throws {
+        let net = LoopbackP2PNetwork()
+        defer { net.teardown() }
+
+        net.hostSession.mathleticsConfig = MathleticsConfig(level: 2, durationSeconds: 60.0)
+        let hostVM = MathleticsViewModel(p2pSession: net.hostSession)
+        let clientVM = MathleticsViewModel(p2pSession: net.clientSession)
+        defer {
+            hostVM.leaveMatch()
+            clientVM.leaveMatch()
+        }
+
+        net.clientSession.onMathleticsMatchStarted = { payload in
+            clientVM.attachAsMultiplayerClient(payload)
+        }
+
+        hostVM.startMultiplayerAsHost(leadInMs: 40, seed: 314159)
+
+        try await waitUntil(timeoutSeconds: 2.0) {
+            hostVM.phase == .playing && clientVM.phase == .playing
+        }
+
+        // Strictly ONLY the 2 joined human players — ZERO AI bots!
+        XCTAssertEqual(hostVM.standings.count, 2, "Only joined players must appear on Host Mathletics track")
+        XCTAssertEqual(clientVM.standings.count, 2, "Only joined players must appear on Client Mathletics track")
+        XCTAssertEqual(hostVM.maxDurationSeconds, 60.0)
+        XCTAssertEqual(clientVM.maxDurationSeconds, 60.0)
+
+        // Identical deterministic starting question across Host and Client
+        XCTAssertEqual(
+            hostVM.engine.currentQuestion,
+            clientVM.engine.currentQuestion,
+            "Host and Client must receive identical deterministic Mathletics questions"
+        )
+
+        // Measure end-to-end sync latency when Client types answer & taps ENTER!
+        let syncStart = MonotonicClock.nowSeconds()
+        for ch in String(clientVM.engine.currentQuestion.answer) {
+            if let d = Int(String(ch)) { clientVM.tapDigit(d) }
+        }
+        clientVM.submitCurrentInput()
+
+        // Client's own bar updates at 0ms locally!
+        XCTAssertEqual(clientVM.localProgress?.score, 1)
+
+        try await waitUntil(timeoutSeconds: 1.5) {
+            (hostVM.standings.first(where: { $0.playerId == "client-luigi" })?.score ?? 0) == 1
+        }
+        let syncLatencyMs = (MonotonicClock.nowSeconds() - syncStart) * 1000.0
+        XCTAssertLessThan(syncLatencyMs, 250.0, "Mathletics answer sync should complete with near-zero latency (took \(syncLatencyMs)ms)")
+
+        // Host answers 3 right; Client answers 1 more right + 1 wrong
+        for _ in 0..<3 {
+            for ch in String(hostVM.engine.currentQuestion.answer) {
+                if let d = Int(String(ch)) { hostVM.tapDigit(d) }
+            }
+            hostVM.submitCurrentInput()
+        }
+        for ch in String(clientVM.engine.currentQuestion.answer) {
+            if let d = Int(String(ch)) { clientVM.tapDigit(d) }
+        }
+        clientVM.submitCurrentInput()
+        // Submit an intentional wrong answer on Client
+        let wrongAns = clientVM.engine.currentQuestion.answer + 7
+        for ch in String(wrongAns) {
+            if let d = Int(String(ch)) { clientVM.tapDigit(d) }
+        }
+        clientVM.submitCurrentInput()
+
+        try await waitUntil(timeoutSeconds: 2.0) {
+            let clientSeesHost = (clientVM.standings.first(where: { $0.playerId == "host-mario" })?.score ?? 0) == 3
+            let hostSeesClientScore = (hostVM.standings.first(where: { $0.playerId == "client-luigi" })?.score ?? 0) == 2
+            let hostSeesClientWrong = (hostVM.standings.first(where: { $0.playerId == "client-luigi" })?.wrongCount ?? 0) == 1
+            return clientSeesHost && hostSeesClientScore && hostSeesClientWrong
+        }
+    }
+
+    // MARK: - 7. Clock Sync Resilience Against Multi-Day Uptime Skew
 
     func testUnsyncedClockWithFiveDayUptimeSkewDoesNotStallClient() async {
         let sync = ClockSynchronizer()

@@ -6,6 +6,7 @@ public enum MinigameID: String, Codable, Hashable, CaseIterable, Sendable, Ident
     case hotRopeJump = "hotRopeJump"
     case snowballSummit = "snowballSummit"
     case booksquirm = "booksquirm"
+    case mathletics = "mathletics"
 
     public var id: String { rawValue }
 }
@@ -121,12 +122,27 @@ public enum MinigameCatalog {
         supportsCustomFaces: false
     )
 
+    public static let mathletics = MinigameDefinition(
+        id: .mathletics,
+        title: "MATHLETICS",
+        shortTitle: "Mathletics",
+        subtitle: "60s Live Mental Math Race",
+        summary: "Solve rapid-fire arithmetic like 2+23 and 4×10 on the number pad in 60 seconds and race joined friends across the live track!",
+        systemImage: "number.square.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0x38B6FF,
+        secondaryHex: 0x0B74DE,
+        supportsCustomFaces: false
+    )
+
     public static let all: [MinigameDefinition] = [
         wanted,
         timber,
         hotRopeJump,
         snowballSummit,
-        booksquirm
+        booksquirm,
+        mathletics
     ]
 
     public static func definition(for id: MinigameID) -> MinigameDefinition {
@@ -136,6 +152,7 @@ public enum MinigameCatalog {
         case .hotRopeJump: return hotRopeJump
         case .snowballSummit: return snowballSummit
         case .booksquirm: return booksquirm
+        case .mathletics: return mathletics
         }
     }
 }

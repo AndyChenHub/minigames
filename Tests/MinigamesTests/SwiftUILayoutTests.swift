@@ -126,7 +126,21 @@ final class SwiftUILayoutTests: XCTestCase {
             )
             appState.booksquirmViewModel.leaveMatch()
 
-            // 12. PartyResultsView (shared Mario Party podium)
+            // 12. MathleticsGameView & MathleticsResultsView (60s Live Mental Math Race)
+            appState.mathleticsViewModel.startSolo()
+            assertRendersCleanly(
+                MathleticsGameView(viewModel: appState.mathleticsViewModel, onExit: {}),
+                size: size,
+                label: "MathleticsGameView-\(deviceName)"
+            )
+            assertRendersCleanly(
+                MathleticsResultsView(viewModel: appState.mathleticsViewModel, onPlayAgain: {}, onExit: {}),
+                size: size,
+                label: "MathleticsResultsView-\(deviceName)"
+            )
+            appState.mathleticsViewModel.leaveMatch()
+
+            // 13. PartyResultsView (shared Mario Party podium)
             assertRendersCleanly(
                 PartyResultsView(
                     gameTitle: "Booksquirm",

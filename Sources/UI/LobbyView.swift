@@ -476,6 +476,34 @@ public struct LobbyView: View {
                             .frame(width: 156)
                         }
 
+                    case .mathletics:
+                        HStack {
+                            Text("Math Level")
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Spacer(minLength: 8)
+                            Picker("Math Level", selection: $p2p.mathleticsConfig.level) {
+                                Text("Lv.1").tag(1)
+                                Text("Lv.2").tag(2)
+                                Text("Lv.3").tag(3)
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 156)
+                        }
+
+                        HStack(spacing: 10) {
+                            Image(systemName: "number.square.fill")
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundStyle(ArcadeTheme.sky)
+                            Text("60-second mental math race! Only joined players appear on the track — no CPU bots.")
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.78))
+                        }
+                        .padding(10)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
                     case .hotRopeJump, .snowballSummit, .booksquirm:
                         let def = MinigameCatalog.definition(for: p2p.selectedGame)
                         HStack(spacing: 10) {
@@ -543,6 +571,8 @@ public struct LobbyView: View {
             return "Roll giant snowballs & knock rivals off the icy summit"
         case .booksquirm:
             return "Sprint into the cut-out holes before the falling page slams"
+        case .mathletics:
+            return "60s live mental math sprint • Level \(p2p.mathleticsConfig.level) • Only joined players"
         }
     }
 }

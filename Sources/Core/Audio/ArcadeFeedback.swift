@@ -184,6 +184,13 @@ public final class ArcadeFeedback {
         play(buffer: tapBuffer)
     }
 
+    public func playKeyClick() {
+        if hapticsEnabled {
+            lightImpact.impactOccurred(intensity: 0.35)
+        }
+        play(buffer: tapBuffer)
+    }
+
     public func playLocalTargetHitPulse() {
         if hapticsEnabled {
             mediumImpact.impactOccurred(intensity: 1.0)

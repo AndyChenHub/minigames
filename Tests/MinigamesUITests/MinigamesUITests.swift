@@ -345,6 +345,59 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(leaveBookConfirm.waitForExistence(timeout: 5))
         leaveBookConfirm.tap()
         XCTAssertTrue(bookExit.waitForNonExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 0.45)
+
+        // 11. Launch MATHLETICS (Minigame #6), verify ZERO overlapping HUD, Equation, Stopwatch, Track & Number Pad!
+        let mathSoloBtn = app.buttons["home.mathleticsSoloButton"]
+        scrollUntilHittable(mathSoloBtn, in: screenBounds)
+        XCTAssertTrue(mathSoloBtn.waitForExistence(timeout: 6), "Mathletics Solo button should exist on Home")
+
+        let mathExit = app.buttons["mathletics.exitButton"]
+        let mathLevel = app.descendants(matching: .any)["mathletics.levelBadge"].firstMatch
+        let mathQuestion = app.descendants(matching: .any)["mathletics.questionText"].firstMatch
+        let mathAnswer = app.descendants(matching: .any)["mathletics.answerBox"].firstMatch
+        let mathTimer = app.descendants(matching: .any)["mathletics.timerBadge"].firstMatch
+        let mathTrack = app.descendants(matching: .any)["mathletics.raceTrack"].firstMatch
+        let key1 = app.buttons["mathletics.key.1"]
+        let key5 = app.buttons["mathletics.key.5"]
+        let key0 = app.buttons["mathletics.key.0"]
+        let keyBack = app.buttons["mathletics.key.backspace"]
+        let keyEnter = app.buttons["mathletics.key.enter"]
+
+        XCTAssertTrue(tapAndWait(mathSoloBtn, for: mathExit, timeout: 10), "Mathletics should open")
+        XCTAssertTrue(mathQuestion.waitForExistence(timeout: 6), "Arithmetic equation should render")
+        XCTAssertTrue(keyEnter.waitForExistence(timeout: 6), "Enter key should render on number pad")
+
+        assertNoOverlapsAndInBounds(
+            screen: "Mathletics",
+            elements: [
+                ("mathletics.exitButton", mathExit),
+                ("mathletics.levelBadge", mathLevel),
+                ("mathletics.questionText", mathQuestion),
+                ("mathletics.answerBox", mathAnswer),
+                ("mathletics.timerBadge", mathTimer),
+                ("mathletics.raceTrack", mathTrack),
+                ("mathletics.key.1", key1),
+                ("mathletics.key.5", key5),
+                ("mathletics.key.0", key0),
+                ("mathletics.key.backspace", keyBack),
+                ("mathletics.key.enter", keyEnter)
+            ],
+            screenBounds: screenBounds
+        )
+        // Type digits on the 0ms touch-down numberpad and press Enter!
+        key1.tap()
+        key5.tap()
+        keyBack.tap()
+        key0.tap()
+        keyEnter.tap()
+        attachScreenshot(named: "11_Mathletics")
+
+        mathExit.tap()
+        let leaveMathConfirm = app.buttons["Leave Game"]
+        XCTAssertTrue(leaveMathConfirm.waitForExistence(timeout: 5))
+        leaveMathConfirm.tap()
+        XCTAssertTrue(mathExit.waitForNonExistence(timeout: 6))
     }
 
     // MARK: - Helpers

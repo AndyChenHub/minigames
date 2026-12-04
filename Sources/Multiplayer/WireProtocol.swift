@@ -523,6 +523,115 @@ public struct HotRopeWorldSnapshot: Codable, Hashable, Sendable {
     }
 }
 
+// MARK: - Mathletics 60-Second Mental Math Race Payloads
+
+public struct MathleticsConfig: Codable, Hashable, Sendable {
+    /// 1 = Addition & Subtraction, 2 = Add / Sub / Multiply (Classic Live Mathletics), 3 = All 4 Operations (+, -, ×, ÷)
+    public var level: Int
+    public var durationSeconds: Double
+
+    public static let standard = MathleticsConfig(level: 2, durationSeconds: 60.0)
+
+    public init(level: Int = 2, durationSeconds: Double = 60.0) {
+        self.level = max(1, min(3, level))
+        self.durationSeconds = max(15.0, min(120.0, durationSeconds))
+    }
+}
+
+public struct MathleticsPlayerProgress: Codable, Hashable, Sendable, Identifiable {
+    public var id: String { playerId }
+    public let playerId: String
+    public var displayName: String
+    public var character: PlayableCharacter
+    public var score: Int
+    public var wrongCount: Int
+    public var currentStreak: Int
+    public var bestStreak: Int
+    public var questionIndex: Int
+
+    public var accuracyPercent: Int {
+        let total = score + wrongCount
+        guard total > 0 else { return 100 }
+        return Int((Double(score) / Double(total) * 100.0).rounded())
+    }
+
+    public init(
+        playerId: String,
+        displayName: String,
+        character: PlayableCharacter = .mario,
+        score: Int = 0,
+        wrongCount: Int = 0,
+        currentStreak: Int = 0,
+        bestStreak: Int = 0,
+        questionIndex: Int = 0
+    ) {
+        self.playerId = playerId
+        self.displayName = displayName
+        self.character = character
+        self.score = score
+        self.wrongCount = wrongCount
+        self.currentStreak = currentStreak
+        self.bestStreak = bestStreak
+        self.questionIndex = questionIndex
+    }
+}
+
+public struct MathleticsMatchStartPayload: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let config: MathleticsConfig
+    public let seed: UInt64
+    public let hostStartUptimeMs: Int64
+    public let leadInMs: Int
+    public let standings: [MathleticsPlayerProgress]
+
+    public init(
+        epoch: UInt64,
+        config: MathleticsConfig,
+        seed: UInt64,
+        hostStartUptimeMs: Int64,
+        leadInMs: Int = 800,
+        standings: [MathleticsPlayerProgress]
+    ) {
+        self.epoch = epoch
+        self.config = config
+        self.seed = seed
+        self.hostStartUptimeMs = hostStartUptimeMs
+        self.leadInMs = leadInMs
+        self.standings = standings
+    }
+}
+
+public struct MathleticsProgressPayload: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let seq: UInt32
+    public let playerId: String
+    public let score: Int
+    public let wrongCount: Int
+    public let currentStreak: Int
+    public let bestStreak: Int
+    public let questionIndex: Int
+
+    public init(
+        epoch: UInt64,
+        seq: UInt32,
+        playerId: String,
+        score: Int,
+        wrongCount: Int,
+        currentStreak: Int,
+        bestStreak: Int,
+        questionIndex: Int
+    ) {
+        self.epoch = epoch
+        self.seq = seq
+        self.playerId = playerId
+        self.score = score
+        self.wrongCount = wrongCount
+        self.currentStreak = currentStreak
+        self.bestStreak = bestStreak
+        self.questionIndex = questionIndex
+    }
+}
+
 public enum WireMessage: Codable, Sendable {
     case hello(profile: PlayerProfile)
     case lobbySnapshot(
@@ -530,6 +639,7 @@ public enum WireMessage: Codable, Sendable {
         selectedGame: MinigameID,
         config: WantedMatchConfig,
         timberConfig: TimberMatchConfig,
+        mathleticsConfig: MathleticsConfig,
         players: [PlayerProfile],
         deckManifest: [FaceAsset],
         syncedPlayerIds: [String]
@@ -560,6 +670,10 @@ public enum WireMessage: Codable, Sendable {
     case timberProgress(update: TimberProgressPayload)
     case timberStandingsSync(epoch: UInt64, standings: [TimberPlayerProgress])
     case timberMatchFinished(epoch: UInt64, finalStandings: [TimberPlayerProgress])
+    case mathleticsMatchStarted(payload: MathleticsMatchStartPayload)
+    case mathleticsProgress(update: MathleticsProgressPayload)
+    case mathleticsStandingsSync(epoch: UInt64, standings: [MathleticsPlayerProgress])
+    case mathleticsMatchFinished(epoch: UInt64, finalStandings: [MathleticsPlayerProgress])
     case partyMatchStarted(payload: PartyMatchStartPayload)
     case partyTelemetry(telemetry: PartyPlayerTelemetry)
     case snowballInput(payload: SnowballInputPayload)

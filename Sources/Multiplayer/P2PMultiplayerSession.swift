@@ -54,6 +54,13 @@ public final class P2PMultiplayerSession: ObservableObject {
             }
         }
     }
+    @Published public var mathleticsConfig: MathleticsConfig = .standard {
+        didSet {
+            if role == .host && phase == .inLobby {
+                broadcastLobbySnapshot()
+            }
+        }
+    }
     @Published public private(set) var clockSyncState: ClockSyncState = .unsynced
     @Published public private(set) var statusBanner: String?
     @Published public private(set) var errorMessage: String?
@@ -92,6 +99,10 @@ public final class P2PMultiplayerSession: ObservableObject {
     public var onTimberProgressReceived: ((TimberProgressPayload, String) -> Void)?
     public var onTimberStandingsSync: ((UInt64, [TimberPlayerProgress]) -> Void)?
     public var onTimberMatchFinished: ((UInt64, [TimberPlayerProgress]) -> Void)?
+    public var onMathleticsMatchStarted: ((MathleticsMatchStartPayload) -> Void)?
+    public var onMathleticsProgressReceived: ((MathleticsProgressPayload, String) -> Void)?
+    public var onMathleticsStandingsSync: ((UInt64, [MathleticsPlayerProgress]) -> Void)?
+    public var onMathleticsMatchFinished: ((UInt64, [MathleticsPlayerProgress]) -> Void)?
     public var onPartyMatchStarted: ((PartyMatchStartPayload) -> Void)?
     public var onPartyTelemetryReceived: ((PartyPlayerTelemetry, String) -> Void)?
     public var onSnowballInputReceived: ((SnowballInputPayload, String) -> Void)?
@@ -433,6 +444,7 @@ public final class P2PMultiplayerSession: ObservableObject {
             selectedGame: selectedGame,
             config: matchConfig,
             timberConfig: timberConfig,
+            mathleticsConfig: mathleticsConfig,
             players: players,
             deckManifest: deck,
             syncedPlayerIds: Array(syncedPlayerIds)
@@ -545,12 +557,13 @@ public final class P2PMultiplayerSession: ObservableObject {
             startAdvertising()
             broadcastLobbySnapshot()
 
-        case .lobbySnapshot(let code, let game, let config, let tConfig, let roster, let deckManifest, let syncedIds):
+        case .lobbySnapshot(let code, let game, let config, let tConfig, let mConfig, let roster, let deckManifest, let syncedIds):
             guard role == .client else { return }
             self.roomCode = code
             self.selectedGame = game
             self.matchConfig = config
             self.timberConfig = tConfig
+            self.mathleticsConfig = mConfig
             self.players = roster
             self.syncedPlayerIds = Set(syncedIds)
             handleClientDeckManifest(deckManifest)
@@ -640,6 +653,21 @@ public final class P2PMultiplayerSession: ObservableObject {
 
         case .timberMatchFinished(let epoch, let finalStandings):
             onTimberMatchFinished?(epoch, finalStandings)
+
+        case .mathleticsMatchStarted(let payload):
+            phase = .inMatch
+            onMathleticsMatchStarted?(payload)
+
+        case .mathleticsProgress(let update):
+            guard role == .host else { return }
+            let senderId = resolvedSenderId(fallback: update.playerId)
+            onMathleticsProgressReceived?(update, senderId)
+
+        case .mathleticsStandingsSync(let epoch, let standings):
+            onMathleticsStandingsSync?(epoch, standings)
+
+        case .mathleticsMatchFinished(let epoch, let finalStandings):
+            onMathleticsMatchFinished?(epoch, finalStandings)
 
         case .partyMatchStarted(let payload):
             phase = .inMatch

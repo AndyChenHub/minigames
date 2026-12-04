@@ -17,6 +17,7 @@ public final class AppState: ObservableObject {
     public let hotRopeJumpViewModel: HotRopeJumpViewModel
     public let snowballSummitViewModel: SnowballSummitViewModel
     public let booksquirmViewModel: BooksquirmViewModel
+    public let mathleticsViewModel: MathleticsViewModel
 
     @Published public var isShowingLobby: Bool = false
     @Published public var lobbyEntryMode: LobbyEntryMode = .createRoom
@@ -32,6 +33,7 @@ public final class AppState: ObservableObject {
         let hotRopeVM = HotRopeJumpViewModel(p2pSession: session)
         let snowballVM = SnowballSummitViewModel(p2pSession: session)
         let booksquirmVM = BooksquirmViewModel(p2pSession: session)
+        let mathleticsVM = MathleticsViewModel(p2pSession: session)
 
         self.faceStore = store
         self.p2pSession = session
@@ -41,6 +43,7 @@ public final class AppState: ObservableObject {
         self.hotRopeJumpViewModel = hotRopeVM
         self.snowballSummitViewModel = snowballVM
         self.booksquirmViewModel = booksquirmVM
+        self.mathleticsViewModel = mathleticsVM
 
         // Automatically transition joined peers straight into Wanted! when Host starts
         session.onMatchStarted = { [weak self] epoch, config, deck, standings in
@@ -61,6 +64,13 @@ public final class AppState: ObservableObject {
             self.presentGameSafely(.timber)
         }
 
+        // Automatically transition joined peers straight into Mathletics when Host starts
+        session.onMathleticsMatchStarted = { [weak self] payload in
+            guard let self else { return }
+            self.mathleticsViewModel.attachAsMultiplayerClient(payload)
+            self.presentGameSafely(.mathletics)
+        }
+
         // Automatically transition joined peers straight into Mario Party survival games when Host starts
         session.onPartyMatchStarted = { [weak self] payload in
             guard let self else { return }
@@ -74,7 +84,7 @@ public final class AppState: ObservableObject {
             case .booksquirm:
                 self.booksquirmViewModel.attachAsMultiplayerClient(payload)
                 self.presentGameSafely(.booksquirm)
-            case .wanted, .timber:
+            case .wanted, .timber, .mathletics:
                 break
             }
         }
@@ -150,6 +160,12 @@ public final class AppState: ObservableObject {
         presentGameSafely(.booksquirm)
     }
 
+    public func launchSoloMathletics() {
+        p2pSession.disconnect()
+        mathleticsViewModel.startSolo()
+        presentGameSafely(.mathletics)
+    }
+
     public func launchHostMultiplayerGame() {
         switch p2pSession.selectedGame {
         case .wanted:
@@ -167,6 +183,9 @@ public final class AppState: ObservableObject {
         case .booksquirm:
             booksquirmViewModel.startMultiplayerAsHost()
             presentGameSafely(.booksquirm)
+        case .mathletics:
+            mathleticsViewModel.startMultiplayerAsHost()
+            presentGameSafely(.mathletics)
         }
     }
 
