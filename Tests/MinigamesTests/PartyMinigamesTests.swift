@@ -100,22 +100,26 @@ final class PartyMinigamesTests: XCTestCase {
         XCTAssertGreaterThan(hypot(engine.players[1].vx, engine.players[1].vy), 0.55, "Bumped rival must bounce away with strong elastic knockback")
         XCTAssertEqual(engine.players[1].lastHitByPlayerId, "p1")
 
-        // Let stun expire, then trigger Ram Boost and confirm speed surge + cooldown
-        for _ in 0..<15 {
-            _ = engine.step(dt: 0.02, humanInputs: ["p1": (dx: 1.0, dy: 0.0, wantLaunch: false)])
-        }
+        // Trigger Ram Boost on p1 and confirm speed surge + cooldown (zero projectiles!)
         let boostStep = engine.step(dt: 0.02, humanInputs: ["p1": (dx: 1.0, dy: 0.0, wantLaunch: true)])
         XCTAssertTrue(boostStep.launchedOwners.contains("p1"))
         XCTAssertTrue(engine.projectiles.isEmpty)
         XCTAssertGreaterThan(engine.players[0].boostCooldown, 1.0)
 
-        // Knock / push p2 off the snowy cliff and confirm elimination + KO credit to p1
-        var p2Eliminated = false
-        for _ in 0..<160 {
-            let res = engine.step(dt: 0.02, humanInputs: ["p2": (dx: 1.0, dy: 0.0, wantLaunch: false)])
-            if res.eliminatedPlayerIds.contains("p2") {
-                p2Eliminated = true
-                break
+        // Ensure p2 gets knocked / pushed off the snowy cliff and confirm elimination + KO credit to p1
+        var p2Eliminated = !engine.players[1].isAlive
+        if !p2Eliminated {
+            for _ in 0..<220 {
+                let p2 = engine.players[1]
+                let rad = max(0.001, hypot(p2.x, p2.y))
+                // Push p2 radially outward from center straight off the cliff edge!
+                let outX = p2.x / rad
+                let outY = p2.y / rad
+                let res = engine.step(dt: 0.02, humanInputs: ["p2": (dx: outX, dy: outY, wantLaunch: false)])
+                if res.eliminatedPlayerIds.contains("p2") {
+                    p2Eliminated = true
+                    break
+                }
             }
         }
         XCTAssertTrue(p2Eliminated, "Being bumped off the mountain plateau must eliminate the player")

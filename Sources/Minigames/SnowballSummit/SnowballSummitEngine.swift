@@ -114,11 +114,11 @@ public struct SnowballSummitEngine: Sendable {
     }
 
     /// Triggers a snappy ramming speed burst along the player's facing direction (short cooldown).
+    /// Also works as a clutch recovery burst if bumped near the cliff edge!
     @discardableResult
     public mutating func triggerBumpBoost(playerId: String) -> Bool {
         guard let idx = players.firstIndex(where: { $0.id == playerId }),
               players[idx].isAlive,
-              players[idx].stunRemaining <= 0,
               players[idx].boostCooldown <= 0.01 else {
             return false
         }
@@ -127,6 +127,7 @@ public struct SnowballSummitEngine: Sendable {
         let dirY = sin(players[idx].facingAngle)
         players[idx].vx = dirX * (Self.maxRollSpeed * 1.48)
         players[idx].vy = dirY * (Self.maxRollSpeed * 1.48)
+        players[idx].stunRemaining = 0
         players[idx].boostCooldown = Self.boostCooldownSeconds
         players[idx].lastThrowAt = elapsedSeconds
         return true

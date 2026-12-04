@@ -64,7 +64,7 @@ public final class SnowballSummitViewModel: ObservableObject {
 
     public var canBumpBoost: Bool {
         guard case .playing = phase, let me = localPlayer, me.isAlive else { return false }
-        return me.boostCooldown <= 0.02 && me.stunRemaining <= 0.01
+        return me.boostCooldown <= 0.02
     }
 
     public var boostChargeFraction: Double {
