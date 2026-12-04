@@ -80,7 +80,7 @@ public struct LobbyView: View {
     // MARK: - Player Identity
 
     private var playerIdentityCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("YOUR PLAYER PROFILE")
                 .font(.system(size: 11, weight: .black, design: .rounded))
                 .tracking(1.4)
@@ -108,6 +108,8 @@ public struct LobbyView: View {
                     .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .disabled(p2p.phase != .idle)
             }
+
+            CharacterPickerStrip(selected: $p2p.localCharacter, title: "CHARACTER")
         }
         .padding(16)
         .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -133,7 +135,7 @@ public struct LobbyView: View {
                         Text("Host a Room")
                             .font(.system(size: 18, weight: .black, design: .rounded))
                             .foregroundStyle(.black)
-                        Text("Create a 4-letter room & sync your custom faces")
+                        Text("Create a 4-letter room & launch any of 5 minigames")
                             .font(.system(size: 12, weight: .bold, design: .rounded))
                             .foregroundStyle(.black.opacity(0.75))
                     }
@@ -199,7 +201,6 @@ public struct LobbyView: View {
                 .foregroundStyle(.white.opacity(0.75))
             }
 
-            // Optional 4-letter Room Code Quick Join
             HStack(spacing: 10) {
                 TextField("Room Code (e.g. K7M2)", text: $roomCodeInput)
                     .textInputAutocapitalization(.characters)
@@ -273,7 +274,7 @@ public struct LobbyView: View {
     // MARK: - Active Room Lobby
 
     private var activeLobbyCard: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             // Room Code Header
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -282,7 +283,7 @@ public struct LobbyView: View {
                         .tracking(1.4)
                         .foregroundStyle(ArcadeTheme.gold)
                     Text(p2p.roomCode)
-                        .font(.system(size: 34, weight: .black, design: .monospaced))
+                        .font(.system(size: 32, weight: .black, design: .monospaced))
                         .foregroundStyle(.white)
                         .accessibilityIdentifier("lobby.roomCodeText")
                 }
@@ -311,11 +312,11 @@ public struct LobbyView: View {
                     .accessibilityIdentifier("lobby.leaveRoomButton")
                 }
             }
-            .padding(16)
+            .padding(14)
             .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 20).stroke(ArcadeTheme.gold.opacity(0.4), lineWidth: 1.5))
 
-            // Players Roster with Face Sync Status
+            // Players Roster with Playable Character Avatars
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("PLAYERS (\(p2p.players.count)/\(P2PMultiplayerSession.maxPlayers))")
@@ -336,8 +337,14 @@ public struct LobbyView: View {
 
                 ForEach(p2p.players) { player in
                     HStack(spacing: 10) {
-                        Text(player.badgeEmoji)
-                            .font(.system(size: 20))
+                        Image(uiImage: CharacterPortraitCache.portrait(for: player.character))
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 34, height: 34)
+                            .padding(2)
+                            .background(player.character.primaryColor.opacity(0.24), in: Circle())
+                            .overlay(Circle().stroke(player.character.primaryColor, lineWidth: 1.5))
+
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 6) {
                                 Text(player.displayName)
@@ -354,6 +361,9 @@ public struct LobbyView: View {
                                         .background(ArcadeTheme.gold, in: Capsule())
                                 }
                             }
+                            Text(player.character.displayName)
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .foregroundStyle(player.character.primaryColor)
                         }
                         Spacer(minLength: 6)
                         let isSynced = p2p.syncedPlayerIds.contains(player.id)
@@ -362,30 +372,54 @@ public struct LobbyView: View {
                             .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(isSynced ? ArcadeTheme.mint : .orange)
                     }
-                    .padding(11)
+                    .padding(10)
                     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                 }
             }
-            .padding(16)
+            .padding(14)
             .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 20).stroke(ArcadeTheme.cardBorder, lineWidth: 1))
 
             // Host Match Config Controls
             if p2p.role == .host {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("GAME & RACE SETTINGS")
+                    Text("CHOOSE MINIGAME")
                         .font(.system(size: 11, weight: .black, design: .rounded))
                         .tracking(1.4)
                         .foregroundStyle(.white.opacity(0.6))
 
-                    Picker("Minigame", selection: $p2p.selectedGame) {
-                        Text("WANTED!").tag(MinigameID.wanted)
-                        Text("TIMBER!").tag(MinigameID.timber)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(MinigameCatalog.all) { def in
+                                let isSelected = (p2p.selectedGame == def.id)
+                                Button {
+                                    ArcadeFeedback.shared.playButtonTap()
+                                    p2p.selectedGame = def.id
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: def.systemImage)
+                                            .font(.system(size: 12, weight: .bold))
+                                        Text(def.shortTitle)
+                                            .font(.system(size: 12, weight: .black, design: .rounded))
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundStyle(isSelected ? .black : .white)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        isSelected ? AnyShapeStyle(ArcadeTheme.gold) : AnyShapeStyle(Color.white.opacity(0.10)),
+                                        in: Capsule()
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("lobby.gamePill.\(def.id.rawValue)")
+                            }
+                        }
                     }
-                    .pickerStyle(.segmented)
                     .accessibilityIdentifier("lobby.gamePicker")
 
-                    if p2p.selectedGame == .wanted {
+                    switch p2p.selectedGame {
+                    case .wanted:
                         HStack {
                             Text("Rounds")
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
@@ -417,7 +451,8 @@ public struct LobbyView: View {
                             .pickerStyle(.segmented)
                             .frame(width: 156)
                         }
-                    } else {
+
+                    case .timber:
                         HStack {
                             Text("Target Chops")
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
@@ -449,9 +484,22 @@ public struct LobbyView: View {
                             .pickerStyle(.segmented)
                             .frame(width: 156)
                         }
+
+                    case .hotRopeJump, .snowballSummit, .booksquirm:
+                        let def = MinigameCatalog.definition(for: p2p.selectedGame)
+                        HStack(spacing: 10) {
+                            Image(systemName: def.systemImage)
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundStyle(ArcadeTheme.gold)
+                            Text("\(def.summary) Empty seats fill with Mario Party AI rivals.")
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.75))
+                        }
+                        .padding(10)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                 }
-                .padding(16)
+                .padding(14)
                 .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 20).stroke(ArcadeTheme.cardBorder, lineWidth: 1))
 
@@ -464,7 +512,7 @@ public struct LobbyView: View {
                         Image(systemName: "play.fill")
                         Text(p2p.players.count > 1 ? "START \(gameTitle) (\(p2p.players.count) PLAYERS)" : "START \(gameTitle)")
                             .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                            .minimumScaleFactor(0.80)
                     }
                     .font(.system(size: 17, weight: .black, design: .rounded))
                     .foregroundStyle(.black)
@@ -474,26 +522,36 @@ public struct LobbyView: View {
                 }
                 .accessibilityIdentifier("lobby.startMatchButton")
             } else {
-                let gameTitle = MinigameCatalog.definition(for: p2p.selectedGame).title
+                let def = MinigameCatalog.definition(for: p2p.selectedGame)
                 VStack(spacing: 6) {
                     ProgressView().tint(ArcadeTheme.gold)
-                    Text("Waiting for host to launch \(gameTitle)...")
+                    Text("Waiting for host to launch \(def.title)...")
                         .font(.system(size: 14, weight: .bold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.8))
-                    if p2p.selectedGame == .wanted {
-                        Text("\(p2p.matchConfig.totalRounds) escalating rounds starting at Lv.\(p2p.matchConfig.startingLevel)")
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.55))
-                    } else {
-                        Text("First to \(p2p.timberConfig.targetChops) chops • \(Int(p2p.timberConfig.durationSeconds))s cap")
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.55))
-                    }
+                    Text(clientGameSummary(for: p2p.selectedGame))
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(18)
                 .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
+        }
+    }
+
+    private func clientGameSummary(for game: MinigameID) -> String {
+        switch game {
+        case .wanted:
+            return "\(p2p.matchConfig.totalRounds) escalating rounds starting at Lv.\(p2p.matchConfig.startingLevel)"
+        case .timber:
+            return "First to \(p2p.timberConfig.targetChops) chops • \(Int(p2p.timberConfig.durationSeconds))s cap"
+        case .hotRopeJump:
+            return "Fireball jump-rope survival • Last jumper standing wins"
+        case .snowballSummit:
+            return "Roll giant snowballs & knock rivals off the icy summit"
+        case .booksquirm:
+            return "Sprint into the cut-out holes before the falling page slams"
         }
     }
 }

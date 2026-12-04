@@ -3,6 +3,9 @@ import Foundation
 public enum MinigameID: String, Codable, Hashable, CaseIterable, Sendable, Identifiable {
     case wanted = "wanted"
     case timber = "timber"
+    case hotRopeJump = "hotRopeJump"
+    case snowballSummit = "snowballSummit"
+    case booksquirm = "booksquirm"
 
     public var id: String { rawValue }
 }
@@ -10,6 +13,7 @@ public enum MinigameID: String, Codable, Hashable, CaseIterable, Sendable, Ident
 public struct MinigameDefinition: Identifiable, Hashable, Sendable {
     public let id: MinigameID
     public let title: String
+    public let shortTitle: String
     public let subtitle: String
     public let summary: String
     public let systemImage: String
@@ -22,6 +26,7 @@ public struct MinigameDefinition: Identifiable, Hashable, Sendable {
     public init(
         id: MinigameID,
         title: String,
+        shortTitle: String,
         subtitle: String,
         summary: String,
         systemImage: String,
@@ -33,6 +38,7 @@ public struct MinigameDefinition: Identifiable, Hashable, Sendable {
     ) {
         self.id = id
         self.title = title
+        self.shortTitle = shortTitle
         self.subtitle = subtitle
         self.summary = summary
         self.systemImage = systemImage
@@ -48,8 +54,9 @@ public enum MinigameCatalog {
     public static let wanted = MinigameDefinition(
         id: .wanted,
         title: "WANTED!",
+        shortTitle: "Wanted!",
         subtitle: "Find the Target Face",
-        summary: "Spot the wanted face hidden in cluttered and moving crowds. Add photos of your friends and race to tap first for speed bonuses!",
+        summary: "Spot the wanted face hidden in cluttered and moving crowds. Add photos of your friends and race to tap first!",
         systemImage: "face.smiling.inverse",
         minPlayers: 1,
         maxPlayers: 8,
@@ -61,8 +68,9 @@ public enum MinigameCatalog {
     public static let timber = MinigameDefinition(
         id: .timber,
         title: "TIMBER!",
+        shortTitle: "Timber!",
         subtitle: "Endless Tree Chop",
-        summary: "Chop down an endless tree by tapping the safe side opposite each branch. Watch the gaps — one wrong side triggers a 0.5s bonk penalty!",
+        summary: "Chop an endless tree from the safe side opposite each branch. Watch the gaps — one wrong chop costs a 0.5s bonk penalty!",
         systemImage: "tree.fill",
         minPlayers: 1,
         maxPlayers: 8,
@@ -71,17 +79,63 @@ public enum MinigameCatalog {
         supportsCustomFaces: false
     )
 
+    public static let hotRopeJump = MinigameDefinition(
+        id: .hotRopeJump,
+        title: "HOT ROPE JUMP",
+        shortTitle: "Hot Rope",
+        subtitle: "Fiery Jump-Rope Survival",
+        summary: "Leap over the blazing fireball jump rope as the rhythm speeds up and throws tricky fake-outs. Last jumper standing wins!",
+        systemImage: "flame.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0xFF6B2B,
+        secondaryHex: 0xC91C1C,
+        supportsCustomFaces: false
+    )
+
+    public static let snowballSummit = MinigameDefinition(
+        id: .snowballSummit,
+        title: "SNOWBALL SUMMIT",
+        shortTitle: "Snowball",
+        subtitle: "Mountaintop Snowball Brawl",
+        summary: "Drag to pack a massive snowball, aim, and blast rivals off the icy summit! Bigger snowballs crush smaller ones.",
+        systemImage: "snowflake",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0x4EC3FF,
+        secondaryHex: 0x1E65C8,
+        supportsCustomFaces: false
+    )
+
+    public static let booksquirm = MinigameDefinition(
+        id: .booksquirm,
+        title: "BOOKSQUIRM",
+        shortTitle: "Booksquirm",
+        subtitle: "Dodge the Flipping Pages",
+        summary: "Sprint into the glowing cut-out holes before the giant picture-book page slams flat and squishes you!",
+        systemImage: "book.pages.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0xC678FF,
+        secondaryHex: 0x6F33C9,
+        supportsCustomFaces: false
+    )
+
     public static let all: [MinigameDefinition] = [
         wanted,
-        timber
+        timber,
+        hotRopeJump,
+        snowballSummit,
+        booksquirm
     ]
 
     public static func definition(for id: MinigameID) -> MinigameDefinition {
         switch id {
-        case .wanted:
-            return wanted
-        case .timber:
-            return timber
+        case .wanted: return wanted
+        case .timber: return timber
+        case .hotRopeJump: return hotRopeJump
+        case .snowballSummit: return snowballSummit
+        case .booksquirm: return booksquirm
         }
     }
 }

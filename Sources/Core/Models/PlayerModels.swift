@@ -4,6 +4,7 @@ public struct PlayerProfile: Codable, Hashable, Sendable, Identifiable {
     public let id: String
     public var displayName: String
     public var badgeEmoji: String
+    public var character: PlayableCharacter
     public var isHost: Bool
     public var isReady: Bool
     public var pingMs: Int?
@@ -12,6 +13,7 @@ public struct PlayerProfile: Codable, Hashable, Sendable, Identifiable {
         id: String,
         displayName: String,
         badgeEmoji: String = "⭐️",
+        character: PlayableCharacter = .mario,
         isHost: Bool = false,
         isReady: Bool = true,
         pingMs: Int? = nil
@@ -19,6 +21,7 @@ public struct PlayerProfile: Codable, Hashable, Sendable, Identifiable {
         self.id = id
         self.displayName = displayName
         self.badgeEmoji = badgeEmoji
+        self.character = character
         self.isHost = isHost
         self.isReady = isReady
         self.pingMs = pingMs

@@ -160,12 +160,15 @@ def build_source_json(
                 "name": APP_NAME,
                 "bundleIdentifier": BUNDLE_ID,
                 "developerName": DEVELOPER_NAME,
-                "subtitle": "Wanted! & Timber! Party Arcade",
+                "subtitle": "5 Party Minigames • Mario, Luigi, Peach & Yoshi",
                 "localizedDescription": (
-                    "Local zero-latency multiplayer party minigames built natively for iOS.\n\n"
+                    "Local zero-latency multiplayer party minigames built natively for iOS with Mario, Luigi, Peach & Yoshi!\n\n"
                     "• WANTED! — Classic DS-inspired find-the-face arcade with cluttered stationary piles, "
                     "calm moving lanes, Blackout spotlights, and Apple Vision custom face cropping.\n"
-                    "• TIMBER! — Endless tree-chopping blitz: tap the safe side opposite each branch or take a 0.5s bonk penalty! Solo sprint & live P2P races.\n"
+                    "• TIMBER! — Endless tree-chopping blitz: tap the safe side opposite each branch or take a 0.5s bonk penalty!\n"
+                    "• HOT ROPE JUMP — Leap over the blazing fireball jump rope with fake-out slowdowns & sudden speedups!\n"
+                    "• SNOWBALL SUMMIT — Pack giant snowballs and blast rivals off the shrinking snowy mountain peak!\n"
+                    "• BOOKSQUIRM — Sprint into glowing shaped cut-outs before the giant storybook page slams flat!\n"
                     "• Direct P2P Wi-Fi / Bluetooth Multiplayer — Synchronized monotonic clocks & atomic race-free scoring."
                 ),
                 "iconURL": versioned_icon_url,

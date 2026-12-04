@@ -80,6 +80,60 @@ final class SwiftUILayoutTests: XCTestCase {
                 label: "TimberResultsView-\(deviceName)"
             )
             appState.timberViewModel.leaveMatch()
+
+            // 9. HotRopeJumpView (Mario Party fiery rope jump)
+            appState.hotRopeJumpViewModel.startSolo()
+            assertRendersCleanly(
+                HotRopeJumpView(viewModel: appState.hotRopeJumpViewModel, onExit: {}),
+                size: size,
+                label: "HotRopeJumpView-\(deviceName)"
+            )
+            appState.hotRopeJumpViewModel.leaveMatch()
+
+            // 10. SnowballSummitView (Mario Party snowy peak brawl)
+            appState.snowballSummitViewModel.startSolo()
+            assertRendersCleanly(
+                SnowballSummitView(viewModel: appState.snowballSummitViewModel, onExit: {}),
+                size: size,
+                label: "SnowballSummitView-\(deviceName)"
+            )
+            appState.snowballSummitViewModel.leaveMatch()
+
+            // 11. BooksquirmView (Mario Party storybook dodge)
+            appState.booksquirmViewModel.startSolo()
+            assertRendersCleanly(
+                BooksquirmView(viewModel: appState.booksquirmViewModel, onExit: {}),
+                size: size,
+                label: "BooksquirmView-\(deviceName)"
+            )
+            appState.booksquirmViewModel.leaveMatch()
+
+            // 12. PartyResultsView (shared Mario Party podium)
+            assertRendersCleanly(
+                PartyResultsView(
+                    gameTitle: "Booksquirm",
+                    metricLabel: "PAGES",
+                    accentColor: ArcadeTheme.gold,
+                    standings: PlayableCharacter.allCases.enumerated().map { idx, ch in
+                        PartyPlayerStanding(
+                            playerId: "p-\(idx)",
+                            displayName: ch.displayName,
+                            character: ch,
+                            isBot: idx > 0,
+                            isAlive: idx == 0,
+                            score: 10 - idx * 2,
+                            survivedMs: 25_000 - idx * 4_000
+                        )
+                    },
+                    localPlayerId: "p-0",
+                    canRestart: true,
+                    bestRecordText: "BEST RECORD: 10 PAGES",
+                    onPlayAgain: {},
+                    onExit: {}
+                ),
+                size: size,
+                label: "PartyResultsView-\(deviceName)"
+            )
         }
     }
 

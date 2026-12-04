@@ -248,5 +248,10 @@ public enum WireMessage: Codable, Sendable {
     case timberProgress(update: TimberProgressPayload)
     case timberStandingsSync(epoch: UInt64, standings: [TimberPlayerProgress])
     case timberMatchFinished(epoch: UInt64, finalStandings: [TimberPlayerProgress])
+    case partyMatchStarted(payload: PartyMatchStartPayload)
+    case partyTelemetry(telemetry: PartyPlayerTelemetry)
+    case partyPlayerEliminated(epoch: UInt64, playerId: String, survivedMs: Int, score: Int)
+    case partyStandingsSync(epoch: UInt64, standings: [PartyPlayerStanding])
+    case partyMatchFinished(epoch: UInt64, finalStandings: [PartyPlayerStanding])
     case returnToLobby(epoch: UInt64)
 }

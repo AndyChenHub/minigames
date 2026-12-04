@@ -32,6 +32,9 @@ public final class ArcadeFeedback {
     private var victoryBuffer: AVAudioPCMBuffer?
     private var tapBuffer: AVAudioPCMBuffer?
     private var chopBuffer: AVAudioPCMBuffer?
+    private var jumpBuffer: AVAudioPCMBuffer?
+    private var throwBuffer: AVAudioPCMBuffer?
+    private var slamBuffer: AVAudioPCMBuffer?
 
     private let notificationHaptic = UINotificationFeedbackGenerator()
     private let lightImpact = UIImpactFeedbackGenerator(style: .light)
@@ -108,6 +111,25 @@ public final class ArcadeFeedback {
             (freq: 165.0, duration: 0.032, wave: .saw, gain: 0.42)
         ])
 
+        // Classic bright rising Mario-style jump boing
+        jumpBuffer = synthesizeSequence([
+            (freq: 360.0, duration: 0.035, wave: .triangle, gain: 0.55),
+            (freq: 540.0, duration: 0.045, wave: .triangle, gain: 0.60),
+            (freq: 760.0, duration: 0.060, wave: .sine, gain: 0.50)
+        ])
+
+        // Crisp snowy whoosh launch
+        throwBuffer = synthesizeSequence([
+            (freq: 520.0, duration: 0.040, wave: .sine, gain: 0.45),
+            (freq: 320.0, duration: 0.060, wave: .triangle, gain: 0.42)
+        ])
+
+        // Deep heavy book page slam thump
+        slamBuffer = synthesizeSequence([
+            (freq: 120.0, duration: 0.070, wave: .saw, gain: 0.68),
+            (freq: 82.0, duration: 0.110, wave: .triangle, gain: 0.62)
+        ])
+
         // Match victory fanfare
         victoryBuffer = synthesizeSequence([
             (freq: 523.25, duration: 0.085, wave: .squareSoft, gain: 0.55),
@@ -173,6 +195,27 @@ public final class ArcadeFeedback {
             lightImpact.impactOccurred(intensity: 0.85)
         }
         play(buffer: chopBuffer)
+    }
+
+    public func playJump() {
+        if hapticsEnabled {
+            lightImpact.impactOccurred(intensity: 0.65)
+        }
+        play(buffer: jumpBuffer)
+    }
+
+    public func playSnowballThrow() {
+        if hapticsEnabled {
+            mediumImpact.impactOccurred(intensity: 0.85)
+        }
+        play(buffer: throwBuffer)
+    }
+
+    public func playPageSlam() {
+        if hapticsEnabled {
+            heavyImpact.impactOccurred(intensity: 0.95)
+        }
+        play(buffer: slamBuffer)
     }
 
     public func playVictory() {

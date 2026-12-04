@@ -71,6 +71,19 @@ public final class P2PMultiplayerSession: ObservableObject {
             UserDefaults.standard.set(localBadgeEmoji, forKey: "minigames.badgeEmoji")
         }
     }
+    @Published public var localCharacter: PlayableCharacter {
+        didSet {
+            UserDefaults.standard.set(localCharacter.rawValue, forKey: "minigames.selectedCharacter")
+            if role == .host && phase == .inLobby {
+                if let idx = players.firstIndex(where: { $0.id == localPlayerId }) {
+                    players[idx].character = localCharacter
+                    broadcastLobbySnapshot()
+                }
+            } else if role == .client && phase == .inLobby {
+                sendToHost(.hello(profile: localProfile), reliable: true)
+            }
+        }
+    }
 
     // MARK: - Match Event Callbacks (consumed by Active Minigame ViewModel)
 
@@ -84,6 +97,11 @@ public final class P2PMultiplayerSession: ObservableObject {
     public var onTimberProgressReceived: ((TimberProgressPayload, String) -> Void)?
     public var onTimberStandingsSync: ((UInt64, [TimberPlayerProgress]) -> Void)?
     public var onTimberMatchFinished: ((UInt64, [TimberPlayerProgress]) -> Void)?
+    public var onPartyMatchStarted: ((PartyMatchStartPayload) -> Void)?
+    public var onPartyTelemetryReceived: ((PartyPlayerTelemetry, String) -> Void)?
+    public var onPartyPlayerEliminated: ((UInt64, String, Int, Int) -> Void)?
+    public var onPartyStandingsSync: ((UInt64, [PartyPlayerStanding]) -> Void)?
+    public var onPartyMatchFinished: ((UInt64, [PartyPlayerStanding]) -> Void)?
     public var onReturnToLobby: ((UInt64) -> Void)?
     public var onPlayerDisconnectedDuringMatch: ((String) -> Void)?
     public var onHostDisconnected: (() -> Void)?
@@ -132,6 +150,8 @@ public final class P2PMultiplayerSession: ObservableObject {
         self.localDisplayName = UserDefaults.standard.string(forKey: "minigames.displayName")
             ?? (defaultName.isEmpty ? "Player" : String(defaultName.prefix(16)))
         self.localBadgeEmoji = UserDefaults.standard.string(forKey: "minigames.badgeEmoji") ?? "⚡️"
+        let savedCharRaw = UserDefaults.standard.string(forKey: "minigames.selectedCharacter") ?? PlayableCharacter.mario.rawValue
+        self.localCharacter = PlayableCharacter(rawValue: savedCharRaw) ?? .mario
 
         rebuildLocalPeerIdentity()
     }
@@ -141,6 +161,7 @@ public final class P2PMultiplayerSession: ObservableObject {
             id: localPlayerId,
             displayName: localDisplayName,
             badgeEmoji: localBadgeEmoji,
+            character: localCharacter,
             isHost: role == .host,
             isReady: true,
             pingMs: role == .host ? 0 : (clockSyncState.isSynced ? clockSyncState.bestRttMs : nil)
@@ -515,6 +536,24 @@ public final class P2PMultiplayerSession: ObservableObject {
 
         case .timberMatchFinished(let epoch, let finalStandings):
             onTimberMatchFinished?(epoch, finalStandings)
+
+        case .partyMatchStarted(let payload):
+            phase = .inMatch
+            onPartyMatchStarted?(payload)
+
+        case .partyTelemetry(let telemetry):
+            let senderId = peerToPlayerId[peer] ?? telemetry.playerId
+            onPartyTelemetryReceived?(telemetry, senderId)
+
+        case .partyPlayerEliminated(let epoch, let playerId, let survivedMs, let score):
+            let senderId = (role == .host) ? (peerToPlayerId[peer] ?? playerId) : playerId
+            onPartyPlayerEliminated?(epoch, senderId, survivedMs, score)
+
+        case .partyStandingsSync(let epoch, let standings):
+            onPartyStandingsSync?(epoch, standings)
+
+        case .partyMatchFinished(let epoch, let finalStandings):
+            onPartyMatchFinished?(epoch, finalStandings)
 
         case .returnToLobby(let epoch):
             phase = .inLobby
