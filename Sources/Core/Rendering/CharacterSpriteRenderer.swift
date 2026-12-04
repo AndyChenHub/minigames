@@ -501,7 +501,7 @@ public enum CharacterSpriteRenderer {
             gown.move(to: CGPoint(x: -10, y: -43 + idleBobY))
             gown.addLine(to: CGPoint(x: 10, y: -43 + idleBobY))
             gown.addQuadCurve(to: CGPoint(x: 23 + hemSway, y: -7 + idleBobY), control: CGPoint(x: 19, y: -24 + idleBobY))
-            gown.addQuadCurve(to: CGPoint(x: -23 + hemSway * 0.5, y: -7 + idleBobY), controlPoint: CGPoint(x: 0, y: -3 + idleBobY))
+            gown.addQuadCurve(to: CGPoint(x: -23 + hemSway * 0.5, y: -7 + idleBobY), control: CGPoint(x: 0, y: -3 + idleBobY))
             gown.addQuadCurve(to: CGPoint(x: -10, y: -43 + idleBobY), control: CGPoint(x: -18, y: -24 + idleBobY))
             gown.closeSubpath()
             ctx.fill(
@@ -519,7 +519,7 @@ public enum CharacterSpriteRenderer {
             // Lighter pink scalloped pannier peplum + hem ruffle
             var peplum = Path()
             peplum.move(to: CGPoint(x: -13, y: -28 + idleBobY))
-            peplum.addQuadCurve(to: CGPoint(x: 13, y: -28 + idleBobY), controlPoint: CGPoint(x: 0, y: -17 + idleBobY))
+            peplum.addQuadCurve(to: CGPoint(x: 13, y: -28 + idleBobY), control: CGPoint(x: 0, y: -17 + idleBobY))
             ctx.stroke(peplum, with: .color(Color(red: 1.0, green: 0.78, blue: 0.90)), lineWidth: 3)
             ctx.stroke(gown, with: .color(outline), lineWidth: 2.3)
             // Sapphire Chest Brooch with gold trim
@@ -532,8 +532,8 @@ public enum CharacterSpriteRenderer {
             let tailWag = CGFloat(sin(time * (isMoving ? 20.0 : 8.0)) * 3.5)
             var tail = Path()
             tail.move(to: CGPoint(x: -12, y: -16 + idleBobY))
-            tail.addQuadCurve(to: CGPoint(x: -28, y: -20 + idleBobY + tailWag), controlPoint: CGPoint(x: -21, y: -13 + idleBobY))
-            tail.addQuadCurve(to: CGPoint(x: -12, y: -27 + idleBobY), controlPoint: CGPoint(x: -20, y: -25 + idleBobY))
+            tail.addQuadCurve(to: CGPoint(x: -28, y: -20 + idleBobY + tailWag), control: CGPoint(x: -21, y: -13 + idleBobY))
+            tail.addQuadCurve(to: CGPoint(x: -12, y: -27 + idleBobY), control: CGPoint(x: -20, y: -25 + idleBobY))
             tail.closeSubpath()
             ctx.fill(tail, with: .color(character.primaryColor))
             ctx.stroke(tail, with: .color(outline), lineWidth: 2.0)
