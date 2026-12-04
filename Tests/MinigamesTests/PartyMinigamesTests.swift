@@ -131,22 +131,65 @@ final class PartyMinigamesTests: XCTestCase {
         XCTAssertGreaterThan(victimKnockbackSpeed, rammerRecoilSpeed * 1.8, "Active rammer must transfer dominant momentum to stationary rival while staying in control")
         XCTAssertEqual(engine.players[1].lastHitByPlayerId, "p1")
 
-        // 3. Push p2 over the rounded icy cliff rim and confirm elimination + KO credit to p1
+        // 3. Verify genuine knockout WITHOUT p2 helping: p2 actively counter-steers FULL INWARD
+        //    on every tick after being hit, and p1's ram MUST still blast p2 clean off the cliff!
         var p2Eliminated = !engine.players[1].isAlive
         if !p2Eliminated {
-            for _ in 0..<260 {
+            for _ in 0..<180 {
+                let p1 = engine.players[0]
                 let p2 = engine.players[1]
-                let rad = max(0.001, hypot(p2.x, p2.y))
-                let res = engine.step(dt: 0.02, humanInputs: ["p2": (dx: p2.x / rad, dy: p2.y / rad)])
+                let rad2 = max(0.001, hypot(p2.x, p2.y))
+                // p2 fights for survival by steering straight back toward center!
+                let p2Save = (dx: -p2.x / rad2, dy: -p2.y / rad2)
+                // p1 keeps pressing into p2 if needed while staying safely inside the rim
+                let toX = p2.x - p1.x
+                let toY = p2.y - p1.y
+                let d12 = max(0.001, hypot(toX, toY))
+                let p1Rad = hypot(p1.x, p1.y)
+                let p1Move = p1Rad > 0.72
+                    ? (dx: -p1.x / max(0.001, p1Rad), dy: -p1.y / max(0.001, p1Rad))
+                    : (dx: toX / d12, dy: toY / d12)
+
+                let res = engine.step(dt: 0.02, humanInputs: ["p1": p1Move, "p2": p2Save])
                 if res.eliminatedPlayerIds.contains("p2") {
                     p2Eliminated = true
                     break
                 }
             }
         }
-        XCTAssertTrue(p2Eliminated, "Being bumped off the mountain plateau must eliminate the player")
+        XCTAssertTrue(p2Eliminated, "Ramming a rival must knock them off the cliff even while they actively counter-steer inward")
         XCTAssertFalse(engine.players[1].isAlive)
         XCTAssertEqual(engine.players[0].knockouts, 1, "Last bumper attacker must be awarded +1 KO")
+
+        // 4. Verify a live 4-player match (1 human + 3 AI bots) produces decisive cliff KOs cleanly
+        let partyRoster = [
+            PartyPlayerStanding(playerId: "human", displayName: "Mario", character: .mario, isBot: false),
+            PartyPlayerStanding(playerId: "bot-0", displayName: "Luigi", character: .luigi, isBot: true),
+            PartyPlayerStanding(playerId: "bot-1", displayName: "Peach", character: .peach, isBot: true),
+            PartyPlayerStanding(playerId: "bot-2", displayName: "Yoshi", character: .yoshi, isBot: true)
+        ]
+        var partyEngine = SnowballSummitEngine(seed: 2026, roster: partyRoster)
+        for _ in 0..<1000 { // up to 20s of real match time
+            let alive = partyEngine.players.filter(\.isAlive)
+            if alive.count <= 1 { break }
+            var inputs: [String: (dx: Double, dy: Double)] = [:]
+            if let me = partyEngine.players.first(where: { $0.id == "human" && $0.isAlive }) {
+                let dc = hypot(me.x, me.y)
+                if dc > partyEngine.currentArenaRadius * 0.74 {
+                    inputs["human"] = (-me.x / max(0.001, dc), -me.y / max(0.001, dc))
+                } else if let target = alive.filter({ $0.id != "human" }).max(by: { hypot($0.x, $0.y) < hypot($1.x, $1.y) }) {
+                    let dx = target.x - me.x
+                    let dy = target.y - me.y
+                    let d = max(0.001, hypot(dx, dy))
+                    inputs["human"] = (dx / d, dy / d)
+                }
+            }
+            _ = partyEngine.step(dt: 0.02, humanInputs: inputs)
+        }
+        let eliminatedCount = partyEngine.players.filter { !$0.isAlive }.count
+        let totalKOs = partyEngine.players.reduce(0) { $0 + $1.knockouts }
+        XCTAssertGreaterThanOrEqual(eliminatedCount, 2, "4-player Bumper Balls match must reliably knock rivals off the cliff")
+        XCTAssertGreaterThanOrEqual(totalKOs, 2, "Cliff eliminations from bumps must award real KO credits")
     }
 
     @MainActor

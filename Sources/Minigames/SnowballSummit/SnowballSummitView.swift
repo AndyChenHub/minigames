@@ -320,8 +320,8 @@ public struct SnowballSummitView: View {
             )
         }
 
-        // Danger ice rim (flashes cyan-white with cracking shards once plateau begins eroding at 20s!)
-        let isEroding = simElapsed > 20.0
+        // Danger ice rim (flashes cyan-white with cracking shards once plateau begins eroding at 12s!)
+        let isEroding = simElapsed > SnowballSummitEngine.erosionStartSeconds
         let rimPulse = isEroding ? (0.65 + 0.35 * sin(now * 9.0)) : 1.0
         context.stroke(
             Path(ellipseIn: plateauRect),

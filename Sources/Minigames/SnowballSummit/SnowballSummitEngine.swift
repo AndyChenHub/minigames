@@ -65,30 +65,36 @@ public struct SnowballStepResult: Sendable {
 
 /// Pure deterministic mountaintop Bumper Balls physics modeled directly after Mario Party's
 /// icy Bumper Balls minigame:
-/// - Deliberate, controllable rolling speed with force-based momentum build-up (no boost gimmick)
-/// - Low-friction snowy coasting glide and directional-commitment counter-steering
-/// - Subtle cliff-rim tilt gravity once a ball rolls onto the outer ice lip
-/// - True 2D equal-mass elastic collisions with Mario Party's Active Ramming Advantage:
-///   charging into a slower or stationary rival transfers dominant knockback while keeping
-///   the attacker in control; head-on clashes rebound symmetrically.
+/// - Calm, controllable rolling speed with force-based momentum build-up (no boost button)
+/// - Low-friction snowy coasting glide and slippery icy knockback sliding so solid hits
+///   genuinely carry rivals across the ice and knock them cleanly off the cliff
+/// - Sloped ice cliff rim that tips unbalanced balls over the drop
+/// - 2D equal-mass elastic collisions with Mario Party's Active Ramming Advantage:
+///   charging into a slower/stationary rival transfers dominant knockback (~5.9x) while
+///   keeping the attacker planted and ready to follow up.
 public struct SnowballSummitEngine: Sendable {
     public static let matchDurationSeconds: Double = 45.0
+    public static let erosionStartSeconds: Double = 12.0
     public static let bumperRadius: Double = 0.145
-    /// Deliberate Mario Party cruising speed (~42% calmer than arcade sprint so positioning & angles shine).
-    public static let maxRollSpeed: Double = 0.50
-    /// Rolling drive force (driveAcceleration / activeDragRate == maxRollSpeed).
-    public static let driveAcceleration: Double = 0.88
-    public static let activeDragRate: Double = 1.76
-    /// Icy glide drag when releasing the stick (ball smoothly coasts ~1.5 ball widths).
-    public static let coastDragRate: Double = 1.15
-    /// Rounded ice cliff lip width and outward tilt gravity.
-    public static let edgeSlopeZoneWidth: Double = 0.08
-    public static let edgeSlopeAccel: Double = 0.55
-    /// Elastic bumper collision parameters tuned for Mario Party Active Ramming Advantage.
-    public static let restitution: Double = 1.12
-    public static let minBumperPop: Double = 0.10
-    public static let activeRamBonusFactor: Double = 0.24
-    public static let maxBumpSpeed: Double = 0.82
+    /// Calm, controllable Mario Party rolling speed (no chaotic sprint or boost).
+    public static let maxRollSpeed: Double = 0.52
+    /// Rolling drive force (driveAcceleration / activeDragRate ≈ maxRollSpeed).
+    public static let driveAcceleration: Double = 0.90
+    public static let activeDragRate: Double = 1.73
+    /// Low-friction icy surface glide when releasing the stick.
+    public static let coastDragRate: Double = 0.92
+    /// Slippery knockback slide drag while reeling from a bumper impact (lets hits carry off-cliff!).
+    public static let knockbackDragRate: Double = 0.55
+    /// Rounded ice cliff lip width, outward tilt gravity, and cliff tip-off threshold.
+    public static let edgeSlopeZoneWidth: Double = 0.16
+    public static let edgeSlopeAccel: Double = 1.25
+    public static let cliffDropOffset: Double = -0.02
+    /// Elastic bumper collision parameters tuned for satisfying Mario Party knockouts.
+    public static let restitution: Double = 1.28
+    public static let baseBumperPop: Double = 0.20
+    public static let activeRammerRecoilPop: Double = 0.11
+    public static let activeRamBonusFactor: Double = 0.56
+    public static let maxBumpSpeed: Double = 1.24
     public static let tangentialRetention: Double = 0.85
 
     // Compatibility radius constants
@@ -102,16 +108,18 @@ public struct SnowballSummitEngine: Sendable {
     public private(set) var projectiles: [SnowballProjectile] = []
     public private(set) var elapsedSeconds: Double = 0.0
     private var rng: SplitMix64
+    private let botPhaseOffsets: [Double]
 
     public var currentArenaRadius: Double {
-        // Gentle edge ice erosion after 20s so matches finish decisively without feeling rushed
-        guard elapsedSeconds > 20.0 else { return 1.0 }
-        let shrinkFrac = min(1.0, (elapsedSeconds - 20.0) / 25.0)
-        return 1.0 - shrinkFrac * 0.24
+        // Gradual edge ice erosion starting at 12s guarantees tense, decisive cliff knockouts
+        guard elapsedSeconds > Self.erosionStartSeconds else { return 1.0 }
+        let shrinkDuration = Self.matchDurationSeconds - Self.erosionStartSeconds
+        let shrinkFrac = min(1.0, (elapsedSeconds - Self.erosionStartSeconds) / max(1.0, shrinkDuration))
+        return 1.0 - shrinkFrac * 0.30
     }
 
     public init(seed: UInt64, roster: [PartyPlayerStanding]) {
-        self.rng = SplitMix64(seed: seed)
+        var localRng = SplitMix64(seed: seed)
         let count = max(1, roster.count)
         self.players = roster.enumerated().map { idx, entry in
             let angle = (Double(idx) / Double(count)) * 2.0 * .pi - .pi * 0.75
@@ -127,10 +135,13 @@ public struct SnowballSummitEngine: Sendable {
                 snowballRadius: Self.bumperRadius
             )
         }
+        self.botPhaseOffsets = (0..<count).map { _ in localRng.nextUnitDouble() * 2.0 * .pi }
+        self.rng = localRng
     }
 
-    /// Applies authentic Mario Party Bumper Balls rolling momentum, icy coasting drag,
-    /// brief recoil control dampening, and rounded cliff-rim gravity.
+    /// Applies authentic Mario Party Bumper Balls rolling momentum, slippery icy knockback
+    /// sliding (low friction while reeling so bumps genuinely carry rivals over the cliff),
+    /// and rounded cliff-rim slope gravity.
     private static func applyMovementPhysics(
         player: inout SnowballPlayerState,
         inputX: Double,
@@ -139,29 +150,42 @@ public struct SnowballSummitEngine: Sendable {
         arenaRadius: Double
     ) {
         let inputMag = hypot(inputX, inputY)
-        // Taking a hard bump briefly dampens steering authority (35%) instead of freezing controls
-        let controlScale = player.stunRemaining > 0.001 ? 0.35 : 1.0
+        let currentSpeed = hypot(player.vx, player.vy)
 
-        if inputMag > 0.08 {
+        if player.stunRemaining > 0.001 {
+            // Reeling on slippery ice from a bumper hit: low knockback drag & weak steering grip
+            // so solid hits slide 0.55–0.65+ units and cleanly blast edge rivals off the cliff!
+            let kbDrag = exp(-knockbackDragRate * dt)
+            player.vx *= kbDrag
+            player.vy *= kbDrag
+
+            if inputMag > 0.08 {
+                let clampedMag = min(1.0, inputMag)
+                let nx = inputX / inputMag
+                let ny = inputY / inputMag
+                player.vx += nx * clampedMag * driveAcceleration * 0.18 * dt
+                player.vy += ny * clampedMag * driveAcceleration * 0.18 * dt
+            }
+        } else if inputMag > 0.08 {
             let clampedMag = min(1.0, inputMag)
             let nx = inputX / inputMag
             let ny = inputY / inputMag
 
-            let drag = exp(-activeDragRate * dt)
-            player.vx = player.vx * drag + nx * clampedMag * driveAcceleration * controlScale * dt
-            player.vy = player.vy * drag + ny * clampedMag * driveAcceleration * controlScale * dt
-
-            if player.stunRemaining <= 0.02 {
-                player.facingAngle = atan2(ny, nx)
-            }
+            // While sliding faster than normal roll speed (tail end of knockback), keep icy slide drag
+            // instead of snapping into high rubber-brake drag!
+            let dragRate = currentSpeed > (maxRollSpeed * 1.08) ? knockbackDragRate : activeDragRate
+            let drag = exp(-dragRate * dt)
+            player.vx = player.vx * drag + nx * clampedMag * driveAcceleration * dt
+            player.vy = player.vy * drag + ny * clampedMag * driveAcceleration * dt
+            player.facingAngle = atan2(ny, nx)
         } else {
-            // Low-friction icy surface glide when neutral stick
+            // Low-friction snowy coasting glide when neutral stick
             let coastDrag = exp(-coastDragRate * dt)
             player.vx *= coastDrag
             player.vy *= coastDrag
         }
 
-        // Subtle Mario Party cliff-rim tilt gravity once ball rolls onto the outer ice lip
+        // Rounded Mario Party cliff-rim tilt gravity once ball rolls onto the outer ice lip
         let distCenter = hypot(player.x, player.y)
         let rimStart = max(0.25, arenaRadius - edgeSlopeZoneWidth)
         if distCenter > rimStart && distCenter > 1e-4 {
@@ -185,7 +209,7 @@ public struct SnowballSummitEngine: Sendable {
         let arenaR = currentArenaRadius
         var result = SnowballStepResult()
 
-        // 1. Update rolling momentum, icy coasting, rim slope gravity, and AI steering
+        // 1. Update rolling momentum, slippery knockback sliding, rim slope gravity, and AI steering
         for i in players.indices {
             if !players[i].isAlive {
                 players[i].fallProgress = min(1.0, players[i].fallProgress + dt * 1.45)
@@ -253,12 +277,14 @@ public struct SnowballSummitEngine: Sendable {
                         let avgN = 0.5 * (viN + vjN)
 
                         // Mario Party Active Ramming Rule:
-                        // A moving ball striking a slower/stationary ball transfers dominant kinetic energy
-                        // to the victim while the rammer absorbs only gentle recoil and stays in control!
+                        // Charging into a slower/stationary rival transfers dominant knockback (~5.9x)
+                        // while the attacker takes minimal recoil and keeps full positional control!
                         let ramI = max(0.0, viN)
                         let ramJ = max(0.0, -vjN)
-                        let popI = Self.minBumperPop + max(0.0, ramJ - ramI) * Self.activeRamBonusFactor
-                        let popJ = Self.minBumperPop + max(0.0, ramI - ramJ) * Self.activeRamBonusFactor
+                        let baseI = (ramI > ramJ + 0.06) ? Self.activeRammerRecoilPop : Self.baseBumperPop
+                        let baseJ = (ramJ > ramI + 0.06) ? Self.activeRammerRecoilPop : Self.baseBumperPop
+                        let popI = baseI + max(0.0, ramJ - ramI) * Self.activeRamBonusFactor
+                        let popJ = baseJ + max(0.0, ramI - ramJ) * Self.activeRamBonusFactor
 
                         var newViN = avgN - 0.5 * Self.restitution * closing - popI
                         var newVjN = avgN + 0.5 * Self.restitution * closing + popJ
@@ -266,7 +292,7 @@ public struct SnowballSummitEngine: Sendable {
                         newViN = max(-Self.maxBumpSpeed, min(Self.maxBumpSpeed, newViN))
                         newVjN = max(-Self.maxBumpSpeed, min(Self.maxBumpSpeed, newVjN))
 
-                        // Preserve 85% of tangential velocity for authentic glancing/side-swipe deflections
+                        // Preserve 85% of tangential velocity for crisp glancing/side-swipe deflections
                         let iTanX = players[i].vx - viN * ux
                         let iTanY = players[i].vy - viN * uy
                         let jTanX = players[j].vx - vjN * ux
@@ -281,26 +307,38 @@ public struct SnowballSummitEngine: Sendable {
                         players[i].lastHitByPlayerId = players[j].id
                         players[j].lastHitByPlayerId = players[i].id
 
-                        if closing > 0.08 {
-                            let iStun = ramJ >= ramI ? 0.14 : 0.06
-                            let jStun = ramI >= ramJ ? 0.14 : 0.06
+                        if closing > 0.06 {
+                            // Knocked-back victim reels on slippery ice (0.44s) so hits actually knock rivals off;
+                            // equal head-on clash reels both briefly (0.28s); active rammer recovers fast (0.10s)!
+                            let iStun: Double
+                            let jStun: Double
+                            if ramI > ramJ + 0.06 {
+                                iStun = 0.10
+                                jStun = 0.44
+                            } else if ramJ > ramI + 0.06 {
+                                iStun = 0.44
+                                jStun = 0.10
+                            } else {
+                                iStun = 0.28
+                                jStun = 0.28
+                            }
                             players[i].stunRemaining = max(players[i].stunRemaining, iStun)
                             players[j].stunRemaining = max(players[j].stunRemaining, jStun)
                         }
 
                         let midX = (players[i].x + players[j].x) * 0.5
                         let midY = (players[i].y + players[j].y) * 0.5
-                        let burstRadius = Self.bumperRadius * (0.95 + min(0.45, closing * 0.55))
+                        let burstRadius = Self.bumperRadius * (1.0 + min(0.55, closing * 0.65))
                         result.impactPoints.append((midX, midY, burstRadius))
                     }
                 }
             }
         }
 
-        // 3. Cliff drop-off eliminations
+        // 3. Cliff drop-off eliminations (tips cleanly as ball base crosses the icy cliff edge!)
         for i in players.indices where players[i].isAlive {
             let distFromCenter = hypot(players[i].x, players[i].y)
-            if distFromCenter > arenaR + 0.02 {
+            if distFromCenter > arenaR + Self.cliffDropOffset {
                 players[i].isAlive = false
                 players[i].survivedMs = elapsedMs
                 players[i].fallProgress = 0.05
@@ -386,7 +424,7 @@ public struct SnowballSummitEngine: Sendable {
     }
 
     /// Smoothly extrapolates 60Hz/120Hz client visuals between 30Hz Host bumper snapshots
-    /// using the exact same Mario Party rolling & icy-coast physics as the Host.
+    /// using the exact same Mario Party rolling & icy-knockback physics as the Host.
     public mutating func extrapolateClientVisuals(
         dt: Double,
         localPlayerId: String,
@@ -424,44 +462,25 @@ public struct SnowballSummitEngine: Sendable {
         }
     }
 
-    // MARK: - Tactical Mario Party Bumper Balls Bot AI
+    // MARK: - Fair, Aggressive Mario Party Bumper Balls Bot AI
 
     private mutating func computeBotDecision(forIndex idx: Int, arenaRadius: Double) -> (dx: Double, dy: Double) {
         let me = players[idx]
 
-        // Priority 1: Stay safely away from the sloping ice cliff rim!
+        // Priority 1: Pull back toward center when getting close to the icy rim (leaves real KO openings!)
         let distCenter = hypot(me.x, me.y)
-        if distCenter > arenaRadius * 0.64 {
-            let throttle = 0.90
+        if distCenter > arenaRadius * 0.74 {
+            let throttle = 0.86
             return ((-me.x / max(0.01, distCenter)) * throttle, (-me.y / max(0.01, distCenter)) * throttle)
         }
 
-        // Priority 2: Sidestep an incoming fast rammer (classic Mario Party Bumper Balls baiting!)
-        for other in players where other.isAlive && other.id != me.id {
-            let relX = me.x - other.x
-            let relY = me.y - other.y
-            let dist = hypot(relX, relY)
-            if dist > 0.05 && dist < 0.46 {
-                let approach = (other.vx * relX + other.vy * relY) / dist
-                if approach > 0.32 {
-                    // Dodge perpendicular toward whichever side is closer to arena center
-                    let perpAX = -relY / dist
-                    let perpAY = relX / dist
-                    let candADist = hypot(me.x + perpAX * 0.2, me.y + perpAY * 0.2)
-                    let candBDist = hypot(me.x - perpAX * 0.2, me.y - perpAY * 0.2)
-                    let sign = candADist <= candBDist ? 1.0 : -1.0
-                    return (perpAX * sign * 0.85, perpAY * sign * 0.85)
-                }
-            }
-        }
-
-        // Priority 3: Build momentum and angle into the most edge-vulnerable rival from the center side!
+        // Priority 2: Commit to brawling rivals (no superhuman frame-perfect auto-dodging!)
         var bestTarget: SnowballPlayerState?
         var bestScore = -Double.greatestFiniteMagnitude
         for other in players where other.isAlive && other.id != me.id {
-            let edgeVulnerability = hypot(other.x, other.y) * 1.45
+            let edgeVulnerability = hypot(other.x, other.y) * 1.25
             let dist = hypot(other.x - me.x, other.y - me.y)
-            let priority = edgeVulnerability - dist * 0.65
+            let priority = edgeVulnerability - dist * 0.70
             if priority > bestScore {
                 bestScore = priority
                 bestTarget = other
@@ -470,23 +489,18 @@ public struct SnowballSummitEngine: Sendable {
 
         guard let target = bestTarget else { return (0, 0) }
 
-        // Aim slightly toward the inside flank of the target so the bump knocks them outward toward the cliff
-        let tRad = hypot(target.x, target.y)
-        let aimX: Double
-        let aimY: Double
-        if tRad > 0.12 {
-            let inwardOffset = 0.08
-            aimX = target.x - (target.x / tRad) * inwardOffset
-            aimY = target.y - (target.y / tRad) * inwardOffset
-        } else {
-            aimX = target.x
-            aimY = target.y
-        }
-
-        let toX = aimX - me.x
-        let toY = aimY - me.y
+        let toX = target.x - me.x
+        let toY = target.y - me.y
         let dist = max(0.01, hypot(toX, toY))
-        let botThrottle = 0.86
-        return ((toX / dist) * botThrottle, (toY / dist) * botThrottle)
+        let nx = toX / dist
+        let ny = toY / dist
+
+        // Gentle organic steering wobble so bots feel like lively Mario Party players and can be baited!
+        let phase = idx < botPhaseOffsets.count ? botPhaseOffsets[idx] : 0.0
+        let wobble = sin(elapsedSeconds * 2.1 + phase) * 0.22
+        let wx = nx * cos(wobble) - ny * sin(wobble)
+        let wy = nx * sin(wobble) + ny * cos(wobble)
+        let botThrottle = 0.84
+        return (wx * botThrottle, wy * botThrottle)
     }
 }
