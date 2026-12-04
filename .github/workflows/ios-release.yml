@@ -287,12 +287,18 @@ jobs:
         run: |
           set -euo pipefail
           git checkout -- project.yml
+          cp docs/source.json /tmp/source.json
+          cp docs/index.html /tmp/index.html
+          git checkout -- docs/source.json docs/index.html
+          git fetch origin main
+          git reset --hard origin/main
+          cp /tmp/source.json docs/source.json
+          cp /tmp/index.html docs/index.html
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/source.json docs/index.html
           if ! git diff --cached --quiet; then
             git commit -m "chore: update AltStore/SideStore source.json for v${{ steps.meta.outputs.version }} [skip ci]"
-            git pull --rebase origin main
             git push origin HEAD:main
           fi
 
