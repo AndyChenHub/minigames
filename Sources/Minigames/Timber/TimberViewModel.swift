@@ -135,6 +135,7 @@ public final class TimberViewModel: ObservableObject {
     public func startMultiplayerAsHost(leadInMs: Int = 800, seed: UInt64? = nil) {
         stopAllTasks()
         mode = .multiplayerHost
+        phase = .readyLeadIn
         matchConfig = p2pSession.timberConfig
         currentEpoch = UInt64(Date().timeIntervalSince1970 * 1000) ^ UInt64.random(in: 1...UInt64.max)
         disconnectBanner = nil
@@ -181,6 +182,7 @@ public final class TimberViewModel: ObservableObject {
     public func attachAsMultiplayerClient(_ payload: TimberMatchStartPayload) {
         stopAllTasks()
         mode = .multiplayerClient
+        phase = .readyLeadIn
         currentEpoch = payload.epoch
         matchConfig = payload.config
         disconnectBanner = nil

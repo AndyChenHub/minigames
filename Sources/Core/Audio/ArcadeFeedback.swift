@@ -24,6 +24,7 @@ public final class ArcadeFeedback {
     private let sampleRate: Double = 44_100
     private let format: AVAudioFormat
     private var isEngineReady = false
+    private var lastEngineRetryAt: Double = -10.0
 
     private var foundBuffer: AVAudioPCMBuffer?
     private var wrongBuffer: AVAudioPCMBuffer?
@@ -71,6 +72,7 @@ public final class ArcadeFeedback {
             isEngineReady = true
         } catch {
             isEngineReady = false
+            lastEngineRetryAt = ProcessInfo.processInfo.systemUptime
         }
     }
 
@@ -242,18 +244,23 @@ public final class ArcadeFeedback {
     private func play(buffer: AVAudioPCMBuffer?) {
         guard soundEnabled, let buffer else { return }
         if !isEngineReady || !engine.isRunning {
+            let now = ProcessInfo.processInfo.systemUptime
+            guard (now - lastEngineRetryAt) >= 3.0 else { return }
+            lastEngineRetryAt = now
             do {
                 try engine.start()
                 isEngineReady = true
             } catch {
+                isEngineReady = false
                 return
             }
         }
-        if playerNode.isPlaying {
-            playerNode.stop()
-        }
+        // Schedule with `.interrupts` directly without calling synchronous `playerNode.stop()`
+        // so rapid keypad taps and chops achieve true sub-millisecond main-thread latency!
         playerNode.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
-        playerNode.play()
+        if !playerNode.isPlaying {
+            playerNode.play()
+        }
     }
 
     private enum Waveform {

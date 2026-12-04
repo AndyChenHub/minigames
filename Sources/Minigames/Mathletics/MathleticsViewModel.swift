@@ -23,7 +23,7 @@ public enum MathleticsAnswerFeedback: Equatable, Sendable {
 @MainActor
 public final class MathleticsViewModel: ObservableObject {
     @Published public private(set) var mode: MathleticsGameMode = .solo
-    @Published public private(set) var phase: MathleticsPhase = .playing
+    @Published public private(set) var phase: MathleticsPhase = .readyLeadIn
     @Published public private(set) var engine: MathleticsEngine = MathleticsEngine(seed: 1, level: 2)
     @Published public private(set) var typedInput: String = ""
     @Published public private(set) var remainingSeconds: Double = 60.0
@@ -115,8 +115,11 @@ public final class MathleticsViewModel: ObservableObject {
     public func startMultiplayerAsHost(leadInMs: Int = 800, seed: UInt64? = nil) {
         stopAllTasks()
         mode = .multiplayerHost
+        phase = .readyLeadIn
         matchConfig = p2pSession.mathleticsConfig
         level = matchConfig.level
+        maxDurationSeconds = matchConfig.durationSeconds
+        remainingSeconds = matchConfig.durationSeconds
         currentEpoch = UInt64(Date().timeIntervalSince1970 * 1000) ^ UInt64.random(in: 1...UInt64.max)
         disconnectBanner = nil
         typedInput = ""
@@ -131,6 +134,12 @@ public final class MathleticsViewModel: ObservableObject {
         let hostStartMs = MonotonicClock.nowMs() + Int64(leadInMs)
         // Strictly only joined human players — ZERO AI bots!
         let joinedRoster = p2pSession.players
+        let initialStandings = joinedRoster.map {
+            MathleticsPlayerProgress(playerId: $0.id, displayName: $0.displayName, character: $0.character)
+        }
+        self.engine = MathleticsEngine(seed: matchSeed, level: matchConfig.level)
+        self.standings = initialStandings
+
         let epochCopy = currentEpoch
         let configCopy = matchConfig
 
@@ -141,7 +150,7 @@ public final class MathleticsViewModel: ObservableObject {
                     self?.hostDidFinishRace(epoch: finishedEpoch, finalStandings: finalStandings)
                 }
             }
-            let initialStandings = await self.arbiter.startRace(
+            let arbiterStandings = await self.arbiter.startRace(
                 epoch: epochCopy,
                 config: configCopy,
                 hostStartUptimeMs: hostStartMs,
@@ -154,7 +163,7 @@ public final class MathleticsViewModel: ObservableObject {
                 seed: matchSeed,
                 hostStartUptimeMs: hostStartMs,
                 leadInMs: leadInMs,
-                standings: initialStandings
+                standings: arbiterStandings
             )
             self.p2pSession.broadcast(.mathleticsMatchStarted(payload: payload), reliable: true)
             self.applySynchronizedStart(payload, localStartMs: hostStartMs)
@@ -166,9 +175,14 @@ public final class MathleticsViewModel: ObservableObject {
     public func attachAsMultiplayerClient(_ payload: MathleticsMatchStartPayload) {
         stopAllTasks()
         mode = .multiplayerClient
+        phase = .readyLeadIn
         currentEpoch = payload.epoch
         matchConfig = payload.config
         level = payload.config.level
+        maxDurationSeconds = payload.config.durationSeconds
+        remainingSeconds = payload.config.durationSeconds
+        engine = MathleticsEngine(seed: payload.seed, level: payload.config.level)
+        standings = payload.standings
         disconnectBanner = nil
         typedInput = ""
         answerFeedback = nil
