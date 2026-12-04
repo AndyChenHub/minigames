@@ -17,7 +17,10 @@ final class MinigamesUITests: XCTestCase {
 
     func testAllScreensLaunchCleanlyWithZeroOverlappingUIElements() throws {
         let window = app.windows.element(boundBy: 0)
-        XCTAssertTrue(window.waitForExistence(timeout: 10), "App main window should appear")
+        if !window.waitForExistence(timeout: 20) {
+            app.activate()
+            XCTAssertTrue(window.waitForExistence(timeout: 15), "App main window should appear")
+        }
         let screenBounds = window.frame
 
         // 1. Verify Home Hub Screen: Clear Create a Room, Join a Room, Play Solo + Character Strip

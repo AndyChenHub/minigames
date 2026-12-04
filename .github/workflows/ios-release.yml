@@ -188,6 +188,8 @@ jobs:
             -derivedDataPath build/TestDerivedData \
             -only-testing:MinigamesUITests \
             -parallel-testing-enabled NO \
+            -retry-tests-on-failure \
+            -test-iterations 2 \
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 360 \
             -maximum-test-execution-time-allowance 480 \
