@@ -152,9 +152,13 @@ public actor PartySurvivalArbiter {
         let shouldFinish = (totalCount > 1 && finishWhenOneLeft && aliveCount <= 1) || aliveCount == 0
 
         if shouldFinish {
-            // Give surviving winner the highest survival ms cleanly
-            for key in standingsById.keys where standingsById[key]?.isAlive == true {
-                standingsById[key]?.survivedMs = max(standingsById[key]?.survivedMs ?? 0, survivedMs + 1)
+            // Give surviving winner the highest survival ms cleanly (avoid optional-chain read/write exclusivity conflict)
+            let aliveKeys = standingsById.compactMap { $0.value.isAlive ? $0.key : nil }
+            for key in aliveKeys {
+                if var winner = standingsById[key] {
+                    winner.survivedMs = max(winner.survivedMs, survivedMs + 1)
+                    standingsById[key] = winner
+                }
             }
             isFinished = true
             let finalStandings = sortedStandings()

@@ -410,7 +410,8 @@ public final class HotRopeJumpViewModel: ObservableObject {
             if let idx = self.jumpers.firstIndex(where: { $0.id == senderId }) {
                 self.jumpers[idx].height = telemetry.aux1
                 self.jumpers[idx].velocityY = telemetry.aux2
-                self.jumpers[idx].jumpsCleared = max(self.jumpers[idx].jumpsCleared, telemetry.score)
+                let updatedJumps = max(self.jumpers[idx].jumpsCleared, telemetry.score)
+                self.jumpers[idx].jumpsCleared = updatedJumps
                 self.jumpers[idx].isAlive = telemetry.isAlive
             }
             if self.mode == .multiplayerHost {
