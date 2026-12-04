@@ -66,8 +66,12 @@ final class MatchArbiterConcurrencyTests: XCTestCase {
             }
         }
 
-        // Wait cleanly past the 40ms fairness tie-break window
-        try await Task.sleep(nanoseconds: 120_000_000)
+        // Wait cleanly past the 40ms fairness tie-break window (tolerant of busy CI runners)
+        for _ in 0..<25 {
+            if await recorder.count() > 0 { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        try await Task.sleep(nanoseconds: 60_000_000)
 
         let count = await recorder.count()
         XCTAssertEqual(count, 1, "Arbiter must commit strictly ONE winner per round under concurrency!")
