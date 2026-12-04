@@ -1,6 +1,13 @@
 import Foundation
 import SwiftUI
 
+public struct BookFootstepDust: Identifiable, Equatable, Sendable {
+    public let id = UUID()
+    public let x: Double
+    public let y: Double
+    public let createdAt: Double
+}
+
 @MainActor
 public final class BooksquirmViewModel: ObservableObject {
     @Published public private(set) var mode: PartyGameMode = .soloWithBots
@@ -9,6 +16,8 @@ public final class BooksquirmViewModel: ObservableObject {
     @Published public private(set) var standings: [PartyPlayerStanding] = []
     @Published public private(set) var shakeTrigger: Int = 0
     @Published public private(set) var slamFlashOpacity: Double = 0
+    @Published public private(set) var lastSlamAtMonotonic: Double = -10.0
+    @Published public private(set) var footstepDust: [BookFootstepDust] = []
     @Published public private(set) var disconnectBanner: String?
     @Published public private(set) var soloBestPages: Int
 
@@ -20,6 +29,7 @@ public final class BooksquirmViewModel: ObservableObject {
     private var localInputX: Double = 0
     private var localInputY: Double = 0
     private var lastTelemetryAt: Double = 0
+    private var lastDustAt: Double = 0
     private var soloFinishScheduled: Bool = false
 
     private var simTask: Task<Void, Never>?
@@ -145,6 +155,8 @@ public final class BooksquirmViewModel: ObservableObject {
         self.localInputX = 0
         self.localInputY = 0
         self.slamFlashOpacity = 0
+        self.lastSlamAtMonotonic = -10.0
+        self.footstepDust.removeAll()
         self.phase = .readyLeadIn
 
         ArcadeFeedback.shared.prepareHaptics()
@@ -198,8 +210,18 @@ public final class BooksquirmViewModel: ObservableObject {
                     self.slamFlashOpacity = max(0, self.slamFlashOpacity - dt * 2.8)
                 }
 
+                // Spawn crisp cartoon sprinting footstep puffs behind running characters
+                if (now - self.lastDustAt) >= 0.095 {
+                    self.lastDustAt = now
+                    for p in self.engine.players where p.isAlive && hypot(p.vx, p.vy) > 0.16 {
+                        self.footstepDust.append(BookFootstepDust(x: p.x, y: p.y, createdAt: now))
+                    }
+                    self.footstepDust.removeAll { now - $0.createdAt > 0.42 }
+                }
+
                 if stepResult.didSlamPage {
                     self.slamFlashOpacity = 0.55
+                    self.lastSlamAtMonotonic = now
                     ArcadeFeedback.shared.playPageSlam()
 
                     if stepResult.survivedPlayerIds.contains(self.localPlayerId) {

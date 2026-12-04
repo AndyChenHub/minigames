@@ -23,6 +23,8 @@ public struct HotRopeJumperState: Identifiable, Sendable, Equatable {
     public var survivedMs: Int = 0
     public var lastClearedSwing: Int = -1
     public var singedAtSeconds: Double? = nil
+    public var lastJumpAtSeconds: Double = -10.0
+    public var lastLandAtSeconds: Double = -10.0
     /// Deterministic AI skill ceiling (swing count around which bot starts risking mistimed jumps)
     public let botSkillSwings: Int
 }
@@ -140,23 +142,28 @@ public struct HotRopeJumpEngine: Sendable {
         )
     }
 
-    /// Advances a jumper's vertical jump physics by `dt` seconds.
-    public static func stepJumperPhysics(_ jumper: inout HotRopeJumperState, dt: Double) {
+    /// Advances a jumper's vertical jump physics by `dt` seconds and stamps exact landing time for squash/dust FX.
+    public static func stepJumperPhysics(_ jumper: inout HotRopeJumperState, dt: Double, now: Double = 0.0) {
         guard dt > 0 else { return }
+        let wasAirborne = jumper.height > 0.012
         if jumper.height > 0 || jumper.velocityY > 0 {
             jumper.height += jumper.velocityY * dt
             jumper.velocityY -= gravity * dt
             if jumper.height <= 0 {
                 jumper.height = 0
                 jumper.velocityY = 0
+                if wasAirborne {
+                    jumper.lastLandAtSeconds = now
+                }
             }
         }
     }
 
-    public static func triggerJump(_ jumper: inout HotRopeJumperState) -> Bool {
+    public static func triggerJump(_ jumper: inout HotRopeJumperState, now: Double = 0.0) -> Bool {
         guard jumper.isAlive, jumper.height <= 0.005 else { return false }
         jumper.velocityY = jumpImpulse
         jumper.height = 0.006
+        jumper.lastJumpAtSeconds = now
         return true
     }
 

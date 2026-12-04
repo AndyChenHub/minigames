@@ -53,13 +53,13 @@ public enum TimberChopOutcome: Equatable, Sendable {
 
 /// Pure, 100% deterministic endless-tree engine for TIMBER!.
 /// Guarantees:
-/// 1. Only ONE branch per segment (either left, right, or none).
-/// 2. Guaranteed empty gap segment between every pair of branches (never back-to-back).
-/// 3. Identical endless tree across all devices sharing the same 64-bit seed.
-/// 4. Exact 0.5-second penalty whenever the player chops on the branch side.
+/// 1. Strictly ONE branch (.left or .right) on EVERY SINGLE choppable segment (branch at every chop!).
+/// 2. Identical endless tree across all devices sharing the same 64-bit seed.
+/// 3. Exact 0.5-second penalty whenever the player chops on the branch side.
 public struct TimberTreeEngine: Sendable {
     public static let wrongSidePenaltySeconds: Double = 0.5
     public static let defaultVisibleCount: Int = 14
+    private static let maxConsecutiveSameSide: Int = 4
 
     public let seed: UInt64
     public private(set) var segments: [TreeSegment] = []
@@ -72,42 +72,40 @@ public struct TimberTreeEngine: Sendable {
 
     private var rng: SplitMix64
     private var nextSegmentId: Int = 0
-    private var lastBranchSegment: BranchSide = .none
-    private var consecutiveEmptyGaps: Int = 0
+    private var lastBranchSide: BranchSide = .none
+    private var sameSideRun: Int = 0
 
     public init(seed: UInt64, initialVisibleCount: Int = TimberTreeEngine.defaultVisibleCount) {
         self.seed = seed
         self.rng = SplitMix64(seed: seed)
         ensureSegments(count: max(8, initialVisibleCount))
+        // Start lumberjack cleanly on the safe side opposite the very first branch
+        if let firstBranch = segments.first?.branch {
+            self.lumberjackSide = (firstBranch == .left) ? .right : .left
+        }
     }
 
-    /// Returns the side(s) that are currently safe to chop without getting hit by a branch.
+    /// Returns the safe side opposite the active bottom segment's branch.
     public var safeSides: [TreeSide] {
-        guard segments.count >= 2 else { return [.left, .right] }
-        let bottom = segments[0].branch
-        let above = segments[1].branch
-        var result: [TreeSide] = []
-        if !bottom.conflicts(with: .left) && !above.conflicts(with: .left) {
-            result.append(.left)
+        guard let bottom = segments.first else { return [.left, .right] }
+        switch bottom.branch {
+        case .left: return [.right]
+        case .right: return [.left]
+        case .none: return [.left, .right]
         }
-        if !bottom.conflicts(with: .right) && !above.conflicts(with: .right) {
-            result.append(.right)
-        }
-        return result
     }
 
-    /// Attempts to position the lumberjack on `side` and chop the bottom log.
-    /// If a branch occupies `side` at the bottom or drops directly onto `side`, returns `.penalized` (0.5s stun).
+    /// Attempts to position the character on `side` and chop the bottom log.
+    /// Chopping on the branch side triggers an exact 0.5s bonk penalty; opposite side cleanly chops!
     @discardableResult
     public mutating func attemptChop(on side: TreeSide) -> TimberChopOutcome {
         ensureSegments(count: Self.defaultVisibleCount)
         lumberjackSide = side
 
         let currentBottom = segments[0]
-        let droppingNext = segments[1]
 
-        // Wrong side: either hitting a branch already at lumberjack height or catching the dropping branch
-        if currentBottom.branch.conflicts(with: side) || droppingNext.branch.conflicts(with: side) {
+        // Wrong side: branch is on the side the player tried to chop!
+        if currentBottom.branch.conflicts(with: side) {
             currentStreak = 0
             penalties += 1
             return .penalized(
@@ -150,7 +148,7 @@ public struct TimberTreeEngine: Sendable {
         return Int((100.0 * multiplier).rounded())
     }
 
-    // MARK: - Deterministic Endless Generation
+    // MARK: - Deterministic Endless Generation (Branch on Every Single Segment!)
 
     private mutating func ensureSegments(count: Int) {
         while segments.count < count {
@@ -163,43 +161,21 @@ public struct TimberTreeEngine: Sendable {
         nextSegmentId += 1
         let bark = rng.nextInt(in: 0...2)
 
-        // Bottom 2 starter logs are always branch-free so the player starts cleanly
-        if id < 2 {
-            segments.append(TreeSegment(id: id, branch: .none, barkVariant: bark))
-            lastBranchSegment = .none
-            consecutiveEmptyGaps += 1
-            return
-        }
-
-        // INVARIANT: Always leave at least 1 gap (.none) immediately after ANY branch!
-        if lastBranchSegment != .none {
-            segments.append(TreeSegment(id: id, branch: .none, barkVariant: bark))
-            lastBranchSegment = .none
-            consecutiveEmptyGaps = 1
-            return
-        }
-
-        // Early game occasionally includes a 2-log breathing gap; later settles into crisp 1-log gaps
-        let extraGapProbability: Double
-        if id < 18 {
-            extraGapProbability = 0.34
-        } else if id < 45 {
-            extraGapProbability = 0.20
+        // Every segment strictly has a branch on either .left or .right (capped at 4 same-side in a row)
+        let side: BranchSide
+        if lastBranchSide != .none && sameSideRun >= Self.maxConsecutiveSameSide {
+            side = (lastBranchSide == .left) ? .right : .left
         } else {
-            extraGapProbability = 0.12
+            side = rng.nextBool(probability: 0.5) ? .left : .right
         }
 
-        if consecutiveEmptyGaps == 1 && rng.nextBool(probability: extraGapProbability) {
-            segments.append(TreeSegment(id: id, branch: .none, barkVariant: bark))
-            lastBranchSegment = .none
-            consecutiveEmptyGaps += 1
-            return
+        if side == lastBranchSide {
+            sameSideRun += 1
+        } else {
+            lastBranchSide = side
+            sameSideRun = 1
         }
 
-        // Spawn strictly ONE branch on either the left or right side
-        let side: BranchSide = rng.nextBool(probability: 0.5) ? .left : .right
         segments.append(TreeSegment(id: id, branch: side, barkVariant: bark))
-        lastBranchSegment = side
-        consecutiveEmptyGaps = 0
     }
 }

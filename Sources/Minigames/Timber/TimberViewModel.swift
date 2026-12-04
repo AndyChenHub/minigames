@@ -40,7 +40,11 @@ public final class TimberViewModel: ObservableObject {
     @Published public private(set) var standings: [TimberPlayerProgress] = []
     @Published public private(set) var isPenalized: Bool = false
     @Published public private(set) var penaltyEndsAtMonotonic: Double = 0.0
+    @Published public private(set) var lastPenaltyAtMonotonic: Double = 0.0
     @Published public private(set) var lastSwingAtMonotonic: Double = 0.0
+    @Published public private(set) var lastChopAtMonotonic: Double = 0.0
+    @Published public private(set) var lastSideSwitchAtMonotonic: Double = 0.0
+    @Published public private(set) var previousLumberjackSide: TreeSide = .left
     @Published public private(set) var flyingLogs: [FlyingLogEffect] = []
     @Published public private(set) var popups: [TimberPopupEffect] = []
     @Published public private(set) var shakeTrigger: Int = 0
@@ -78,6 +82,10 @@ public final class TimberViewModel: ObservableObject {
         mode == .multiplayerHost
     }
 
+    public var localCharacter: PlayableCharacter {
+        p2pSession.localCharacter
+    }
+
     public var localProgress: TimberPlayerProgress? {
         standings.first(where: { $0.playerId == localPlayerId })
     }
@@ -103,7 +111,11 @@ public final class TimberViewModel: ObservableObject {
         popups.removeAll()
         isPenalized = false
         penaltyEndsAtMonotonic = 0
+        lastPenaltyAtMonotonic = 0
         lastSwingAtMonotonic = 0
+        lastChopAtMonotonic = 0
+        lastSideSwitchAtMonotonic = 0
+        previousLumberjackSide = engine.lumberjackSide
         lastCountdownTickSecond = -1
 
         maxDurationSeconds = config.durationSeconds
@@ -226,10 +238,16 @@ public final class TimberViewModel: ObservableObject {
             isPenalized = false
         }
 
+        let oldSide = engine.lumberjackSide
         let outcome = engine.attemptChop(on: side)
+        if oldSide != side {
+            previousLumberjackSide = oldSide
+            lastSideSwitchAtMonotonic = now
+        }
         switch outcome {
         case .chopped(let removed, let chopSide, let points, let totalChops, let streak):
             lastSwingAtMonotonic = now
+            lastChopAtMonotonic = now
             ArcadeFeedback.shared.playWoodChop()
 
             // Launch chopped log flying away from the axe!
@@ -259,6 +277,7 @@ public final class TimberViewModel: ObservableObject {
 
         case .penalized(let attemptedSide, let penaltySeconds, _):
             isPenalized = true
+            lastPenaltyAtMonotonic = now
             penaltyEndsAtMonotonic = now + penaltySeconds
             shakeTrigger += 1
             ArcadeFeedback.shared.playWrong()
@@ -301,6 +320,10 @@ public final class TimberViewModel: ObservableObject {
         popups.removeAll()
         isPenalized = false
         penaltyEndsAtMonotonic = 0
+        lastPenaltyAtMonotonic = 0
+        lastChopAtMonotonic = 0
+        lastSideSwitchAtMonotonic = 0
+        previousLumberjackSide = engine.lumberjackSide
         lastCountdownTickSecond = -1
         raceLocalStartSeconds = Double(localStartMs) / 1000.0
         phase = .readyLeadIn

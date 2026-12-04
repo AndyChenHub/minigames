@@ -17,6 +17,8 @@ public struct SnowballPlayerState: Identifiable, Sendable, Equatable {
     public var lastHitByPlayerId: String? = nil
     public var stunRemaining: Double = 0
     public var fallProgress: Double = 0 // 0 = on summit, 0..1 = tumbling off cliff
+    public var rollDistance: Double = 0
+    public var lastThrowAt: Double = -10.0
     public var lastActionSeq: Int = 0
 }
 
@@ -29,7 +31,24 @@ public struct SnowballProjectile: Identifiable, Sendable, Equatable {
     public var vx: Double
     public var vy: Double
     public var radius: Double
+    public var rollDistance: Double = 0
     public var age: Double = 0
+}
+
+public struct SnowTrackPoint: Identifiable, Equatable, Sendable {
+    public let id = UUID()
+    public let x: Double
+    public let y: Double
+    public let radius: Double
+    public let createdAt: Double
+}
+
+public struct SnowKOCallout: Identifiable, Equatable, Sendable {
+    public let id = UUID()
+    public let x: Double
+    public let y: Double
+    public let text: String
+    public let createdAt: Double
 }
 
 public struct SnowBurstEffect: Identifiable, Equatable, Sendable {
@@ -117,6 +136,7 @@ public struct SnowballSummitEngine: Sendable {
 
         // Small recoil & reset packed snowball
         players[idx].snowballRadius = Self.minSnowballRadius
+        players[idx].lastThrowAt = elapsedSeconds
         players[idx].vx -= dirX * 0.14
         players[idx].vy -= dirY * 0.14
         return true
@@ -186,6 +206,7 @@ public struct SnowballSummitEngine: Sendable {
 
             players[i].x += players[i].vx * dt
             players[i].y += players[i].vy * dt
+            players[i].rollDistance += hypot(players[i].vx, players[i].vy) * dt
 
             if shouldLaunch && launchSnowball(playerId: players[i].id) {
                 result.launchedOwners.append(players[i].id)
@@ -217,6 +238,7 @@ public struct SnowballSummitEngine: Sendable {
         for i in projectiles.indices {
             projectiles[i].x += projectiles[i].vx * dt
             projectiles[i].y += projectiles[i].vy * dt
+            projectiles[i].rollDistance += hypot(projectiles[i].vx, projectiles[i].vy) * dt
             projectiles[i].age += dt
             // Slight rolling snow growth while sliding on summit
             projectiles[i].radius = min(Self.maxSnowballRadius * 1.08, projectiles[i].radius + 0.012 * dt)

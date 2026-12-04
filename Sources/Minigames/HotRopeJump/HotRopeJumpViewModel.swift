@@ -158,7 +158,7 @@ public final class HotRopeJumpViewModel: ObservableObject {
         guard case .playing = phase else { return }
         guard let idx = jumpers.firstIndex(where: { $0.id == localPlayerId }), jumpers[idx].isAlive else { return }
 
-        if HotRopeJumpEngine.triggerJump(&jumpers[idx]) {
+        if HotRopeJumpEngine.triggerJump(&jumpers[idx], now: elapsedSeconds) {
             localJumpSeq += 1
             ArcadeFeedback.shared.playJump()
             sendLocalTelemetryIfNeeded(force: true)
@@ -259,12 +259,12 @@ public final class HotRopeJumpViewModel: ObservableObject {
         let isAuthoritativeForBots = (mode == .soloWithBots || mode == .multiplayerHost)
 
         for i in jumpers.indices {
-            HotRopeJumpEngine.stepJumperPhysics(&jumpers[i], dt: dt)
+            HotRopeJumpEngine.stepJumperPhysics(&jumpers[i], dt: dt, now: elapsed)
 
             // Execute buffered local jump immediately on landing
             if jumpers[i].id == localPlayerId && jumpers[i].isAlive && jumpers[i].height <= 0.005 && now <= bufferedJumpUntil {
                 bufferedJumpUntil = 0
-                if HotRopeJumpEngine.triggerJump(&jumpers[i]) {
+                if HotRopeJumpEngine.triggerJump(&jumpers[i], now: elapsed) {
                     localJumpSeq += 1
                     ArcadeFeedback.shared.playJump()
                     sendLocalTelemetryIfNeeded(force: true)
@@ -278,7 +278,7 @@ public final class HotRopeJumpViewModel: ObservableObject {
                     let overSkill = max(0, rope.completedSwings - jumpers[i].botSkillSwings)
                     let failChance = overSkill > 0 ? min(0.45, 0.08 + Double(overSkill) * 0.07) : 0.015
                     if !botRng.nextBool(probability: failChance) {
-                        _ = HotRopeJumpEngine.triggerJump(&jumpers[i])
+                        _ = HotRopeJumpEngine.triggerJump(&jumpers[i], now: elapsed)
                     }
                 }
             }

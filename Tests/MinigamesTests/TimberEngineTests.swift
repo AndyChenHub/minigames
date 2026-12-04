@@ -24,34 +24,45 @@ final class TimberEngineTests: XCTestCase {
         }
     }
 
-    func testGuaranteedGapsAndSingleBranchInvariantOver1000Segments() {
+    func testBranchAtEveryChopInvariantOver1000Segments() {
         for seed in UInt64(1)...UInt64(5) {
             var engine = TimberTreeEngine(seed: seed * 10_007)
-            XCTAssertEqual(engine.segments[0].branch, .none, "Base segment 0 must be branch-free")
-            XCTAssertEqual(engine.segments[1].branch, .none, "Base segment 1 must be branch-free")
 
-            var previousBranch: BranchSide = .none
+            // Character always begins cleanly on the safe side opposite the very first branch
+            XCTAssertNotEqual(engine.segments[0].branch, .none, "First segment must have a branch")
+            XCTAssertFalse(engine.segments[0].branch.conflicts(with: engine.lumberjackSide))
+
             var seenLeft = false
             var seenRight = false
+            var prevBranch: BranchSide = .none
+            var sameRun = 0
 
             for step in 0..<1000 {
                 let current = engine.segments[0]
-                if previousBranch != .none {
-                    XCTAssertEqual(
-                        current.branch,
-                        .none,
-                        "Expected guaranteed empty gap after branch at step \(step) on seed \(seed)"
-                    )
-                }
+                XCTAssertNotEqual(
+                    current.branch,
+                    .none,
+                    "Every choppable segment must have a branch (.left or .right) at step \(step) on seed \(seed)"
+                )
                 if current.branch == .left { seenLeft = true }
                 if current.branch == .right { seenRight = true }
-                previousBranch = current.branch
+
+                if current.branch == prevBranch {
+                    sameRun += 1
+                    XCTAssertLessThanOrEqual(sameRun, 4, "Same-side branch run should be capped for great rhythm")
+                } else {
+                    prevBranch = current.branch
+                    sameRun = 1
+                }
 
                 let safe = engine.safeSides
-                XCTAssertFalse(safe.isEmpty, "Every tree state must have at least one safe side")
+                XCTAssertEqual(safe.count, 1, "Branch on every chop means strictly one safe side per segment")
+                let expectedSafe: TreeSide = (current.branch == .left) ? .right : .left
+                XCTAssertEqual(safe[0], expectedSafe)
+
                 let outcome = engine.attemptChop(on: safe[0])
                 if case .penalized = outcome {
-                    XCTFail("Chopping on a reported safe side should never penalize")
+                    XCTFail("Chopping on the safe side opposite the branch should never penalize")
                 }
             }
 
@@ -64,23 +75,15 @@ final class TimberEngineTests: XCTestCase {
 
     func testWrongSideChopTriggersExactHalfSecondPenaltyAndPreservesTree() {
         var engine = TimberTreeEngine(seed: 42)
-        // Advance safely until a branch appears right above the lumberjack (segments[1])
-        var guardSteps = 0
-        while engine.segments[1].branch == .none && guardSteps < 20 {
-            let safe = engine.safeSides[0]
-            _ = engine.attemptChop(on: safe)
-            guardSteps += 1
-        }
-
-        let threatBranch = engine.segments[1].branch
-        XCTAssertNotEqual(threatBranch, .none)
+        let threatBranch = engine.segments[0].branch
+        XCTAssertNotEqual(threatBranch, .none, "Bottom segment must have a branch right away")
 
         let wrongSide: TreeSide = (threatBranch == .left) ? .left : .right
         let safeSide: TreeSide = wrongSide.opposite
         let chopsBefore = engine.chops
         let bottomIdBefore = engine.segments[0].id
 
-        // Tapping the wrong side triggers exact 0.5s penalty, resets streak, and does NOT chop the segment
+        // Tapping the branch side triggers exact 0.5s penalty, resets streak, and does NOT chop the segment
         let penaltyOutcome = engine.attemptChop(on: wrongSide)
         XCTAssertEqual(
             penaltyOutcome,
@@ -121,7 +124,6 @@ final class TimberEngineTests: XCTestCase {
             enableAutoTimeout: false
         )
 
-        // Fire 48 concurrent progress bursts including stale regression and multiple finishes
         await withTaskGroup(of: Void.self) { group in
             for burst in 0..<48 {
                 let idx = burst % 6

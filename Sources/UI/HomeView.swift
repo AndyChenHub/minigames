@@ -370,7 +370,7 @@ public struct HomeView: View {
             title: "TIMBER!",
             emojiLead: "🪓",
             emojiTrail: "🌲",
-            summary: "Chop an endless tree from the safe side opposite each branch. Wrong side costs a 0.5s bonk penalty!",
+            summary: "Chop an endless tree with a branch at every chop! Tap the safe side opposite each branch or take a 0.5s bonk penalty!",
             gradient: [Color(red: 0.16, green: 0.72, blue: 0.44), Color(red: 0.08, green: 0.36, blue: 0.24)],
             accentColor: ArcadeTheme.mint,
             soloTitle: "Play Solo Chop Blitz",

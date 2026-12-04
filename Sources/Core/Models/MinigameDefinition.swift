@@ -70,7 +70,7 @@ public enum MinigameCatalog {
         title: "TIMBER!",
         shortTitle: "Timber!",
         subtitle: "Endless Tree Chop",
-        summary: "Chop an endless tree from the safe side opposite each branch. Watch the gaps — one wrong chop costs a 0.5s bonk penalty!",
+        summary: "Chop an endless tree with a branch at every chop! Tap the safe side opposite each branch or take a 0.5s bonk penalty.",
         systemImage: "tree.fill",
         minPlayers: 1,
         maxPlayers: 8,

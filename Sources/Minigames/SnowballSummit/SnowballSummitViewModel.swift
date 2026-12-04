@@ -9,6 +9,8 @@ public final class SnowballSummitViewModel: ObservableObject {
     @Published public private(set) var standings: [PartyPlayerStanding] = []
     @Published public private(set) var remainingSeconds: Double = SnowballSummitEngine.matchDurationSeconds
     @Published public private(set) var snowBursts: [SnowBurstEffect] = []
+    @Published public private(set) var snowTracks: [SnowTrackPoint] = []
+    @Published public private(set) var koCallouts: [SnowKOCallout] = []
     @Published public private(set) var shakeTrigger: Int = 0
     @Published public private(set) var disconnectBanner: String?
     @Published public private(set) var soloWins: Int
@@ -24,6 +26,7 @@ public final class SnowballSummitViewModel: ObservableObject {
     private var pendingLaunch: Bool = false
     private var localLaunchSeq: Int = 0
     private var lastTelemetryAt: Double = 0
+    private var lastTrackSampleAt: Double = 0
 
     private var simTask: Task<Void, Never>?
     private var leadInTask: Task<Void, Never>?
@@ -146,6 +149,8 @@ public final class SnowballSummitViewModel: ObservableObject {
         self.standings = roster
         self.remainingSeconds = SnowballSummitEngine.matchDurationSeconds
         self.snowBursts.removeAll()
+        self.snowTracks.removeAll()
+        self.koCallouts.removeAll()
         self.localInputX = 0
         self.localInputY = 0
         self.pendingLaunch = false
@@ -213,6 +218,18 @@ public final class SnowballSummitViewModel: ObservableObject {
                 }
                 self.snowBursts.removeAll { now - $0.createdAt > 0.55 }
 
+                // Leave crisp rolling snow tracks behind moving brawlers
+                if (now - self.lastTrackSampleAt) >= 0.085 {
+                    self.lastTrackSampleAt = now
+                    for p in self.engine.players where p.isAlive && hypot(p.vx, p.vy) > 0.14 {
+                        self.snowTracks.append(SnowTrackPoint(x: p.x, y: p.y, radius: p.snowballRadius * 0.55, createdAt: now))
+                    }
+                    self.snowTracks.removeAll { now - $0.createdAt > 1.6 }
+                    if self.snowTracks.count > 72 {
+                        self.snowTracks.removeFirst(self.snowTracks.count - 72)
+                    }
+                }
+
                 for elimId in stepResult.eliminatedPlayerIds {
                     if elimId == self.localPlayerId {
                         self.shakeTrigger += 1
@@ -221,12 +238,16 @@ public final class SnowballSummitViewModel: ObservableObject {
                         ArcadeFeedback.shared.playFound()
                     }
                     let playerState = self.engine.players.first(where: { $0.id == elimId })
+                    if let ps = playerState {
+                        self.koCallouts.append(SnowKOCallout(x: ps.x, y: ps.y, text: "\(ps.character.displayName.uppercased()) KO!", createdAt: now))
+                    }
                     self.reportElimination(
                         playerId: elimId,
                         survivedMs: playerState?.survivedMs ?? Int(self.engine.elapsedSeconds * 1000),
                         koScore: playerState?.knockouts ?? 0
                     )
                 }
+                self.koCallouts.removeAll { now - $0.createdAt > 1.1 }
 
                 self.remainingSeconds = max(0, SnowballSummitEngine.matchDurationSeconds - self.engine.elapsedSeconds)
                 if self.remainingSeconds <= 0.001 {

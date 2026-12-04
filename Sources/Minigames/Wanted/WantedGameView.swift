@@ -176,6 +176,9 @@ public struct WantedGameView: View {
                                 .interpolation(.high)
                                 .scaledToFit()
                                 .frame(width: 80, height: 80)
+                                .id(asset.id)
+                                .transition(.scale(scale: 0.72).combined(with: .opacity))
+                                .animation(.spring(response: 0.28, dampingFraction: 0.65), value: asset.id)
                         }
                     }
                 }
@@ -457,12 +460,22 @@ public struct WantedGameView: View {
         let targetCx = CGFloat(targetPose.x) * size.width
         let targetCy = CGFloat(targetPose.y) * size.height
 
+        // Crisp elastic spring pop-in when a new round opens (completes cleanly in 0.22s!)
+        let entranceScale: CGFloat = {
+            guard !isRevealing, elapsed >= 0, elapsed < 0.22 else { return 1.0 }
+            let u = elapsed / 0.22
+            // Snappy Nintendo overshoot curve: 0.35 -> 1.07 -> 1.0
+            let overshoot = 1.0 + 0.07 * sin(u * .pi)
+            let ease = 1.0 - pow(1.0 - u, 3.0)
+            return CGFloat((0.35 + 0.65 * ease) * overshoot)
+        }()
+
         if !isRevealing {
             // Single back-to-front pass (zero duplicate draws, exact deterministic depth layering)
             for entity in board.entities {
                 guard let resolved = resolvedImages[entity.faceId] else { continue }
                 let pose = board.pose(for: entity, at: elapsed)
-                let diameterPx = CGFloat(pose.diameter) * size.width
+                let diameterPx = CGFloat(pose.diameter) * size.width * entranceScale
                 let cx = CGFloat(pose.x) * size.width
                 let cy = CGFloat(pose.y) * size.height
 
@@ -475,20 +488,21 @@ public struct WantedGameView: View {
                 faceCtx.draw(resolved, in: rect)
             }
         } else if decoyAlpha > 0.01 {
-            // Reveal state: decoys scatter & fade downward while target stays illuminated in spotlight
+            // Reveal state: decoys tumble outward & downward away from the found target!
             for entity in board.entities where !entity.isTarget {
                 guard let resolved = resolvedImages[entity.faceId] else { continue }
                 let pose = board.pose(for: entity, at: elapsed)
                 let diameterPx = CGFloat(pose.diameter) * size.width
-                let cx = CGFloat(pose.x) * size.width
-                let cy = CGFloat(pose.y) * size.height + decoyDropY
+                let baseCx = CGFloat(pose.x) * size.width
+                let baseCy = CGFloat(pose.y) * size.height
+                let spreadX = (baseCx - targetCx) * CGFloat(revealProgress * 0.16)
+                let cx = baseCx + spreadX
+                let cy = baseCy + decoyDropY
 
                 var faceCtx = context
                 faceCtx.opacity = decoyAlpha
                 faceCtx.translateBy(x: cx, y: cy)
-                if abs(pose.rotationRadians) > 0.001 {
-                    faceCtx.rotate(by: .radians(pose.rotationRadians))
-                }
+                faceCtx.rotate(by: .radians(pose.rotationRadians + (baseCx < targetCx ? -1.0 : 1.0) * revealProgress * 0.65))
                 let rect = CGRect(x: -diameterPx * 0.5, y: -diameterPx * 0.5, width: diameterPx, height: diameterPx)
                 faceCtx.draw(resolved, in: rect)
             }
@@ -525,12 +539,35 @@ public struct WantedGameView: View {
             }
         }
 
-        // 4. Freeze-Frame Golden Spotlight Target Reveal!
+        // 4. Classic DS Freeze-Frame Theater Spotlight + Mario Party Star Celebration!
         if isRevealing {
-            let popScale = 1.0 + 0.42 * min(1.0, revealAge / 0.22)
-            let spotRadius = CGFloat(targetPose.diameter) * size.width * 1.35
+            let popT = min(1.0, revealAge / 0.24)
+            let elasticPop = 1.0 + 0.44 * (1.0 - pow(1.0 - popT, 3.0)) + 0.06 * sin(popT * .pi * 2.0) * (1.0 - popT)
+            let joyBounceY = -CGFloat(abs(sin(revealAge * 9.5)) * 12.0 * max(0.25, 1.0 - revealAge * 0.5))
+            let joyTilt = sin(revealAge * 11.0) * 0.11 * max(0.2, 1.0 - revealAge * 0.45)
+            let spotRadius = CGFloat(targetPose.diameter) * size.width * 1.42
 
-            // Golden radial spotlight cone on the black stage
+            // Dramatic conical theater spotlight beam descending from top of stage!
+            var cone = Path()
+            cone.move(to: CGPoint(x: size.width * 0.5 - 22, y: 0))
+            cone.addLine(to: CGPoint(x: size.width * 0.5 + 22, y: 0))
+            cone.addLine(to: CGPoint(x: targetCx + spotRadius * 0.85, y: targetCy + spotRadius * 0.25))
+            cone.addLine(to: CGPoint(x: targetCx - spotRadius * 0.85, y: targetCy + spotRadius * 0.25))
+            cone.closeSubpath()
+            context.fill(
+                cone,
+                with: .linearGradient(
+                    Gradient(colors: [
+                        Color(red: 1.0, green: 0.94, blue: 0.52).opacity(0.36 * popT),
+                        Color(red: 1.0, green: 0.86, blue: 0.28).opacity(0.18 * popT),
+                        Color.clear
+                    ]),
+                    startPoint: CGPoint(x: size.width * 0.5, y: 0),
+                    endPoint: CGPoint(x: targetCx, y: targetCy + spotRadius * 0.3)
+                )
+            )
+
+            // Golden radial spotlight floor pool
             let spotRect = CGRect(
                 x: targetCx - spotRadius,
                 y: targetCy - spotRadius,
@@ -541,8 +578,8 @@ public struct WantedGameView: View {
                 Path(ellipseIn: spotRect),
                 with: .radialGradient(
                     Gradient(colors: [
-                        Color(red: 1.0, green: 0.88, blue: 0.32).opacity(0.68),
-                        Color(red: 1.0, green: 0.72, blue: 0.16).opacity(0.22),
+                        Color(red: 1.0, green: 0.90, blue: 0.36).opacity(0.72),
+                        Color(red: 1.0, green: 0.72, blue: 0.16).opacity(0.24),
                         Color.clear
                     ]),
                     center: CGPoint(x: targetCx, y: targetCy),
@@ -551,24 +588,52 @@ public struct WantedGameView: View {
                 )
             )
 
-            // Crisp animated gold ring around found face
-            let ringRadius = CGFloat(targetPose.diameter) * size.width * 0.56 * CGFloat(popScale)
+            // Rotating Mario Party starburst rays behind found face
+            CharacterSpriteRenderer.drawImpactBurst(
+                context: &context,
+                center: CGPoint(x: targetCx, y: targetCy + joyBounceY),
+                outerRadius: CGFloat(targetPose.diameter) * size.width * 0.78 * CGFloat(popT),
+                rays: 10,
+                rotation: revealAge * 1.4,
+                fill: Color(red: 1.0, green: 0.92, blue: 0.35),
+                alpha: 0.36
+            )
+
+            // Crisp animated gold halo ring
+            let ringRadius = CGFloat(targetPose.diameter) * size.width * 0.58 * CGFloat(elasticPop)
             let ringRect = CGRect(
                 x: targetCx - ringRadius,
-                y: targetCy - ringRadius,
+                y: targetCy + joyBounceY - ringRadius,
                 width: ringRadius * 2,
                 height: ringRadius * 2
             )
             context.stroke(
                 Path(ellipseIn: ringRect),
-                with: .color(Color(red: 1.0, green: 0.88, blue: 0.25)),
-                lineWidth: 4
+                with: .color(Color(red: 1.0, green: 0.90, blue: 0.26)),
+                lineWidth: 4.5
             )
 
+            // 6 Orbiting 5-point Mario Party cartoon stars!
+            for sIdx in 0..<6 {
+                let a = revealAge * 3.8 + Double(sIdx) * (.pi / 3.0)
+                let orbitR = ringRadius * 1.18
+                let sx = targetCx + CGFloat(cos(a)) * orbitR
+                let sy = targetCy + joyBounceY + CGFloat(sin(a)) * orbitR
+                CharacterSpriteRenderer.drawCartoonStar(
+                    context: &context,
+                    center: CGPoint(x: sx, y: sy),
+                    outerRadius: CGFloat(8.5 * popT),
+                    rotation: revealAge * 5.0 + Double(sIdx),
+                    fill: Color(red: 1.0, green: 0.92, blue: 0.28),
+                    stroke: Color(red: 0.24, green: 0.12, blue: 0.02)
+                )
+            }
+
             if let targetResolved = resolvedImages[targetEntity.faceId] {
-                let dPx = CGFloat(targetPose.diameter) * size.width * CGFloat(popScale)
+                let dPx = CGFloat(targetPose.diameter) * size.width * CGFloat(elasticPop)
                 var tCtx = context
-                tCtx.translateBy(x: targetCx, y: targetCy)
+                tCtx.translateBy(x: targetCx, y: targetCy + joyBounceY)
+                tCtx.rotate(by: .radians(joyTilt))
                 tCtx.draw(
                     targetResolved,
                     in: CGRect(x: -dPx * 0.5, y: -dPx * 0.5, width: dPx, height: dPx)
@@ -576,16 +641,28 @@ public struct WantedGameView: View {
             }
         }
 
-        // 5. Instant Tap Ripple / Wrong-Tap X Feedback Effects
+        // 5. Instant Tap Ripple / Starburst / Wrong-Tap X Feedback Effects
         for fx in viewModel.tapEffects {
             let age = nowMono - fx.createdAt
             guard age >= 0 && age < 0.75 else { continue }
             let progress = age / 0.75
-            let alpha = max(0, 1.0 - progress)
+            let alpha = max(0, 1.0 - pow(progress, 1.5))
             let px = CGFloat(fx.normalizedX) * size.width
             let py = CGFloat(fx.normalizedY) * size.height
 
-            let ringR = CGFloat(14.0 + progress * 34.0)
+            if fx.isCorrect && progress < 0.45 {
+                CharacterSpriteRenderer.drawImpactBurst(
+                    context: &context,
+                    center: CGPoint(x: px, y: py),
+                    outerRadius: CGFloat(18 + progress * 64),
+                    rays: 8,
+                    rotation: progress * 3.0,
+                    fill: .yellow,
+                    alpha: (1.0 - progress / 0.45) * 0.85
+                )
+            }
+
+            let ringR = CGFloat(14.0 + progress * 38.0)
             let ringRect = CGRect(x: px - ringR, y: py - ringR, width: ringR * 2, height: ringR * 2)
             context.stroke(
                 Path(ellipseIn: ringRect),
@@ -593,11 +670,15 @@ public struct WantedGameView: View {
                 lineWidth: 3.5
             )
 
-            let floatY = py - CGFloat(progress * 38.0)
+            let popScale = progress < 0.18 ? (0.7 + (progress / 0.18) * 0.45) : 1.05
+            let floatY = py - CGFloat(progress * 42.0)
+            var lblCtx = context
+            lblCtx.translateBy(x: px, y: floatY)
+            lblCtx.scaleBy(x: CGFloat(popScale), y: CGFloat(popScale))
             let text = Text(fx.isCorrect ? "★ \(fx.label)" : "✕ \(fx.label)")
                 .font(.system(size: 16, weight: .black, design: .rounded))
                 .foregroundStyle((fx.isCorrect ? Color.yellow : Color(red: 1.0, green: 0.35, blue: 0.35)).opacity(alpha))
-            context.draw(text, at: CGPoint(x: px, y: floatY))
+            lblCtx.draw(text, at: .zero)
         }
     }
 
