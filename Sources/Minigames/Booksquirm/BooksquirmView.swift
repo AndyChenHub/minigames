@@ -183,20 +183,19 @@ public struct BooksquirmView: View {
                     )
 
                 if case .readyLeadIn = viewModel.phase {
-                    VStack(spacing: 6) {
-                        Text("BOOKSQUIRM")
-                            .font(.system(size: 14, weight: .black, design: .rounded))
-                            .tracking(2)
-                            .foregroundStyle(ArcadeTheme.gold)
-                        Text("FIND THE CUT-OUTS!")
-                            .font(.system(size: 26, weight: .black, design: .rounded))
-                            .foregroundStyle(.white)
-                    }
-                    .padding(.horizontal, 26)
-                    .padding(.vertical, 20)
-                    .background(.ultraThinMaterial.opacity(0.92), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 22).stroke(ArcadeTheme.gold.opacity(0.65), lineWidth: 2))
-                    .allowsHitTesting(false)
+                    GameCountdownOverlay(
+                        title: "BOOKSQUIRM",
+                        subtitle: "SPRINT INTO THE CUT-OUT HOLES!",
+                        accentColor: ArcadeTheme.gold,
+                        countdownNumber: viewModel.countdownNumber
+                    )
+                } else if viewModel.showGoFlash {
+                    GameCountdownOverlay(
+                        title: "BOOKSQUIRM",
+                        subtitle: "RUN!",
+                        accentColor: ArcadeTheme.gold,
+                        countdownNumber: 0
+                    )
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)

@@ -46,8 +46,8 @@ public struct MathleticsGameView: View {
             } else {
                 VStack(spacing: 8) {
                     topInfoBar
-                    equationAndStopwatchBanner
                     liveRaceTrackPanel
+                    equationAndStopwatchBanner
                     zeroLatencyNumberPad
                 }
                 .padding(.horizontal, 12)
@@ -56,7 +56,21 @@ public struct MathleticsGameView: View {
             }
 
             if case .readyLeadIn = viewModel.phase {
-                readyLeadInOverlay
+                GameCountdownOverlay(
+                    title: "LIVE MATHLETICS",
+                    subtitle: "SOLVE AS MANY AS YOU CAN IN 60s!",
+                    accentColor: Color(red: 0.14, green: 0.54, blue: 0.96),
+                    countdownNumber: viewModel.countdownNumber,
+                    isLightBackdrop: true
+                )
+            } else if viewModel.showGoFlash {
+                GameCountdownOverlay(
+                    title: "LIVE MATHLETICS",
+                    subtitle: "SOLVE!",
+                    accentColor: Color(red: 0.14, green: 0.54, blue: 0.96),
+                    countdownNumber: 0,
+                    isLightBackdrop: true
+                )
             }
 
             if let msg = viewModel.disconnectBanner {
@@ -546,24 +560,6 @@ public struct MathleticsGameView: View {
     }
 
     // MARK: - Overlays
-
-    private var readyLeadInOverlay: some View {
-        VStack(spacing: 6) {
-            Text("LIVE MATHLETICS")
-                .font(.system(size: 14, weight: .black, design: .rounded))
-                .tracking(2)
-                .foregroundStyle(Color(red: 0.06, green: 0.40, blue: 0.84))
-            Text("60s — GET READY!")
-                .font(.system(size: 28, weight: .black, design: .rounded))
-                .foregroundStyle(Color(red: 0.08, green: 0.16, blue: 0.30))
-        }
-        .padding(.horizontal, 28)
-        .padding(.vertical, 20)
-        .background(Color.white.opacity(0.95), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color(red: 0.16, green: 0.58, blue: 0.98), lineWidth: 2.5))
-        .shadow(color: .black.opacity(0.25), radius: 14, y: 6)
-        .allowsHitTesting(false)
-    }
 
     private func disconnectOverlay(message: String) -> some View {
         ZStack {

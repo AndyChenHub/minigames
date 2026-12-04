@@ -65,7 +65,7 @@ final class MathleticsEngineTests: XCTestCase {
         let vm = MathleticsViewModel(p2pSession: session)
         defer { vm.leaveMatch() }
 
-        vm.startSolo()
+        vm.startSolo(leadInMs: 0)
         // Strictly only the local player — zero bots!
         XCTAssertEqual(vm.standings.count, 1)
         XCTAssertEqual(vm.standings.first?.playerId, "solo-1")

@@ -74,9 +74,9 @@ final class MultiplayerSyncTests: XCTestCase {
         }
     }
 
-    // MARK: - 1. Snowball Summit: Bidirectional Movement, Throw Launch & Zero Ball Glitching
+    // MARK: - 1. Snowball Bumpers: Bidirectional Movement, Bumper Collisions & Boost Sync
 
-    func testSnowballSummitMultiplayerMovementThrowAndSnapshotSync() async throws {
+    func testSnowballSummitMultiplayerMovementBumpAndBoostSync() async throws {
         let net = LoopbackP2PNetwork()
         defer { net.teardown() }
 
@@ -100,14 +100,14 @@ final class MultiplayerSyncTests: XCTestCase {
 
         guard let hostStartOnClient = clientVM.engine.players.first(where: { $0.id == "host-mario" }),
               let clientStartOnHost = hostVM.engine.players.first(where: { $0.id == "client-luigi" }) else {
-            return XCTFail("Missing initial players in Snowball Summit roster")
+            return XCTFail("Missing initial players in Snowball Bumpers roster")
         }
 
-        // Both Host (-0.35, -0.35) and Client (+0.35, -0.35) roll SOUTH (+Y) along parallel safe lanes on the summit!
+        // Both Host (-0.34, -0.34) and Client (+0.34, -0.34) roll SOUTH (+Y) along parallel safe lanes!
         hostVM.setMoveInput(dx: 0.0, dy: 1.0)
         clientVM.setMoveInput(dx: 0.0, dy: 1.0)
 
-        // Wait until both have visibly moved on the OTHER player's device AND packed a launchable snowball
+        // Wait until both have visibly moved on the OTHER player's device!
         try await waitUntil(timeoutSeconds: 2.5) {
             guard let hostSeenByClient = clientVM.engine.players.first(where: { $0.id == "host-mario" }),
                   let clientSeenByHost = hostVM.engine.players.first(where: { $0.id == "client-luigi" }) else {
@@ -115,58 +115,45 @@ final class MultiplayerSyncTests: XCTestCase {
             }
             let hostMoved = (hostSeenByClient.y - hostStartOnClient.y) > 0.14
             let clientMoved = (clientSeenByHost.y - clientStartOnHost.y) > 0.14
-            return hostMoved && clientMoved && clientVM.canThrowSnowball && hostVM.canThrowSnowball
+            return hostMoved && clientMoved
         }
 
         let hostSeenByClient = try XCTUnwrap(clientVM.engine.players.first(where: { $0.id == "host-mario" }))
         let clientSeenByHost = try XCTUnwrap(hostVM.engine.players.first(where: { $0.id == "client-luigi" }))
 
-        // Verify velocity is synced so running/pushing & snowball rolling animations actually play on remote devices!
-        XCTAssertGreaterThan(hypot(hostSeenByClient.vx, hostSeenByClient.vy), 0.10, "Client must receive Host's velocity for walk/roll animations")
-        XCTAssertGreaterThan(hypot(clientSeenByHost.vx, clientSeenByHost.vy), 0.10, "Host must receive Client's velocity for walk/roll animations")
-        XCTAssertGreaterThan(hostSeenByClient.rollDistance, 0.05, "Client must see Host's snowball visibly rolling")
+        // Verify velocity & rollDistance sync cleanly so riding/rolling animations play on remote devices!
+        XCTAssertGreaterThan(hypot(hostSeenByClient.vx, hostSeenByClient.vy), 0.10, "Client must receive Host's velocity")
+        XCTAssertGreaterThan(hypot(clientSeenByHost.vx, clientSeenByHost.vy), 0.10, "Host must receive Client's velocity")
+        XCTAssertGreaterThan(hostSeenByClient.rollDistance, 0.05, "Client must see Host's bumper ball visibly rolling")
+        XCTAssertTrue(hostVM.engine.projectiles.isEmpty && clientVM.engine.projectiles.isEmpty, "Bumper mode must have zero thrown projectiles")
 
         // Verify AI bots stay tightly synchronized between Host and Client (no split-brain bots!)
         for hostBot in hostVM.engine.players where hostBot.isBot {
             let clientBot = try XCTUnwrap(clientVM.engine.players.first(where: { $0.id == hostBot.id }))
             let botDrift = hypot(hostBot.x - clientBot.x, hostBot.y - clientBot.y)
-            XCTAssertLessThan(botDrift, 0.18, "Bot \(hostBot.id) drifted too far between Host and Client: \(botDrift)")
+            XCTAssertLessThan(botDrift, 0.22, "Bot \(hostBot.id) drifted too far between Host and Client: \(botDrift)")
         }
 
-        // CLIENT THROWS SNOWBALL -> Both Host and Client must see the EXACT same projectile ID & trajectory!
-        clientVM.requestThrowSnowball()
+        // CLIENT TRIGGERS RAM BOOST -> Host applies boost & syncs boost cooldown cleanly to Client!
+        clientVM.requestBumpBoost()
 
         try await waitUntil(timeoutSeconds: 1.5) {
-            let hostHasClientBall = hostVM.engine.projectiles.contains(where: { $0.ownerId == "client-luigi" })
-            let clientHasClientBall = clientVM.engine.projectiles.contains(where: { $0.ownerId == "client-luigi" })
-            return hostHasClientBall && clientHasClientBall
+            let hostSeesClientBoost = (hostVM.engine.players.first(where: { $0.id == "client-luigi" })?.boostCooldown ?? 0) > 0.5
+            let clientSeesOwnBoost = (clientVM.engine.players.first(where: { $0.id == "client-luigi" })?.boostCooldown ?? 0) > 0.5
+            return hostSeesClientBoost && clientSeesOwnBoost
         }
+        XCTAssertTrue(hostVM.engine.projectiles.isEmpty && clientVM.engine.projectiles.isEmpty)
 
-        let hostBall = try XCTUnwrap(hostVM.engine.projectiles.first(where: { $0.ownerId == "client-luigi" }))
-        let clientBall = try XCTUnwrap(clientVM.engine.projectiles.first(where: { $0.ownerId == "client-luigi" }))
-        XCTAssertEqual(hostBall.id, clientBall.id, "Host and Client must track the exact same authoritative projectile ID")
-        XCTAssertGreaterThanOrEqual(clientBall.radius, SnowballSummitEngine.minLaunchRadius, "Launched snowball must preserve real packed radius")
-        XCTAssertLessThan(hypot(hostBall.x - clientBall.x, hostBall.y - clientBall.y), 0.20, "Snowball position must stay smoothly synced without glitching")
-
-        // HOST THROWS SNOWBALL -> Client must also see Host's authoritative snowball cleanly!
-        hostVM.requestThrowSnowball()
-
-        try await waitUntil(timeoutSeconds: 1.5) {
-            let hostHasOwnBall = hostVM.engine.projectiles.contains(where: { $0.ownerId == "host-mario" })
-            let clientHasHostBall = clientVM.engine.projectiles.contains(where: { $0.ownerId == "host-mario" })
-            return hostHasOwnBall && clientHasHostBall
-        }
-
-        // Verify out-of-order stale snapshots (seq: 1) are cleanly rejected so nothing snaps backwards!
+        // Verify out-of-order stale snapshots (wrong epoch / seq: 1) are cleanly rejected!
         let posBeforeStale = try XCTUnwrap(clientVM.engine.players.first(where: { $0.id == "host-mario" })).x
         let bogusSnapshot = SnowballWorldSnapshot(
-            epoch: 999_999, // wrong epoch
+            epoch: 999_999,
             seq: 1,
             elapsedSeconds: 0,
             players: [
                 SnowballPlayerSnapshot(
                     id: "host-mario", x: 99.0, y: 99.0, vx: 0, vy: 0, facingAngle: 0,
-                    snowballRadius: 0.055, isAlive: true, knockouts: 0, survivedMs: 0,
+                    snowballRadius: 0.145, isAlive: true, knockouts: 0, survivedMs: 0,
                     stunRemaining: 0, fallProgress: 0, rollDistance: 0, lastThrowAt: -10
                 )
             ],

@@ -71,31 +71,45 @@ final class PartyMinigamesTests: XCTestCase {
         XCTAssertFalse(HotRopeJumpEngine.isSinged(jumper: grounded, rope: strike), "Airborne jumper above clearance height must clear rope safely")
     }
 
-    // MARK: - Snowball Summit
+    // MARK: - Snowball Bumpers
 
-    func testSnowballSummitRollingGrowthLaunchAndCliffElimination() {
+    func testSnowballSummitBumperCollisionBoostAndCliffElimination() {
         let roster = [
             PartyPlayerStanding(playerId: "p1", displayName: "Mario", character: .mario, isBot: false),
             PartyPlayerStanding(playerId: "p2", displayName: "Luigi", character: .luigi, isBot: false)
         ]
         var engine = SnowballSummitEngine(seed: 777, roster: roster)
-        let initialRadius = engine.players[0].snowballRadius
+        XCTAssertTrue(engine.projectiles.isEmpty, "Bumper mode must not spawn thrown snowball projectiles")
 
-        // Roll forward at full stick for ~1.2s to pack a chunky snowball (stays safely on summit)
-        for _ in 0..<60 {
+        // Drive p1 directly into p2 until their bumper balls smash together!
+        var bumped = false
+        for _ in 0..<120 {
+            let p1 = engine.players[0]
+            let p2 = engine.players[1]
+            let dx = p2.x - p1.x
+            let dy = p2.y - p1.y
+            let d = max(0.001, hypot(dx, dy))
+            let res = engine.step(dt: 0.02, humanInputs: ["p1": (dx: dx / d, dy: dy / d, wantLaunch: false)])
+            if !res.impactPoints.isEmpty {
+                bumped = true
+                break
+            }
+        }
+        XCTAssertTrue(bumped, "Rolling into a rival must trigger a bumper collision impact")
+        XCTAssertTrue(engine.projectiles.isEmpty, "Bumper collision must never spawn projectiles")
+        XCTAssertGreaterThan(hypot(engine.players[1].vx, engine.players[1].vy), 0.55, "Bumped rival must bounce away with strong elastic knockback")
+        XCTAssertEqual(engine.players[1].lastHitByPlayerId, "p1")
+
+        // Let stun expire, then trigger Ram Boost and confirm speed surge + cooldown
+        for _ in 0..<15 {
             _ = engine.step(dt: 0.02, humanInputs: ["p1": (dx: 1.0, dy: 0.0, wantLaunch: false)])
         }
-        let packedRadius = engine.players[0].snowballRadius
-        XCTAssertGreaterThan(packedRadius, initialRadius + 0.04, "Rolling should grow snowball radius")
-        XCTAssertGreaterThanOrEqual(packedRadius, SnowballSummitEngine.minLaunchRadius)
+        let boostStep = engine.step(dt: 0.02, humanInputs: ["p1": (dx: 1.0, dy: 0.0, wantLaunch: true)])
+        XCTAssertTrue(boostStep.launchedOwners.contains("p1"))
+        XCTAssertTrue(engine.projectiles.isEmpty)
+        XCTAssertGreaterThan(engine.players[0].boostCooldown, 1.0)
 
-        // Launch packed snowball and verify projectile spawns and held snowball resets
-        let launchStep = engine.step(dt: 0.02, humanInputs: ["p1": (dx: 1.0, dy: 0.0, wantLaunch: true)])
-        XCTAssertTrue(launchStep.launchedOwners.contains("p1"))
-        XCTAssertEqual(engine.projectiles.count, 1)
-        XCTAssertEqual(engine.players[0].snowballRadius, SnowballSummitEngine.minSnowballRadius, accuracy: 0.005)
-
-        // Drive p2 straight off the snowy summit edge and confirm elimination triggers
+        // Knock / push p2 off the snowy cliff and confirm elimination + KO credit to p1
         var p2Eliminated = false
         for _ in 0..<160 {
             let res = engine.step(dt: 0.02, humanInputs: ["p2": (dx: 1.0, dy: 0.0, wantLaunch: false)])
@@ -104,8 +118,48 @@ final class PartyMinigamesTests: XCTestCase {
                 break
             }
         }
-        XCTAssertTrue(p2Eliminated, "Running off the mountain plateau must eliminate the player")
+        XCTAssertTrue(p2Eliminated, "Being bumped off the mountain plateau must eliminate the player")
         XCTAssertFalse(engine.players[1].isAlive)
+        XCTAssertEqual(engine.players[0].knockouts, 1, "Last bumper attacker must be awarded +1 KO")
+    }
+
+    @MainActor
+    func testAllSixGamesBeginWithThreeSecondCountdown() {
+        let appState = AppState()
+
+        appState.wantedViewModel.startSoloArcade()
+        if case .readyLeadIn = appState.wantedViewModel.phase {
+            XCTAssertEqual(appState.wantedViewModel.countdownNumber, 3)
+            XCTAssertTrue(appState.wantedViewModel.isInitialCountdown)
+        } else {
+            XCTFail("Wanted! must start with 3-second countdown")
+        }
+        appState.wantedViewModel.leaveMatch()
+
+        appState.timberViewModel.startSoloSprint()
+        XCTAssertEqual(appState.timberViewModel.phase, .readyLeadIn)
+        XCTAssertEqual(appState.timberViewModel.countdownNumber, 3)
+        appState.timberViewModel.leaveMatch()
+
+        appState.hotRopeJumpViewModel.startSolo()
+        XCTAssertEqual(appState.hotRopeJumpViewModel.phase, .readyLeadIn)
+        XCTAssertEqual(appState.hotRopeJumpViewModel.countdownNumber, 3)
+        appState.hotRopeJumpViewModel.leaveMatch()
+
+        appState.snowballSummitViewModel.startSolo()
+        XCTAssertEqual(appState.snowballSummitViewModel.phase, .readyLeadIn)
+        XCTAssertEqual(appState.snowballSummitViewModel.countdownNumber, 3)
+        appState.snowballSummitViewModel.leaveMatch()
+
+        appState.booksquirmViewModel.startSolo()
+        XCTAssertEqual(appState.booksquirmViewModel.phase, .readyLeadIn)
+        XCTAssertEqual(appState.booksquirmViewModel.countdownNumber, 3)
+        appState.booksquirmViewModel.leaveMatch()
+
+        appState.mathleticsViewModel.startSolo()
+        XCTAssertEqual(appState.mathleticsViewModel.phase, .readyLeadIn)
+        XCTAssertEqual(appState.mathleticsViewModel.countdownNumber, 3)
+        appState.mathleticsViewModel.leaveMatch()
     }
 
     // MARK: - Booksquirm

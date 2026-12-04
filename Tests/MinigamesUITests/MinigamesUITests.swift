@@ -385,6 +385,9 @@ final class MinigamesUITests: XCTestCase {
             ],
             screenBounds: screenBounds
         )
+        // Mathematically assert the Mathletics question sits BELOW the race track and DIRECTLY ABOVE the numpad!
+        XCTAssertGreaterThan(mathQuestion.frame.minY, mathTrack.frame.maxY - 2, "Mathletics question must sit below the race track")
+        XCTAssertLessThan(mathAnswer.frame.maxY, key1.frame.minY + 2, "Mathletics question & answer box must sit directly above the numpad")
         // Type digits on the 0ms touch-down numberpad and press Enter!
         key1.tap()
         key5.tap()

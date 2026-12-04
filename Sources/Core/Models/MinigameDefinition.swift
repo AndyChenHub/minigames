@@ -96,10 +96,10 @@ public enum MinigameCatalog {
 
     public static let snowballSummit = MinigameDefinition(
         id: .snowballSummit,
-        title: "SNOWBALL SUMMIT",
-        shortTitle: "Snowball",
-        subtitle: "Mountaintop Snowball Brawl",
-        summary: "Drag to pack a massive snowball, aim, and blast rivals off the icy summit! Bigger snowballs crush smaller ones.",
+        title: "SNOWBALL BUMPERS",
+        shortTitle: "Bumpers",
+        subtitle: "Mountaintop Bumper Brawl",
+        summary: "Ride giant snowy bumper balls across the shrinking icy peak and keep bumping rivals until they're knocked off the cliff!",
         systemImage: "snowflake",
         minPlayers: 1,
         maxPlayers: 8,

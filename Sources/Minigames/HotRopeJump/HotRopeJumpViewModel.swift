@@ -16,7 +16,9 @@ public enum PartyGamePhase: Equatable, Sendable {
 @MainActor
 public final class HotRopeJumpViewModel: ObservableObject {
     @Published public private(set) var mode: PartyGameMode = .soloWithBots
-    @Published public private(set) var phase: PartyGamePhase = .playing
+    @Published public private(set) var phase: PartyGamePhase = .readyLeadIn
+    @Published public private(set) var countdownNumber: Int = 3
+    @Published public private(set) var showGoFlash: Bool = false
     @Published public private(set) var engine: HotRopeJumpEngine = HotRopeJumpEngine(seed: 1)
     @Published public private(set) var jumpers: [HotRopeJumperState] = []
     @Published public private(set) var standings: [PartyPlayerStanding] = []
@@ -45,6 +47,7 @@ public final class HotRopeJumpViewModel: ObservableObject {
 
     private var simTask: Task<Void, Never>?
     private var leadInTask: Task<Void, Never>?
+    private var goFlashTask: Task<Void, Never>?
 
     public init(p2pSession: P2PMultiplayerSession) {
         self.p2pSession = p2pSession
@@ -61,7 +64,7 @@ public final class HotRopeJumpViewModel: ObservableObject {
 
     // MARK: - Start Solo (You + 3 Mario Party AI Characters)
 
-    public func startSolo(leadInMs: Int = 500) {
+    public func startSolo(leadInMs: Int = 3_000) {
         stopAllTasks()
         mode = .soloWithBots
         currentEpoch &+= 1
@@ -93,7 +96,7 @@ public final class HotRopeJumpViewModel: ObservableObject {
 
     // MARK: - Start Multiplayer (Host)
 
-    public func startMultiplayerAsHost(leadInMs: Int = 800, seed: UInt64? = nil) {
+    public func startMultiplayerAsHost(leadInMs: Int = 3_000, seed: UInt64? = nil) {
         stopAllTasks()
         mode = .multiplayerHost
         currentEpoch = UInt64(Date().timeIntervalSince1970 * 1000) ^ UInt64.random(in: 1...UInt64.max)
@@ -243,19 +246,46 @@ public final class HotRopeJumpViewModel: ObservableObject {
             _ = await self.arbiter.startMatch(epoch: epoch, roster: roster)
         }
 
-        let waitMs = max(0, min(3_000, localStartMs - MonotonicClock.nowMs()))
+        let initialWaitMs = max(0, min(4_500, localStartMs - MonotonicClock.nowMs()))
+        self.showGoFlash = false
+        self.countdownNumber = max(1, min(3, Int(ceil(Double(initialWaitMs) / 1000.0))))
+
+        let targetStartMs = MonotonicClock.nowMs() + initialWaitMs
         leadInTask?.cancel()
         leadInTask = Task { [weak self] in
-            if waitMs > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(waitMs) * 1_000_000)
+            var lastSpoken = -1
+            while !Task.isCancelled {
+                let remMs = targetStartMs - MonotonicClock.nowMs()
+                if remMs <= 0 { break }
+                let sec = max(1, min(3, Int(ceil(Double(remMs) / 1000.0))))
+                if sec != lastSpoken {
+                    lastSpoken = sec
+                    self?.countdownNumber = sec
+                    if remMs > 250 { ArcadeFeedback.shared.playTick() }
+                }
+                let stepMs = min(remMs, 50)
+                try? await Task.sleep(nanoseconds: UInt64(stepMs) * 1_000_000)
             }
             guard !Task.isCancelled, let self else { return }
+            self.countdownNumber = 0
+            self.localStartSeconds = MonotonicClock.nowSeconds()
             self.phase = .playing
+            self.triggerGoFlash()
             ArcadeFeedback.shared.playRoundStart()
             if self.mode == .multiplayerHost {
                 self.broadcastHostWorldSnapshot(force: true)
             }
             self.startSimLoop()
+        }
+    }
+
+    private func triggerGoFlash() {
+        showGoFlash = true
+        goFlashTask?.cancel()
+        goFlashTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 480_000_000)
+            guard !Task.isCancelled else { return }
+            self?.showGoFlash = false
         }
     }
 
@@ -540,5 +570,8 @@ public final class HotRopeJumpViewModel: ObservableObject {
         simTask = nil
         leadInTask?.cancel()
         leadInTask = nil
+        goFlashTask?.cancel()
+        goFlashTask = nil
+        showGoFlash = false
     }
 }

@@ -215,20 +215,19 @@ public struct HotRopeJumpView: View {
                 }
 
                 if case .readyLeadIn = viewModel.phase {
-                    VStack(spacing: 6) {
-                        Text("HOT ROPE JUMP")
-                            .font(.system(size: 14, weight: .black, design: .rounded))
-                            .tracking(2)
-                            .foregroundStyle(.orange)
-                        Text("GET READY!")
-                            .font(.system(size: 32, weight: .black, design: .rounded))
-                            .foregroundStyle(.white)
-                    }
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 20)
-                    .background(.ultraThinMaterial.opacity(0.92), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.orange.opacity(0.65), lineWidth: 2))
-                    .allowsHitTesting(false)
+                    GameCountdownOverlay(
+                        title: "HOT ROPE JUMP",
+                        subtitle: "TAP TO LEAP OVER THE FIRE!",
+                        accentColor: .orange,
+                        countdownNumber: viewModel.countdownNumber
+                    )
+                } else if viewModel.showGoFlash {
+                    GameCountdownOverlay(
+                        title: "HOT ROPE JUMP",
+                        subtitle: "JUMP!",
+                        accentColor: .orange,
+                        countdownNumber: 0
+                    )
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)

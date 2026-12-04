@@ -37,7 +37,10 @@ public struct TapFeedbackEffect: Identifiable, Equatable {
 @MainActor
 public final class WantedViewModel: ObservableObject {
     @Published public private(set) var mode: WantedGameMode = .soloArcade
-    @Published public private(set) var phase: WantedPhase = .playing
+    @Published public private(set) var phase: WantedPhase = .readyLeadIn(level: 1, title: "Warmup")
+    @Published public private(set) var countdownNumber: Int = 3
+    @Published public private(set) var isInitialCountdown: Bool = true
+    @Published public private(set) var showGoFlash: Bool = false
     @Published public private(set) var board: WantedBoardEngine?
     @Published public private(set) var targetAsset: FaceAsset?
     @Published public private(set) var activeDeck: [FaceAsset] = []
@@ -82,6 +85,8 @@ public final class WantedViewModel: ObservableObject {
     private var clockTickTask: Task<Void, Never>?
     private var phaseTransitionTask: Task<Void, Never>?
     private var lockoutTask: Task<Void, Never>?
+    private var goFlashTask: Task<Void, Never>?
+    private var soloInitialLeadInMs: Int = 3_000
 
     public init(faceStore: FaceStore, p2pSession: P2PMultiplayerSession) {
         self.faceStore = faceStore
@@ -115,10 +120,11 @@ public final class WantedViewModel: ObservableObject {
 
     // MARK: - Start Solo Arcade
 
-    public func startSoloArcade(config: WantedMatchConfig = .standard) {
+    public func startSoloArcade(config: WantedMatchConfig = .standard, leadInMs: Int = 3_000) {
         stopAllTasks()
         mode = .soloArcade
         matchConfig = config
+        soloInitialLeadInMs = max(0, leadInMs)
         currentEpoch &+= 1
         disconnectBanner = nil
 
@@ -144,9 +150,9 @@ public final class WantedViewModel: ObservableObject {
 
     // MARK: - Start Multiplayer (Host)
 
-    private var matchLeadInMs: Int = 800
+    private var matchLeadInMs: Int = 3_000
 
-    public func startMultiplayerAsHost(leadInMs: Int = 800) {
+    public func startMultiplayerAsHost(leadInMs: Int = 3_000) {
         stopAllTasks()
         mode = .multiplayerHost
         matchLeadInMs = leadInMs
@@ -339,15 +345,48 @@ public final class WantedViewModel: ObservableObject {
         self.targetAsset = target
         self.board = newBoard
         self.lastCountdownTickSecond = -1
+        let leadMs = (roundIndex == 0) ? soloInitialLeadInMs : 550
+        self.isInitialCountdown = (roundIndex == 0 && leadMs >= 900)
+        self.showGoFlash = false
+        self.countdownNumber = max(1, min(3, Int(ceil(Double(leadMs) / 1000.0))))
         self.phase = .readyLeadIn(level: level, title: newBoard.levelSpec.title)
 
+        let targetStartMs = MonotonicClock.nowMs() + Int64(leadMs)
         phaseTransitionTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 550_000_000)
+            var lastSpoken = -1
+            while !Task.isCancelled {
+                let remMs = targetStartMs - MonotonicClock.nowMs()
+                if remMs <= 0 { break }
+                if self?.isInitialCountdown == true {
+                    let sec = max(1, min(3, Int(ceil(Double(remMs) / 1000.0))))
+                    if sec != lastSpoken {
+                        lastSpoken = sec
+                        self?.countdownNumber = sec
+                        if remMs > 250 { ArcadeFeedback.shared.playTick() }
+                    }
+                }
+                let stepMs = min(remMs, 50)
+                try? await Task.sleep(nanoseconds: UInt64(stepMs) * 1_000_000)
+            }
             guard !Task.isCancelled, let self else { return }
+            let wasCountdown = self.isInitialCountdown
+            self.countdownNumber = 0
+            self.isInitialCountdown = false
             self.roundLocalStartSeconds = MonotonicClock.nowSeconds()
             self.phase = .playing
+            if wasCountdown { self.triggerGoFlash() }
             ArcadeFeedback.shared.playRoundStart()
             self.startSoloClockLoop()
+        }
+    }
+
+    private func triggerGoFlash() {
+        showGoFlash = true
+        goFlashTask?.cancel()
+        goFlashTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 480_000_000)
+            guard !Task.isCancelled else { return }
+            self?.showGoFlash = false
         }
     }
 
@@ -482,9 +521,8 @@ public final class WantedViewModel: ObservableObject {
         let target = deck[rng.nextInt(in: 0...(deck.count - 1))]
         let level = matchConfig.startingLevel + roundIndex
 
-        // Schedule start slightly in the future so every peer receives packet, displays
-        // level banner, and launches motion at the EXACT same synchronized millisecond!
-        let leadMs = matchLeadInMs
+        // Full 3-second countdown on Round 1; crisp transition on subsequent rounds!
+        let leadMs = (roundIndex == 0) ? matchLeadInMs : min(matchLeadInMs, 650)
         let hostStartMs = MonotonicClock.nowMs() + Int64(leadMs)
 
         let descriptor = RoundDescriptor(
@@ -546,13 +584,35 @@ public final class WantedViewModel: ObservableObject {
         self.roundLocalStartSeconds = Double(localStartMs) / 1000.0
         self.phase = .readyLeadIn(level: descriptor.level, title: newBoard.levelSpec.title)
 
-        let waitMs = max(0, min(3_000, localStartMs - MonotonicClock.nowMs()))
+        let initialWaitMs = max(0, min(4_500, localStartMs - MonotonicClock.nowMs()))
+        self.isInitialCountdown = (descriptor.roundIndex == 0 && initialWaitMs >= 900)
+        self.showGoFlash = false
+        self.countdownNumber = max(1, min(3, Int(ceil(Double(initialWaitMs) / 1000.0))))
+        let targetStartMs = MonotonicClock.nowMs() + initialWaitMs
+
         phaseTransitionTask = Task { [weak self] in
-            if waitMs > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(waitMs) * 1_000_000)
+            var lastSpoken = -1
+            while !Task.isCancelled {
+                let remMs = targetStartMs - MonotonicClock.nowMs()
+                if remMs <= 0 { break }
+                if self?.isInitialCountdown == true {
+                    let sec = max(1, min(3, Int(ceil(Double(remMs) / 1000.0))))
+                    if sec != lastSpoken {
+                        lastSpoken = sec
+                        self?.countdownNumber = sec
+                        if remMs > 250 { ArcadeFeedback.shared.playTick() }
+                    }
+                }
+                let stepMs = min(remMs, 50)
+                try? await Task.sleep(nanoseconds: UInt64(stepMs) * 1_000_000)
             }
             guard !Task.isCancelled, let self else { return }
+            let wasCountdown = self.isInitialCountdown
+            self.countdownNumber = 0
+            self.isInitialCountdown = false
+            self.roundLocalStartSeconds = MonotonicClock.nowSeconds()
             self.phase = .playing
+            if wasCountdown { self.triggerGoFlash() }
             ArcadeFeedback.shared.playRoundStart()
             self.startMultiplayerRoundClock(limitSeconds: descriptor.timeLimitSeconds)
         }
@@ -755,6 +815,9 @@ public final class WantedViewModel: ObservableObject {
         phaseTransitionTask = nil
         lockoutTask?.cancel()
         lockoutTask = nil
+        goFlashTask?.cancel()
+        goFlashTask = nil
+        showGoFlash = false
         isTapLockedOut = false
     }
 }

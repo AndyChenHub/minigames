@@ -275,26 +275,19 @@ public struct TimberGameView: View {
                 }
 
                 if case .readyLeadIn = viewModel.phase {
-                    VStack(spacing: 6) {
-                        Text("TIMBER! RACE")
-                            .font(.system(size: 14, weight: .black, design: .rounded))
-                            .tracking(2)
-                            .foregroundStyle(ArcadeTheme.mint)
-                        Text("GET READY!")
-                            .font(.system(size: 34, weight: .black, design: .rounded))
-                            .foregroundStyle(.white)
-                        Text("First to \(viewModel.targetChops) chops wins!")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.8))
-                    }
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 20)
-                    .background(.ultraThinMaterial.opacity(0.92), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .stroke(ArcadeTheme.mint.opacity(0.6), lineWidth: 2)
+                    GameCountdownOverlay(
+                        title: viewModel.mode == .soloSprint ? "TIMBER!" : "TIMBER! RACE",
+                        subtitle: viewModel.mode == .soloSprint ? "CHOP OPPOSITE EVERY BRANCH!" : "FIRST TO \(viewModel.targetChops) CHOPS WINS!",
+                        accentColor: ArcadeTheme.mint,
+                        countdownNumber: viewModel.countdownNumber
                     )
-                    .allowsHitTesting(false)
+                } else if viewModel.showGoFlash {
+                    GameCountdownOverlay(
+                        title: "TIMBER!",
+                        subtitle: "CHOP!",
+                        accentColor: ArcadeTheme.mint,
+                        countdownNumber: 0
+                    )
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)

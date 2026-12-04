@@ -528,15 +528,15 @@ public struct HomeView: View {
         )
     }
 
-    // MARK: - Solo SNOWBALL SUMMIT Card
+    // MARK: - Solo SNOWBALL BUMPERS Card
 
     private var featuredSnowballSummitCard: some View {
         soloGameCard(
             badge: "★ MARIO PARTY #4 ★",
-            title: "SNOWBALL SUMMIT",
+            title: "SNOWBALL BUMPERS",
             emojiLead: "❄️",
-            emojiTrail: "🏔️",
-            summary: "Roll & pack a giant snowball, aim, and blast Mario, Luigi, Peach & Yoshi off the shrinking icy peak!",
+            emojiTrail: "💥",
+            summary: "Ride giant snowy bumper balls and keep ramming Mario, Luigi, Peach & Yoshi off the shrinking icy peak!",
             gradient: [Color(red: 0.22, green: 0.64, blue: 0.96), Color(red: 0.10, green: 0.26, blue: 0.56)],
             accentColor: ArcadeTheme.sky,
             soloTitle: "Play Solo vs CPU (\(p2p.localCharacter.displayName))",

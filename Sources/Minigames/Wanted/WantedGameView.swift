@@ -373,31 +373,48 @@ public struct WantedGameView: View {
                     }
                 }
 
-                // Ready Lead-In Title Overlay (syncs everyone's eyes before faces appear)
+                // Ready Lead-In Title / 3-2-1-GO Countdown Overlay
                 if case .readyLeadIn(let level, let title) = viewModel.phase {
-                    VStack(spacing: 8) {
-                        Text("LEVEL \(level)")
-                            .font(.system(size: 16, weight: .black, design: .rounded))
-                            .tracking(3)
-                            .foregroundStyle(Color(red: 1.0, green: 0.82, blue: 0.28))
-                        Text(title)
-                            .font(.system(size: 34, weight: .black, design: .rounded))
-                            .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.7), radius: 8, y: 3)
-                        if boardHasDarkness {
-                            Label("Watch the spotlights!", systemImage: "flashlight.on.fill")
-                                .font(.system(size: 13, weight: .bold, design: .rounded))
-                                .foregroundStyle(.yellow)
+                    if viewModel.isInitialCountdown {
+                        GameCountdownOverlay(
+                            title: "WANTED! • LEVEL \(level)",
+                            subtitle: boardHasDarkness ? "WATCH THE SPOTLIGHTS!" : "SPOT THE WANTED FACE FAST!",
+                            accentColor: ArcadeTheme.gold,
+                            countdownNumber: viewModel.countdownNumber
+                        )
+                    } else {
+                        VStack(spacing: 8) {
+                            Text("LEVEL \(level)")
+                                .font(.system(size: 16, weight: .black, design: .rounded))
+                                .tracking(3)
+                                .foregroundStyle(Color(red: 1.0, green: 0.82, blue: 0.28))
+                            Text(title)
+                                .font(.system(size: 34, weight: .black, design: .rounded))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.7), radius: 8, y: 3)
+                            if boardHasDarkness {
+                                Label("Watch the spotlights!", systemImage: "flashlight.on.fill")
+                                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.yellow)
+                            }
                         }
+                        .padding(.horizontal, 28)
+                        .padding(.vertical, 20)
+                        .background(.ultraThinMaterial.opacity(0.9), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .stroke(Color(red: 1.0, green: 0.80, blue: 0.25).opacity(0.65), lineWidth: 2)
+                        )
+                        .allowsHitTesting(false)
+                        .transition(.scale.combined(with: .opacity))
                     }
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 20)
-                    .background(.ultraThinMaterial.opacity(0.9), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .stroke(Color(red: 1.0, green: 0.80, blue: 0.25).opacity(0.65), lineWidth: 2)
+                } else if viewModel.showGoFlash {
+                    GameCountdownOverlay(
+                        title: "WANTED!",
+                        subtitle: "FIND IT!",
+                        accentColor: ArcadeTheme.gold,
+                        countdownNumber: 0
                     )
-                    .transition(.scale.combined(with: .opacity))
                 }
 
                 // Freeze-Frame Reveal Banner (authentic Wanted! celebration)

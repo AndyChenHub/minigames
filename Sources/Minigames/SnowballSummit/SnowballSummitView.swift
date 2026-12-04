@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Mario Party Snowball Summit screen:
-/// Snowy mountain plateau, drag-anywhere thumbstick to pack & steer your snowball, and dedicated Throw button!
+/// Mario Party Snowball Bumper Brawl screen:
+/// Ride glossy character-striped snow-bumper balls across an eroding icy summit,
+/// steer to build momentum, and keep bumping rivals until they're knocked off the cliff!
 public struct SnowballSummitView: View {
     @ObservedObject var viewModel: SnowballSummitViewModel
     let onExit: () -> Void
@@ -31,7 +32,7 @@ public struct SnowballSummitView: View {
 
             if case .finished = viewModel.phase {
                 PartyResultsView(
-                    gameTitle: "Snowball Summit",
+                    gameTitle: "Snowball Bumpers",
                     metricLabel: "KOs",
                     accentColor: ArcadeTheme.sky,
                     standings: viewModel.standings,
@@ -54,7 +55,7 @@ public struct SnowballSummitView: View {
                 VStack(spacing: 0) {
                     topHUDHeader
                     mountainArena
-                    bottomThrowControlDock
+                    bottomBoostControlDock
                 }
             }
 
@@ -63,12 +64,12 @@ public struct SnowballSummitView: View {
             }
         }
         .statusBarHidden(true)
-        .confirmationDialog("Leave Snowball Summit?", isPresented: $showExitConfirm, titleVisibility: .visible) {
+        .confirmationDialog("Leave Snowball Bumpers?", isPresented: $showExitConfirm, titleVisibility: .visible) {
             Button("Leave Game", role: .destructive) {
                 viewModel.leaveMatch()
                 onExit()
             }
-            Button("Keep Brawling", role: .cancel) {}
+            Button("Keep Bumping", role: .cancel) {}
         }
     }
 
@@ -136,7 +137,7 @@ public struct SnowballSummitView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    // MARK: - Snowy Mountain Peak Arena
+    // MARK: - Snowy Mountain Peak Bumper Arena
 
     private var mountainArena: some View {
         GeometryReader { geo in
@@ -150,7 +151,7 @@ public struct SnowballSummitView: View {
                     .animation(.easeOut(duration: 0.3), value: viewModel.shakeTrigger)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Snowball Summit Arena")
+                .accessibilityLabel("Snowball Bumpers Arena")
                 .accessibilityIdentifier("snowball.arenaCanvas")
 
                 // Drag-anywhere dynamic virtual thumbstick
@@ -182,35 +183,34 @@ public struct SnowballSummitView: View {
                     )
 
                 if case .readyLeadIn = viewModel.phase {
-                    VStack(spacing: 6) {
-                        Text("SNOWBALL SUMMIT")
-                            .font(.system(size: 14, weight: .black, design: .rounded))
-                            .tracking(2)
-                            .foregroundStyle(ArcadeTheme.sky)
-                        Text("PACK & BLAST!")
-                            .font(.system(size: 30, weight: .black, design: .rounded))
-                            .foregroundStyle(.white)
-                    }
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 20)
-                    .background(.ultraThinMaterial.opacity(0.92), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 22).stroke(ArcadeTheme.sky.opacity(0.65), lineWidth: 2))
-                    .allowsHitTesting(false)
+                    GameCountdownOverlay(
+                        title: "SNOWBALL BUMPERS",
+                        subtitle: "BUMP RIVALS OFF THE CLIFF!",
+                        accentColor: ArcadeTheme.sky,
+                        countdownNumber: viewModel.countdownNumber
+                    )
+                } else if viewModel.showGoFlash {
+                    GameCountdownOverlay(
+                        title: "SNOWBALL BUMPERS",
+                        subtitle: "BUMP THEM OFF!",
+                        accentColor: ArcadeTheme.sky,
+                        countdownNumber: 0
+                    )
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
     }
 
-    // MARK: - Dedicated Non-Overlapping Bottom Control Dock
+    // MARK: - Dedicated Non-Overlapping Bottom Bumper Boost Dock
 
-    private var bottomThrowControlDock: some View {
+    private var bottomBoostControlDock: some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("DRAG ARENA TO ROLL SNOW")
+                Text("DRAG ARENA TO BUMP RIVALS OFF")
                     .font(.system(size: 10, weight: .black, design: .rounded))
                     .tracking(1.1)
-                    .foregroundStyle(.white.opacity(0.72))
+                    .foregroundStyle(.white.opacity(0.76))
                     .lineLimit(1)
 
                 GeometryReader { barGeo in
@@ -219,41 +219,41 @@ public struct SnowballSummitView: View {
                         Capsule()
                             .fill(
                                 LinearGradient(
-                                    colors: [ArcadeTheme.sky, .white],
+                                    colors: [ArcadeTheme.sky, ArcadeTheme.gold],
                                     startPoint: .leading,
                                     endPoint: .trailing
                                 )
                             )
-                            .frame(width: max(8, barGeo.size.width * CGFloat(viewModel.snowballChargeFraction)))
+                            .frame(width: max(8, barGeo.size.width * CGFloat(viewModel.boostChargeFraction)))
                     }
                 }
                 .frame(height: 10)
 
-                Text(viewModel.canThrowSnowball ? "Snowball Ready!" : "Keep moving to pack snow...")
+                Text(viewModel.canBumpBoost ? "Ram Boost Ready!" : "Recharging boost...")
                     .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundStyle(viewModel.canThrowSnowball ? ArcadeTheme.sky : .white.opacity(0.6))
+                    .foregroundStyle(viewModel.canBumpBoost ? ArcadeTheme.gold : .white.opacity(0.6))
                     .lineLimit(1)
             }
 
             Button {
-                viewModel.requestThrowSnowball()
+                viewModel.requestBumpBoost()
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "snowflake")
-                    Text("THROW")
+                    Image(systemName: "bolt.fill")
+                    Text("BOOST")
                 }
                 .font(.system(size: 16, weight: .black, design: .rounded))
-                .foregroundStyle(viewModel.canThrowSnowball ? .black : .white.opacity(0.5))
+                .foregroundStyle(viewModel.canBumpBoost ? .black : .white.opacity(0.5))
                 .padding(.horizontal, 20)
                 .padding(.vertical, 14)
                 .background(
-                    viewModel.canThrowSnowball
-                        ? AnyShapeStyle(LinearGradient(colors: [Color.white, ArcadeTheme.sky], startPoint: .top, endPoint: .bottom))
+                    viewModel.canBumpBoost
+                        ? AnyShapeStyle(LinearGradient(colors: [Color.white, ArcadeTheme.gold], startPoint: .top, endPoint: .bottom))
                         : AnyShapeStyle(Color.white.opacity(0.12)),
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                 )
             }
-            .disabled(!viewModel.canThrowSnowball)
+            .disabled(!viewModel.canBumpBoost)
             .accessibilityIdentifier("snowball.throwButton")
             .fixedSize()
         }
@@ -266,7 +266,7 @@ public struct SnowballSummitView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    // MARK: - 120Hz Mario Party 3 Mountain Canvas Renderer
+    // MARK: - 120Hz Mario Party Bumper Balls Canvas Renderer
 
     private func renderMountain(context: inout GraphicsContext, size: CGSize, now: Double) {
         let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
@@ -274,10 +274,10 @@ public struct SnowballSummitView: View {
         let currentR = maxR * CGFloat(viewModel.engine.currentArenaRadius)
         let simElapsed = viewModel.engine.elapsedSeconds
 
-        // 0. Panoramic Snow-Capped Alpine Mountain Backdrop + Swirling Cloud Sea below the Summit!
+        // 0. Panoramic Snow-Capped Alpine Peaks + Swirling Cloud Sea below Summit
         drawAlpineCloudsAndPeaks(context: &context, size: size, center: center, currentR: currentR, now: now)
 
-        // 1. Steep icy rocky cliff underside & frost rim
+        // 1. Steep icy rocky cliff underside
         let cliffRect = CGRect(x: center.x - currentR - 7, y: center.y - currentR + 14, width: (currentR + 7) * 2, height: (currentR + 7) * 2)
         context.fill(
             Path(ellipseIn: cliffRect),
@@ -291,7 +291,7 @@ public struct SnowballSummitView: View {
             )
         )
 
-        // 2. Snowy Summit Plateau
+        // 2. Snowy Bumper Plateau
         let plateauRect = CGRect(x: center.x - currentR, y: center.y - currentR, width: currentR * 2, height: currentR * 2)
         context.fill(
             Path(ellipseIn: plateauRect),
@@ -307,14 +307,14 @@ public struct SnowballSummitView: View {
             )
         )
 
-        // Dynamic Carved Snow Tracks trailing behind moving characters!
+        // Dynamic Carved Snow Tracks trailing behind rolling bumper balls!
         for track in viewModel.snowTracks {
             let age = now - track.createdAt
             guard age >= 0 && age < 1.6 else { continue }
             let tx = center.x + CGFloat(track.x) * maxR
             let ty = center.y + CGFloat(track.y) * maxR
             let tr = CGFloat(track.radius) * maxR
-            let alpha = (1.0 - age / 1.6) * 0.26
+            let alpha = (1.0 - age / 1.6) * 0.24
             context.fill(
                 Path(ellipseIn: CGRect(x: tx - tr, y: ty - tr * 0.72, width: tr * 2, height: tr * 1.44)),
                 with: .color(Color(red: 0.46, green: 0.68, blue: 0.90).opacity(alpha))
@@ -344,118 +344,98 @@ public struct SnowballSummitView: View {
         }
 
         // Inner safe ring guide
-        let safeRect = CGRect(x: center.x - currentR * 0.72, y: center.y - currentR * 0.72, width: currentR * 1.44, height: currentR * 1.44)
+        let safeRect = CGRect(x: center.x - currentR * 0.70, y: center.y - currentR * 0.70, width: currentR * 1.40, height: currentR * 1.40)
         context.stroke(
             Path(ellipseIn: safeRect),
             with: .color(Color(red: 0.45, green: 0.70, blue: 0.92).opacity(0.32)),
             style: StrokeStyle(lineWidth: 2, dash: [6, 6])
         )
 
-        // 3. Animated Aiming Trajectory Chevron Dots for local player
-        if let me = viewModel.localPlayer, me.isAlive {
-            let pPt = CGPoint(x: center.x + CGFloat(me.x) * maxR, y: center.y + CGFloat(me.y) * maxR)
-            let march = (now * 2.2).truncatingRemainder(dividingBy: 1.0)
-            for dotIdx in 1...5 {
-                let u = (Double(dotIdx) - 0.5 + march) / 5.5
-                let dx = pPt.x + CGFloat(cos(me.facingAngle) * u) * maxR * 0.58
-                let dy = pPt.y + CGFloat(sin(me.facingAngle) * u) * maxR * 0.58
-                let dr = CGFloat(4.5 - u * 1.8)
-                context.fill(
-                    Path(ellipseIn: CGRect(x: dx - dr, y: dy - dr, width: dr * 2, height: dr * 2)),
-                    with: .color(me.character.primaryColor.opacity(max(0.15, 0.75 - u * 0.45)))
-                )
-            }
-        }
-
-        // 4. Characters sorted back-to-front by Y + their tumbling packed snowballs!
+        // 3. Characters Riding Glossy Bumper Balls sorted back-to-front by Y!
         let sortedPlayers = viewModel.engine.players.sorted { $0.y < $1.y }
-        let charScale = min(0.80, max(0.58, maxR / 205.0))
+        let charScale = min(0.76, max(0.54, maxR / 215.0))
 
         for p in sortedPlayers {
             let px = center.x + CGFloat(p.x) * maxR
             let py = center.y + CGFloat(p.y) * maxR
             let fallScale = p.isAlive ? 1.0 : max(0.08, 1.0 - p.fallProgress)
-            let fallDropY: CGFloat = p.isAlive ? 0 : CGFloat(p.fallProgress * p.fallProgress * 65.0)
+            let fallDropY: CGFloat = p.isAlive ? 0 : CGFloat(p.fallProgress * p.fallProgress * 68.0)
             let fallSpin: Double = p.isAlive ? 0.0 : (p.fallProgress * 12.0)
+            let ballR = CGFloat(p.snowballRadius) * maxR * CGFloat(fallScale)
+            let boostAge = simElapsed - p.lastThrowAt
+            let isBoosting = (boostAge >= 0 && boostAge < 0.28)
 
-            // Held tumbling snowball right in front of the player
-            if p.isAlive {
-                let sbR = CGFloat(p.snowballRadius) * maxR
-                let sbX = px + CGFloat(cos(p.facingAngle)) * (sbR + 12 * charScale)
-                let sbY = py - 8 * charScale + CGFloat(sin(p.facingAngle)) * (sbR + 10 * charScale)
-                drawSnowball(
+            // Speed-boost golden aura ring & trailing snow puff when dashing!
+            if p.isAlive && isBoosting {
+                let u = boostAge / 0.28
+                context.stroke(
+                    Path(ellipseIn: CGRect(x: px - ballR * 1.25, y: py - ballR * 1.25, width: ballR * 2.5, height: ballR * 2.5)),
+                    with: .color(ArcadeTheme.gold.opacity((1.0 - u) * 0.85)),
+                    lineWidth: 3.5
+                )
+                let speed = max(0.1, hypot(p.vx, p.vy))
+                let tailX = px - CGFloat(p.vx / speed) * ballR * 1.2
+                let tailY = py - CGFloat(p.vy / speed) * ballR * 1.2
+                CharacterSpriteRenderer.drawDustPuff(
                     context: &context,
-                    center: CGPoint(x: sbX, y: sbY),
-                    radius: sbR,
-                    rollAngle: p.rollDistance * 7.5
+                    center: CGPoint(x: tailX, y: tailY),
+                    radius: ballR * 0.55,
+                    color: .white,
+                    alpha: (1.0 - u) * 0.72
                 )
             }
 
+            // Giant Glossy Character-Striped Bumper Ball underneath the rider!
+            drawBumperBall(
+                context: &context,
+                center: CGPoint(x: px, y: py + fallDropY),
+                radius: ballR,
+                accentColor: p.character.primaryColor,
+                rollAngle: p.rollDistance * 8.5,
+                isLocal: p.id == viewModel.localPlayerId
+            )
+
+            // Character balancing / scrambling right on top of their rolling bumper ball!
             let speed = hypot(p.vx, p.vy)
-            let throwAge = simElapsed - p.lastThrowAt
-            let isThrowing = throwAge >= 0 && throwAge < 0.22
             let pose: CharacterAnimPose
             if !p.isAlive || p.stunRemaining > 0.02 {
                 pose = .eliminated
-            } else if isThrowing {
-                pose = .throwing
-            } else if speed > 0.10 {
-                pose = .pushing
+            } else if isBoosting {
+                pose = .running
+            } else if speed > 0.12 {
+                pose = .running
             } else {
                 pose = .idle
             }
 
+            let riderFootY = py + fallDropY - ballR * 0.52
             CharacterSpriteRenderer.drawFullBody(
                 context: &context,
                 character: p.character,
-                footPoint: CGPoint(x: px, y: py + 12 * charScale + fallDropY),
+                footPoint: CGPoint(x: px, y: riderFootY),
                 scale: charScale * CGFloat(fallScale),
                 facingRight: cos(p.facingAngle) >= 0,
                 pose: pose,
                 time: now,
                 altitude: p.isAlive ? 0 : CGFloat(p.fallProgress * 22.0),
-                actionProgress: isThrowing ? (throwAge / 0.22) : 0.0,
                 spinAngleRadians: fallSpin
             )
 
-            // Crisp pulsing YOU indicator above local character
+            // Crisp pulsing YOU indicator above local rider
             if p.id == viewModel.localPlayerId && p.isAlive {
                 let bob = CGFloat(sin(now * 6.0) * 2.5)
                 let tag = Text("▼ YOU")
                     .font(.system(size: 10, weight: .black, design: .rounded))
                     .foregroundStyle(Color(red: 0.08, green: 0.16, blue: 0.30))
-                context.draw(tag, at: CGPoint(x: px, y: py - 60 * charScale + bob))
+                context.draw(tag, at: CGPoint(x: px, y: riderFootY - 62 * charScale + bob))
             }
         }
 
-        // 5. Launched Giant Tumbling Snowball Projectiles with Speed Frost Trails!
-        for proj in viewModel.engine.projectiles {
-            let sx = center.x + CGFloat(proj.x) * maxR
-            let sy = center.y + CGFloat(proj.y) * maxR
-            let r = CGFloat(proj.radius) * maxR
-            let pSpeed = max(0.1, hypot(proj.vx, proj.vy))
-            let tailX = sx - CGFloat(proj.vx / pSpeed) * r * 1.25
-            let tailY = sy - CGFloat(proj.vy / pSpeed) * r * 1.25
-            CharacterSpriteRenderer.drawDustPuff(
-                context: &context,
-                center: CGPoint(x: tailX, y: tailY),
-                radius: r * 0.72,
-                color: Color(red: 0.86, green: 0.96, blue: 1.0),
-                alpha: 0.55
-            )
-            drawSnowball(
-                context: &context,
-                center: CGPoint(x: sx, y: sy),
-                radius: r,
-                rollAngle: proj.rollDistance * 10.0
-            )
-        }
-
-        // 6. Mario Party Impact Snow Puff Explosions + Comic Starbursts!
+        // 4. Juicy Bumper-Collision Comic Starbursts & Snow Puff Explosions!
         for burst in viewModel.snowBursts {
             let age = now - burst.createdAt
-            guard age >= 0 && age < 0.52 else { continue }
-            let prog = age / 0.52
+            guard age >= 0 && age < 0.50 else { continue }
+            let prog = age / 0.50
             let bx = center.x + CGFloat(burst.x) * maxR
             let by = center.y + CGFloat(burst.y) * maxR
             let br = CGFloat(burst.radius) * maxR
@@ -464,31 +444,41 @@ public struct SnowballSummitView: View {
                 CharacterSpriteRenderer.drawImpactBurst(
                     context: &context,
                     center: CGPoint(x: bx, y: by),
-                    outerRadius: br * CGFloat(0.9 + prog * 2.2),
-                    rays: 8,
-                    rotation: prog * 2.4,
-                    fill: Color(red: 0.78, green: 0.95, blue: 1.0),
-                    alpha: (1.0 - prog / 0.45) * 0.90
+                    outerRadius: br * CGFloat(0.7 + prog * 1.8),
+                    rays: 9,
+                    rotation: prog * 3.0,
+                    fill: ArcadeTheme.gold,
+                    alpha: (1.0 - prog / 0.45) * 0.92
                 )
             }
 
-            // Scattering cartoon snowballs / puffs radiating outward!
             for k in 0..<6 {
-                let a = Double(k) * (.pi / 3.0) + 0.4
-                let dist = br * CGFloat(0.4 + prog * 1.9)
+                let a = Double(k) * (.pi / 3.0) + 0.35
+                let dist = br * CGFloat(0.35 + prog * 1.65)
                 let px = bx + CGFloat(cos(a)) * dist
                 let py = by + CGFloat(sin(a)) * dist
-                CharacterSpriteRenderer.drawDustPuff(
-                    context: &context,
-                    center: CGPoint(x: px, y: py),
-                    radius: CGFloat(max(4, Double(br) * 0.45 * (1.0 - prog * 0.5))),
-                    color: .white,
-                    alpha: max(0, 1.0 - prog)
-                )
+                if k % 2 == 0 {
+                    CharacterSpriteRenderer.drawCartoonStar(
+                        context: &context,
+                        center: CGPoint(x: px, y: py),
+                        outerRadius: CGFloat(max(3, 8.5 * (1.0 - prog))),
+                        rotation: now * 8.0 + Double(k),
+                        fill: ArcadeTheme.gold,
+                        stroke: .black.opacity(max(0, 1.0 - prog))
+                    )
+                } else {
+                    CharacterSpriteRenderer.drawDustPuff(
+                        context: &context,
+                        center: CGPoint(x: px, y: py),
+                        radius: CGFloat(max(4, Double(br) * 0.36 * (1.0 - prog * 0.5))),
+                        color: .white,
+                        alpha: max(0, 1.0 - prog)
+                    )
+                }
             }
         }
 
-        // 7. Floating Mario Party KO! Callouts when rivals tumble off the cliff!
+        // 5. Floating Mario Party KO! Callouts when rivals get bumped off the cliff!
         for ko in viewModel.koCallouts {
             let age = now - ko.createdAt
             guard age >= 0 && age < 1.05 else { continue }
@@ -514,15 +504,15 @@ public struct SnowballSummitView: View {
             koCtx.draw(lbl, at: .zero)
         }
 
-        // 8. Gentle falling alpine snow ambience
-        for i in 0..<20 {
+        // 6. Gentle falling alpine snow ambience
+        for i in 0..<18 {
             let fx = CGFloat((Double(i) * 73.1 + now * 16.0 + sin(now * 1.2 + Double(i)) * 12.0).truncatingRemainder(dividingBy: Double(max(1, size.width))))
             let fy = CGFloat((Double(i) * 47.3 + now * 42.0).truncatingRemainder(dividingBy: Double(max(1, size.height))))
             let sz: CGFloat = (i % 3 == 0) ? 5.0 : 3.5
-            context.fill(Path(ellipseIn: CGRect(x: fx, y: fy, width: sz, height: sz)), with: .color(.white.opacity(0.50)))
+            context.fill(Path(ellipseIn: CGRect(x: fx, y: fy, width: sz, height: sz)), with: .color(.white.opacity(0.48)))
         }
 
-        // 9. Translucent virtual joystick indicator while dragging
+        // 7. Translucent virtual joystick indicator while dragging
         if let origin = dragOrigin, let current = dragCurrent {
             context.stroke(
                 Path(ellipseIn: CGRect(x: origin.x - 36, y: origin.y - 36, width: 72, height: 72)),
@@ -537,13 +527,12 @@ public struct SnowballSummitView: View {
             let knobY = origin.y + (dy / mag) * clamped
             context.fill(
                 Path(ellipseIn: CGRect(x: knobX - 16, y: knobY - 16, width: 32, height: 32)),
-                with: .color(ArcadeTheme.sky.opacity(0.72))
+                with: .color(ArcadeTheme.sky.opacity(0.75))
             )
         }
     }
 
     private func drawAlpineCloudsAndPeaks(context: inout GraphicsContext, size: CGSize, center: CGPoint, currentR: CGFloat, now: Double) {
-        // Distant icy alpine peaks along upper corners
         let peaks: [(CGFloat, CGFloat, CGFloat)] = [
             (size.width * 0.12, size.height * 0.24, 95),
             (size.width * 0.88, size.height * 0.26, 105),
@@ -559,7 +548,6 @@ public struct SnowballSummitView: View {
             context.fill(tri, with: .color(Color(red: 0.24, green: 0.42, blue: 0.64).opacity(0.35)))
         }
 
-        // Drifting puffy cloud ring swirling slowly below the summit cliff!
         for i in 0..<8 {
             let a = Double(i) * (.pi / 4.0) + now * 0.14
             let orbitR = currentR + 34.0
@@ -575,34 +563,60 @@ public struct SnowballSummitView: View {
         }
     }
 
-    private func drawSnowball(context: inout GraphicsContext, center: CGPoint, radius: CGFloat, rollAngle: Double) {
-        let shadowRect = CGRect(x: center.x - radius, y: center.y - radius * 0.38 + radius * 0.56, width: radius * 2, height: radius * 0.84)
-        context.fill(Path(ellipseIn: shadowRect), with: .color(Color(red: 0.25, green: 0.45, blue: 0.68).opacity(0.34)))
+    private func drawBumperBall(
+        context: inout GraphicsContext,
+        center: CGPoint,
+        radius: CGFloat,
+        accentColor: Color,
+        rollAngle: Double,
+        isLocal: Bool
+    ) {
+        // Ground shadow
+        let shadowRect = CGRect(x: center.x - radius * 0.95, y: center.y + radius * 0.36, width: radius * 1.9, height: radius * 0.72)
+        context.fill(Path(ellipseIn: shadowRect), with: .color(Color(red: 0.16, green: 0.34, blue: 0.56).opacity(0.38)))
 
         let ballRect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+
+        // Glossy snowy bumper sphere
         context.fill(
             Path(ellipseIn: ballRect),
             with: .radialGradient(
-                Gradient(colors: [.white, Color(red: 0.86, green: 0.95, blue: 1.0), Color(red: 0.56, green: 0.78, blue: 0.96)]),
-                center: CGPoint(x: center.x - radius * 0.28, y: center.y - radius * 0.28),
-                startRadius: 1,
+                Gradient(colors: [
+                    .white,
+                    Color(red: 0.88, green: 0.96, blue: 1.0),
+                    accentColor.opacity(0.58)
+                ]),
+                center: CGPoint(x: center.x - radius * 0.30, y: center.y - radius * 0.30),
+                startRadius: 2,
                 endRadius: radius * 1.15
             )
         )
 
-        // Rotating snow clump texture spots so snowballs visibly tumble as they roll!
+        // Character-colored bouncy equatorial bumper band + rotating tumbling dots
+        let bandRect = CGRect(x: center.x - radius * 0.92, y: center.y - radius * 0.28, width: radius * 1.84, height: radius * 0.56)
+        context.stroke(Path(ellipseIn: bandRect), with: .color(accentColor.opacity(0.85)), lineWidth: max(3.0, radius * 0.16))
+
         for k in 0..<3 {
             let a = rollAngle + Double(k) * 2.1
-            let sx = center.x + CGFloat(cos(a)) * radius * 0.44
+            let sx = center.x + CGFloat(cos(a)) * radius * 0.52
             let sy = center.y + CGFloat(sin(a)) * radius * 0.44
-            let sr = max(2.0, radius * 0.19)
+            let sr = max(2.2, radius * 0.16)
             context.fill(
-                Path(ellipseIn: CGRect(x: sx - sr, y: sy - sr, width: sr * 2, height: sr * 1.5)),
-                with: .color(Color(red: 0.72, green: 0.86, blue: 0.98).opacity(0.55))
+                Path(ellipseIn: CGRect(x: sx - sr, y: sy - sr, width: sr * 2, height: sr * 1.6)),
+                with: .color(accentColor.opacity(0.55))
             )
         }
 
-        context.stroke(Path(ellipseIn: ballRect), with: .color(Color(red: 0.22, green: 0.46, blue: 0.74)), lineWidth: 2.1)
+        // Crisp specular shine spot
+        let shineRect = CGRect(x: center.x - radius * 0.56, y: center.y - radius * 0.62, width: radius * 0.46, height: radius * 0.30)
+        context.fill(Path(ellipseIn: shineRect), with: .color(Color.white.opacity(0.75)))
+
+        // Outer rubber-bumper rim
+        context.stroke(
+            Path(ellipseIn: ballRect),
+            with: .color(isLocal ? ArcadeTheme.gold : accentColor),
+            lineWidth: isLocal ? 3.2 : 2.4
+        )
     }
 
     private func disconnectOverlay(message: String) -> some View {

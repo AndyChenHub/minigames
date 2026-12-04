@@ -568,7 +568,7 @@ public struct LobbyView: View {
         case .hotRopeJump:
             return "Fireball jump-rope survival • Last jumper standing wins"
         case .snowballSummit:
-            return "Roll giant snowballs & knock rivals off the icy summit"
+            return "Ride snowy bumper balls & keep bumping rivals off the icy cliff"
         case .booksquirm:
             return "Sprint into the cut-out holes before the falling page slams"
         case .mathletics:

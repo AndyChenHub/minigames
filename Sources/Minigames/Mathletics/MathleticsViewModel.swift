@@ -24,6 +24,8 @@ public enum MathleticsAnswerFeedback: Equatable, Sendable {
 public final class MathleticsViewModel: ObservableObject {
     @Published public private(set) var mode: MathleticsGameMode = .solo
     @Published public private(set) var phase: MathleticsPhase = .readyLeadIn
+    @Published public private(set) var countdownNumber: Int = 3
+    @Published public private(set) var showGoFlash: Bool = false
     @Published public private(set) var engine: MathleticsEngine = MathleticsEngine(seed: 1, level: 2)
     @Published public private(set) var typedInput: String = ""
     @Published public private(set) var remainingSeconds: Double = 60.0
@@ -51,6 +53,7 @@ public final class MathleticsViewModel: ObservableObject {
     private var clockTickTask: Task<Void, Never>?
     private var leadInTask: Task<Void, Never>?
     private var feedbackClearTask: Task<Void, Never>?
+    private var goFlashTask: Task<Void, Never>?
 
     public init(p2pSession: P2PMultiplayerSession) {
         self.p2pSession = p2pSession
@@ -77,7 +80,7 @@ public final class MathleticsViewModel: ObservableObject {
 
     // MARK: - Start Solo (Strictly Only the Local Player)
 
-    public func startSolo(config: MathleticsConfig = .standard) {
+    public func startSolo(config: MathleticsConfig = .standard, leadInMs: Int = 3_000) {
         stopAllTasks()
         mode = .solo
         matchConfig = config
@@ -104,15 +107,13 @@ public final class MathleticsViewModel: ObservableObject {
         ]
 
         ArcadeFeedback.shared.prepareHaptics()
-        raceLocalStartSeconds = MonotonicClock.nowSeconds()
-        phase = .playing
-        ArcadeFeedback.shared.playRoundStart()
-        startClockLoop()
+        let localStartMs = MonotonicClock.nowMs() + Int64(max(0, leadInMs))
+        startCountdownAndBegin(localStartMs: localStartMs)
     }
 
     // MARK: - Start Multiplayer (Host — Strictly Only Joined Room Players)
 
-    public func startMultiplayerAsHost(leadInMs: Int = 800, seed: UInt64? = nil) {
+    public func startMultiplayerAsHost(leadInMs: Int = 3_000, seed: UInt64? = nil) {
         stopAllTasks()
         mode = .multiplayerHost
         phase = .readyLeadIn
@@ -278,18 +279,56 @@ public final class MathleticsViewModel: ObservableObject {
         answerFeedback = nil
         lastCountdownTickSecond = -1
         raceLocalStartSeconds = Double(localStartMs) / 1000.0
-        phase = .readyLeadIn
+        startCountdownAndBegin(localStartMs: localStartMs)
+    }
 
-        let waitMs = max(0, min(3_000, localStartMs - MonotonicClock.nowMs()))
+    private func startCountdownAndBegin(localStartMs: Int64) {
+        let initialWaitMs = max(0, min(4_500, localStartMs - MonotonicClock.nowMs()))
+        showGoFlash = false
+        if initialWaitMs == 0 {
+            countdownNumber = 0
+            raceLocalStartSeconds = MonotonicClock.nowSeconds()
+            phase = .playing
+            ArcadeFeedback.shared.playRoundStart()
+            startClockLoop()
+            return
+        }
+
+        phase = .readyLeadIn
+        countdownNumber = max(1, min(3, Int(ceil(Double(initialWaitMs) / 1000.0))))
+        let targetStartMs = MonotonicClock.nowMs() + initialWaitMs
         leadInTask?.cancel()
         leadInTask = Task { [weak self] in
-            if waitMs > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(waitMs) * 1_000_000)
+            var lastSpoken = -1
+            while !Task.isCancelled {
+                let remMs = targetStartMs - MonotonicClock.nowMs()
+                if remMs <= 0 { break }
+                let sec = max(1, min(3, Int(ceil(Double(remMs) / 1000.0))))
+                if sec != lastSpoken {
+                    lastSpoken = sec
+                    self?.countdownNumber = sec
+                    if remMs > 250 { ArcadeFeedback.shared.playTick() }
+                }
+                let stepMs = min(remMs, 50)
+                try? await Task.sleep(nanoseconds: UInt64(stepMs) * 1_000_000)
             }
             guard !Task.isCancelled, let self else { return }
+            self.countdownNumber = 0
+            self.raceLocalStartSeconds = MonotonicClock.nowSeconds()
             self.phase = .playing
+            self.triggerGoFlash()
             ArcadeFeedback.shared.playRoundStart()
             self.startClockLoop()
+        }
+    }
+
+    private func triggerGoFlash() {
+        showGoFlash = true
+        goFlashTask?.cancel()
+        goFlashTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 480_000_000)
+            guard !Task.isCancelled else { return }
+            self?.showGoFlash = false
         }
     }
 
@@ -481,5 +520,8 @@ public final class MathleticsViewModel: ObservableObject {
         leadInTask = nil
         feedbackClearTask?.cancel()
         feedbackClearTask = nil
+        goFlashTask?.cancel()
+        goFlashTask = nil
+        showGoFlash = false
     }
 }
