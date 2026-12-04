@@ -380,6 +380,9 @@ public final class HotRopeJumpViewModel: ObservableObject {
             )
             self.standings = updated
             if self.mode == .soloWithBots && playerId == self.localPlayerId && !didFinish {
+                // Let the comedic Mario Party singed spin-tumble & soot smoke play for 0.65s before podium!
+                try? await Task.sleep(nanoseconds: 650_000_000)
+                guard epochCopy == self.currentEpoch, case .playing = self.phase else { return }
                 for j in self.jumpers where j.isAlive {
                     _ = await self.arbiter.updateScore(
                         epoch: epochCopy,

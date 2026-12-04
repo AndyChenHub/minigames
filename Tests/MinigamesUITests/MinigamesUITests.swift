@@ -259,7 +259,7 @@ final class MinigamesUITests: XCTestCase {
 
         XCTAssertTrue(ropeExit.waitForExistence(timeout: 8), "Hot Rope Jump should open")
         XCTAssertTrue(ropeZone.waitForExistence(timeout: 6))
-        Thread.sleep(forTimeInterval: 0.7)
+        Thread.sleep(forTimeInterval: 0.15)
 
         assertNoOverlapsAndInBounds(
             screen: "HotRopeJump",
