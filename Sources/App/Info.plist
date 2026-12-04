@@ -24,9 +24,9 @@
 	<true/>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
-		<string>altstore</string>
 		<string>sidestore</string>
-		<string>apple-magnifier</string>
+		<string>altstore</string>
+		<string>altstore-classic</string>
 	</array>
 	<key>MinigamesGitHubRepo</key>
 	<string>AndyChenHub/minigames</string>

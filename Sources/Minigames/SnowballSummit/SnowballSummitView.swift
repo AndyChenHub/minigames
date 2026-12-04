@@ -55,7 +55,7 @@ public struct SnowballSummitView: View {
                 VStack(spacing: 0) {
                     topHUDHeader
                     mountainArena
-                    bottomBoostControlDock
+                    bottomMomentumDock
                 }
             }
 
@@ -165,7 +165,7 @@ public struct SnowballSummitView: View {
                                 }
                                 dragCurrent = value.location
                                 let origin = dragOrigin ?? value.startLocation
-                                let maxDrag: CGFloat = 52
+                                let maxDrag: CGFloat = 58
                                 let rawDX = (value.location.x - origin.x) / maxDrag
                                 let rawDY = (value.location.y - origin.y) / maxDrag
                                 let mag = hypot(rawDX, rawDY)
@@ -202,12 +202,16 @@ public struct SnowballSummitView: View {
         }
     }
 
-    // MARK: - Dedicated Non-Overlapping Bottom Bumper Boost Dock
+    // MARK: - Dedicated Non-Overlapping Bottom Momentum & KO Dock
 
-    private var bottomBoostControlDock: some View {
-        HStack(spacing: 14) {
+    private var bottomMomentumDock: some View {
+        let momentum = viewModel.localMomentumFraction
+        let isFullMomentum = momentum >= 0.78
+        let koCount = viewModel.localPlayer?.knockouts ?? 0
+
+        return HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("DRAG ARENA TO BUMP RIVALS OFF")
+                Text("DRAG ARENA TO BUILD MOMENTUM")
                     .font(.system(size: 10, weight: .black, design: .rounded))
                     .tracking(1.1)
                     .foregroundStyle(.white.opacity(0.76))
@@ -219,43 +223,36 @@ public struct SnowballSummitView: View {
                         Capsule()
                             .fill(
                                 LinearGradient(
-                                    colors: [ArcadeTheme.sky, ArcadeTheme.gold],
+                                    colors: isFullMomentum ? [ArcadeTheme.sky, ArcadeTheme.gold] : [Color(red: 0.45, green: 0.85, blue: 1.0), ArcadeTheme.sky],
                                     startPoint: .leading,
                                     endPoint: .trailing
                                 )
                             )
-                            .frame(width: max(8, barGeo.size.width * CGFloat(viewModel.boostChargeFraction)))
+                            .frame(width: max(8, barGeo.size.width * CGFloat(momentum)))
                     }
                 }
                 .frame(height: 10)
 
-                Text(viewModel.canBumpBoost ? "Ram Boost Ready!" : "Recharging boost...")
+                Text(isFullMomentum ? "Full ramming power — knock rivals off!" : "Keep rolling to hit harder on impact")
                     .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundStyle(viewModel.canBumpBoost ? ArcadeTheme.gold : .white.opacity(0.6))
+                    .foregroundStyle(isFullMomentum ? ArcadeTheme.gold : .white.opacity(0.68))
                     .lineLimit(1)
             }
 
-            Button {
-                viewModel.requestBumpBoost()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "bolt.fill")
-                    Text("BOOST")
-                }
-                .font(.system(size: 16, weight: .black, design: .rounded))
-                .foregroundStyle(viewModel.canBumpBoost ? .black : .white.opacity(0.5))
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-                .background(
-                    viewModel.canBumpBoost
-                        ? AnyShapeStyle(LinearGradient(colors: [Color.white, ArcadeTheme.gold], startPoint: .top, endPoint: .bottom))
-                        : AnyShapeStyle(Color.white.opacity(0.12)),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                )
+            HStack(spacing: 6) {
+                Image(systemName: "burst.fill")
+                    .font(.system(size: 14, weight: .black))
+                    .foregroundStyle(ArcadeTheme.gold)
+                Text("\(koCount) KO\(koCount == 1 ? "" : "s")")
+                    .font(.system(size: 15, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
             }
-            .disabled(!viewModel.canBumpBoost)
-            .accessibilityIdentifier("snowball.throwButton")
+            .lineLimit(1)
             .fixedSize()
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ArcadeTheme.sky.opacity(0.4), lineWidth: 1.2))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -263,6 +260,8 @@ public struct SnowballSummitView: View {
             Color.black.opacity(0.36)
                 .ignoresSafeArea(edges: .bottom)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("snowball.statusDock")
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -321,8 +320,8 @@ public struct SnowballSummitView: View {
             )
         }
 
-        // Danger ice rim (flashes cyan-white with cracking shards once plateau begins eroding at 18s!)
-        let isEroding = simElapsed > 18.0
+        // Danger ice rim (flashes cyan-white with cracking shards once plateau begins eroding at 20s!)
+        let isEroding = simElapsed > 20.0
         let rimPulse = isEroding ? (0.65 + 0.35 * sin(now * 9.0)) : 1.0
         context.stroke(
             Path(ellipseIn: plateauRect),
@@ -362,26 +361,19 @@ public struct SnowballSummitView: View {
             let fallDropY: CGFloat = p.isAlive ? 0 : CGFloat(p.fallProgress * p.fallProgress * 68.0)
             let fallSpin: Double = p.isAlive ? 0.0 : (p.fallProgress * 12.0)
             let ballR = CGFloat(p.snowballRadius) * maxR * CGFloat(fallScale)
-            let boostAge = simElapsed - p.lastThrowAt
-            let isBoosting = (boostAge >= 0 && boostAge < 0.28)
+            let speed = hypot(p.vx, p.vy)
+            let isHighMomentum = p.isAlive && speed >= SnowballSummitEngine.maxRollSpeed * 0.78
 
-            // Speed-boost golden aura ring & trailing snow puff when dashing!
-            if p.isAlive && isBoosting {
-                let u = boostAge / 0.28
-                context.stroke(
-                    Path(ellipseIn: CGRect(x: px - ballR * 1.25, y: py - ballR * 1.25, width: ballR * 2.5, height: ballR * 2.5)),
-                    with: .color(ArcadeTheme.gold.opacity((1.0 - u) * 0.85)),
-                    lineWidth: 3.5
-                )
-                let speed = max(0.1, hypot(p.vx, p.vy))
-                let tailX = px - CGFloat(p.vx / speed) * ballR * 1.2
-                let tailY = py - CGFloat(p.vy / speed) * ballR * 1.2
+            // Crisp frosty wake puffs when rolling at strong Mario Party ramming momentum
+            if isHighMomentum {
+                let tailX = px - CGFloat(p.vx / max(0.01, speed)) * ballR * 1.05
+                let tailY = py - CGFloat(p.vy / max(0.01, speed)) * ballR * 1.05
                 CharacterSpriteRenderer.drawDustPuff(
                     context: &context,
                     center: CGPoint(x: tailX, y: tailY),
-                    radius: ballR * 0.55,
+                    radius: ballR * 0.42,
                     color: .white,
-                    alpha: (1.0 - u) * 0.72
+                    alpha: 0.42
                 )
             }
 
@@ -391,18 +383,15 @@ public struct SnowballSummitView: View {
                 center: CGPoint(x: px, y: py + fallDropY),
                 radius: ballR,
                 accentColor: p.character.primaryColor,
-                rollAngle: p.rollDistance * 8.5,
+                rollAngle: p.rollDistance * 7.5,
                 isLocal: p.id == viewModel.localPlayerId
             )
 
             // Character balancing / scrambling right on top of their rolling bumper ball!
-            let speed = hypot(p.vx, p.vy)
             let pose: CharacterAnimPose
-            if !p.isAlive || p.stunRemaining > 0.02 {
+            if !p.isAlive || p.stunRemaining > 0.04 {
                 pose = .eliminated
-            } else if isBoosting {
-                pose = .running
-            } else if speed > 0.12 {
+            } else if speed > 0.10 {
                 pose = .running
             } else {
                 pose = .idle

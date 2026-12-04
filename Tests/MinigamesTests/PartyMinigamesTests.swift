@@ -71,25 +71,52 @@ final class PartyMinigamesTests: XCTestCase {
         XCTAssertFalse(HotRopeJumpEngine.isSinged(jumper: grounded, rope: strike), "Airborne jumper above clearance height must clear rope safely")
     }
 
-    // MARK: - Snowball Bumpers
+    // MARK: - Snowball Bumpers (Mario Party Bumper Balls Physics)
 
-    func testSnowballSummitBumperCollisionBoostAndCliffElimination() {
+    func testSnowballSummitMarioPartyBumperPhysicsAndCliffElimination() {
         let roster = [
             PartyPlayerStanding(playerId: "p1", displayName: "Mario", character: .mario, isBot: false),
             PartyPlayerStanding(playerId: "p2", displayName: "Luigi", character: .luigi, isBot: false)
         ]
         var engine = SnowballSummitEngine(seed: 777, roster: roster)
-        XCTAssertTrue(engine.projectiles.isEmpty, "Bumper mode must not spawn thrown snowball projectiles")
+        XCTAssertTrue(engine.projectiles.isEmpty, "Bumper Balls mode must never spawn projectiles")
+        XCTAssertLessThanOrEqual(SnowballSummitEngine.maxRollSpeed, 0.55, "Rolling speed must be calm and controllable like Mario Party Bumper Balls")
 
-        // Drive p1 directly into p2 until their bumper balls smash together!
+        // 1. Verify weighted Mario Party momentum build-up (not instant max speed on first tick!)
+        let p1Start = engine.players[0]
+        let p2Start = engine.players[1]
+        let toP2X = p2Start.x - p1Start.x
+        let toP2Y = p2Start.y - p1Start.y
+        let toP2Dist = max(0.001, hypot(toP2X, toP2Y))
+        let dirX = toP2X / toP2Dist
+        let dirY = toP2Y / toP2Dist
+
+        _ = engine.step(dt: 0.02, humanInputs: ["p1": (dx: dirX, dy: dirY)])
+        let speedAfterOneTick = hypot(engine.players[0].vx, engine.players[0].vy)
+        XCTAssertLessThan(speedAfterOneTick, 0.05, "Bumper ball must build momentum gradually instead of snapping to top speed")
+
+        // Build speed for 0.30s then release stick briefly to verify low-friction icy coasting glide
+        for _ in 0..<14 {
+            _ = engine.step(dt: 0.02, humanInputs: ["p1": (dx: dirX, dy: dirY)])
+        }
+        let speedBeforeCoast = hypot(engine.players[0].vx, engine.players[0].vy)
+        XCTAssertGreaterThan(speedBeforeCoast, 0.14)
+        for _ in 0..<5 {
+            _ = engine.step(dt: 0.02, humanInputs: [:])
+        }
+        let speedDuringCoast = hypot(engine.players[0].vx, engine.players[0].vy)
+        XCTAssertGreaterThan(speedDuringCoast, speedBeforeCoast * 0.65, "Ball must glide smoothly on icy snow when releasing controls")
+        XCTAssertLessThan(speedDuringCoast, speedBeforeCoast, "Icy drag must gradually slow a coasting ball")
+
+        // 2. Drive p1 steadily into stationary p2 and verify Mario Party Active Ramming Advantage!
         var bumped = false
-        for _ in 0..<120 {
+        for _ in 0..<180 {
             let p1 = engine.players[0]
             let p2 = engine.players[1]
             let dx = p2.x - p1.x
             let dy = p2.y - p1.y
             let d = max(0.001, hypot(dx, dy))
-            let res = engine.step(dt: 0.02, humanInputs: ["p1": (dx: dx / d, dy: dy / d, wantLaunch: false)])
+            let res = engine.step(dt: 0.02, humanInputs: ["p1": (dx: dx / d, dy: dy / d)])
             if !res.impactPoints.isEmpty {
                 bumped = true
                 break
@@ -97,25 +124,20 @@ final class PartyMinigamesTests: XCTestCase {
         }
         XCTAssertTrue(bumped, "Rolling into a rival must trigger a bumper collision impact")
         XCTAssertTrue(engine.projectiles.isEmpty, "Bumper collision must never spawn projectiles")
-        XCTAssertGreaterThan(hypot(engine.players[1].vx, engine.players[1].vy), 0.55, "Bumped rival must bounce away with strong elastic knockback")
+        let rammerRecoilSpeed = hypot(engine.players[0].vx, engine.players[0].vy)
+        let victimKnockbackSpeed = hypot(engine.players[1].vx, engine.players[1].vy)
+        XCTAssertGreaterThan(victimKnockbackSpeed, 0.40, "Bumped stationary rival must receive strong Mario Party knockback")
+        XCTAssertLessThanOrEqual(victimKnockbackSpeed, SnowballSummitEngine.maxBumpSpeed + 0.05, "Knockback speed must remain readable and bounded")
+        XCTAssertGreaterThan(victimKnockbackSpeed, rammerRecoilSpeed * 1.8, "Active rammer must transfer dominant momentum to stationary rival while staying in control")
         XCTAssertEqual(engine.players[1].lastHitByPlayerId, "p1")
 
-        // Trigger Ram Boost on p1 and confirm speed surge + cooldown (zero projectiles!)
-        let boostStep = engine.step(dt: 0.02, humanInputs: ["p1": (dx: 1.0, dy: 0.0, wantLaunch: true)])
-        XCTAssertTrue(boostStep.launchedOwners.contains("p1"))
-        XCTAssertTrue(engine.projectiles.isEmpty)
-        XCTAssertGreaterThan(engine.players[0].boostCooldown, 1.0)
-
-        // Ensure p2 gets knocked / pushed off the snowy cliff and confirm elimination + KO credit to p1
+        // 3. Push p2 over the rounded icy cliff rim and confirm elimination + KO credit to p1
         var p2Eliminated = !engine.players[1].isAlive
         if !p2Eliminated {
-            for _ in 0..<220 {
+            for _ in 0..<260 {
                 let p2 = engine.players[1]
                 let rad = max(0.001, hypot(p2.x, p2.y))
-                // Push p2 radially outward from center straight off the cliff edge!
-                let outX = p2.x / rad
-                let outY = p2.y / rad
-                let res = engine.step(dt: 0.02, humanInputs: ["p2": (dx: outX, dy: outY, wantLaunch: false)])
+                let res = engine.step(dt: 0.02, humanInputs: ["p2": (dx: p2.x / rad, dy: p2.y / rad)])
                 if res.eliminatedPlayerIds.contains("p2") {
                     p2Eliminated = true
                     break

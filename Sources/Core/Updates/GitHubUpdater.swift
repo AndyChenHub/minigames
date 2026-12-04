@@ -108,31 +108,61 @@ public final class GitHubUpdater: ObservableObject {
         return UIApplication.shared.canOpenURL(url)
     }
 
-    public var canOpenTrollStore: Bool {
-        guard let url = URL(string: "apple-magnifier://") else { return false }
+    public var canOpenAltStoreClassic: Bool {
+        guard let url = URL(string: "altstore-classic://") else { return false }
         return UIApplication.shared.canOpenURL(url)
     }
 
+    private static let queryValueAllowed: CharacterSet = {
+        var set = CharacterSet.alphanumerics
+        set.insert(charactersIn: "-._~")
+        return set
+    }()
+
+    private func encodeQueryValue(_ value: String) -> String? {
+        value.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed)
+    }
+
+    public var sideStoreDirectInstallURL: URL? {
+        guard let ipaURL = latestRelease?.ipaDownloadURL,
+              let encoded = encodeQueryValue(ipaURL.absoluteString) else {
+            return nil
+        }
+        return URL(string: "sidestore://install?url=\(encoded)")
+    }
+
     public var sideStoreAddSourceURL: URL? {
-        guard let encoded = sourceJSONURL.absoluteString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+        guard let encoded = encodeQueryValue(sourceJSONURL.absoluteString) else {
             return nil
         }
         return URL(string: "sidestore://source?url=\(encoded)")
     }
 
+    public var altStoreDirectInstallURL: URL? {
+        guard let ipaURL = latestRelease?.ipaDownloadURL,
+              let encoded = encodeQueryValue(ipaURL.absoluteString) else {
+            return nil
+        }
+        return URL(string: "altstore://install?url=\(encoded)")
+    }
+
     public var altStoreAddSourceURL: URL? {
-        guard let encoded = sourceJSONURL.absoluteString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+        guard let encoded = encodeQueryValue(sourceJSONURL.absoluteString) else {
             return nil
         }
         return URL(string: "altstore://source?url=\(encoded)")
     }
 
-    public var trollStoreDirectInstallURL: URL? {
-        guard let ipaURL = latestRelease?.ipaDownloadURL,
-              let encoded = ipaURL.absoluteString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+    public var altStoreClassicAddSourceURL: URL? {
+        guard let encoded = encodeQueryValue(sourceJSONURL.absoluteString) else {
             return nil
         }
-        return URL(string: "apple-magnifier://install?url=\(encoded)")
+        return URL(string: "altstore-classic://source?url=\(encoded)")
+    }
+
+    /// Exposed for unit testing one-tap URL resolution with a synthetic release payload.
+    internal func setLatestReleaseForTesting(_ info: GitHubUpdateInfo?) {
+        self.latestRelease = info
     }
 
     public func checkForUpdates(silent: Bool = false) async {
@@ -174,33 +204,43 @@ public final class GitHubUpdater: ObservableObject {
         }
     }
 
-    /// Resolves the single best direct update URL automatically based on what installer is present
-    /// on the user's device (TrollStore -> SideStore -> AltStore -> direct GitHub Release .IPA).
+    /// Resolves the single best direct update URL automatically based on what sideloader is installed
+    /// on the user's device (SideStore -> AltStore -> AltStore Classic -> direct GitHub Release .IPA).
+    /// Note: Never probes `apple-magnifier://` because stock iOS pre-installs Apple's Magnifier app,
+    /// which always returns `true` for `canOpenURL` and would erroneously launch Magnifier.
     public func preferredUpdateURL(
-        hasTrollStore: Bool? = nil,
         hasSideStore: Bool? = nil,
-        hasAltStore: Bool? = nil
+        hasAltStore: Bool? = nil,
+        hasAltStoreClassic: Bool? = nil
     ) -> URL {
-        let troll = hasTrollStore ?? canOpenTrollStore
         let side = hasSideStore ?? canOpenSideStore
         let alt = hasAltStore ?? canOpenAltStore
+        let altClassic = hasAltStoreClassic ?? canOpenAltStoreClassic
 
-        if troll, let trollURL = trollStoreDirectInstallURL {
-            return trollURL
-        }
-        if side, let sideURL = sideStoreAddSourceURL {
+        if side, let sideURL = sideStoreDirectInstallURL ?? sideStoreAddSourceURL {
             return sideURL
         }
-        if alt, let altURL = altStoreAddSourceURL {
+        if alt, let altURL = altStoreDirectInstallURL ?? altStoreAddSourceURL {
             return altURL
         }
-        return latestRelease?.ipaDownloadURL ?? repoReleasesURL
+        if altClassic, let altClassicURL = altStoreClassicAddSourceURL {
+            return altClassicURL
+        }
+        return latestRelease?.ipaDownloadURL ?? latestRelease?.releasePageURL ?? repoReleasesURL
     }
 
     /// Triggers a single-tap update with zero menus or manual options.
+    /// Automatically falls back to the direct GitHub `.ipa` / release URL if a store scheme fails to open.
     public func performOneTapUpdate() {
         let targetURL = preferredUpdateURL()
-        openURL(targetURL)
+        let fallbackURL = latestRelease?.ipaDownloadURL ?? latestRelease?.releasePageURL ?? repoReleasesURL
+        UIApplication.shared.open(targetURL, options: [:]) { success in
+            if !success && targetURL != fallbackURL {
+                Task { @MainActor in
+                    UIApplication.shared.open(fallbackURL)
+                }
+            }
+        }
     }
 
     public func openURL(_ url: URL?) {

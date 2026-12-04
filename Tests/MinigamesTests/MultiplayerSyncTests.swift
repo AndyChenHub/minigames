@@ -74,9 +74,9 @@ final class MultiplayerSyncTests: XCTestCase {
         }
     }
 
-    // MARK: - 1. Snowball Bumpers: Bidirectional Movement, Bumper Collisions & Boost Sync
+    // MARK: - 1. Snowball Bumpers: Bidirectional Movement, Momentum & Bumper Collision Sync
 
-    func testSnowballSummitMultiplayerMovementBumpAndBoostSync() async throws {
+    func testSnowballSummitMultiplayerMovementAndBumperSync() async throws {
         let net = LoopbackP2PNetwork()
         defer { net.teardown() }
 
@@ -98,14 +98,6 @@ final class MultiplayerSyncTests: XCTestCase {
             hostVM.phase == .playing && clientVM.phase == .playing
         }
 
-        // CLIENT TRIGGERS RAM BOOST right at start (facing inward toward center!) -> Host & Client sync boost cooldown!
-        clientVM.requestBumpBoost()
-
-        try await waitUntil(timeoutSeconds: 1.5) {
-            let hostSeesClientBoost = (hostVM.engine.players.first(where: { $0.id == "client-luigi" })?.boostCooldown ?? 0) > 0.5
-            let clientSeesOwnBoost = (clientVM.engine.players.first(where: { $0.id == "client-luigi" })?.boostCooldown ?? 0) > 0.5
-            return hostSeesClientBoost && clientSeesOwnBoost
-        }
         XCTAssertTrue(hostVM.engine.projectiles.isEmpty && clientVM.engine.projectiles.isEmpty, "Bumper mode must have zero thrown projectiles")
 
         guard let hostStartOnClient = clientVM.engine.players.first(where: { $0.id == "host-mario" }),
@@ -113,35 +105,36 @@ final class MultiplayerSyncTests: XCTestCase {
             return XCTFail("Missing initial players in Snowball Bumpers roster")
         }
 
-        // Host and Client steer smoothly across the summit plateau!
-        hostVM.setMoveInput(dx: 0.6, dy: 0.6)
-        clientVM.setMoveInput(dx: -0.6, dy: 0.6)
+        // Host and Client steer smoothly across the snowy plateau building Mario Party momentum!
+        hostVM.setMoveInput(dx: 0.65, dy: 0.65)
+        clientVM.setMoveInput(dx: -0.65, dy: 0.65)
 
-        // Wait until both have visibly moved on the OTHER player's device!
+        // Wait until both have visibly built momentum and moved on the OTHER player's device!
         try await waitUntil(timeoutSeconds: 2.5) {
             guard let hostSeenByClient = clientVM.engine.players.first(where: { $0.id == "host-mario" }),
                   let clientSeenByHost = hostVM.engine.players.first(where: { $0.id == "client-luigi" }) else {
                 return false
             }
-            let hostMoved = hypot(hostSeenByClient.x - hostStartOnClient.x, hostSeenByClient.y - hostStartOnClient.y) > 0.14
-            let clientMoved = hypot(clientSeenByHost.x - clientStartOnHost.x, clientSeenByHost.y - clientStartOnHost.y) > 0.14
+            let hostMoved = hypot(hostSeenByClient.x - hostStartOnClient.x, hostSeenByClient.y - hostStartOnClient.y) > 0.12
+            let clientMoved = hypot(clientSeenByHost.x - clientStartOnHost.x, clientSeenByHost.y - clientStartOnHost.y) > 0.12
             return hostMoved && clientMoved
         }
 
         let hostSeenByClient = try XCTUnwrap(clientVM.engine.players.first(where: { $0.id == "host-mario" }))
         let clientSeenByHost = try XCTUnwrap(hostVM.engine.players.first(where: { $0.id == "client-luigi" }))
 
-        // Verify velocity & rollDistance sync cleanly so riding/rolling animations play on remote devices!
-        XCTAssertGreaterThan(hypot(hostSeenByClient.vx, hostSeenByClient.vy), 0.08, "Client must receive Host's velocity")
-        XCTAssertGreaterThan(hypot(clientSeenByHost.vx, clientSeenByHost.vy), 0.08, "Host must receive Client's velocity")
+        // Verify velocity, momentum & rollDistance sync cleanly so riding/rolling animations play on remote devices!
+        XCTAssertGreaterThan(hypot(hostSeenByClient.vx, hostSeenByClient.vy), 0.08, "Client must receive Host's rolling velocity")
+        XCTAssertGreaterThan(hypot(clientSeenByHost.vx, clientSeenByHost.vy), 0.08, "Host must receive Client's rolling velocity")
         XCTAssertGreaterThan(hostSeenByClient.rollDistance, 0.05, "Client must see Host's bumper ball visibly rolling")
+        XCTAssertGreaterThan(hostVM.localMomentumFraction, 0.15, "Momentum gauge must rise as player builds speed")
         XCTAssertTrue(hostVM.engine.projectiles.isEmpty && clientVM.engine.projectiles.isEmpty)
 
         // Verify AI bots stay tightly synchronized between Host and Client (no split-brain bots!)
         for hostBot in hostVM.engine.players where hostBot.isBot {
             let clientBot = try XCTUnwrap(clientVM.engine.players.first(where: { $0.id == hostBot.id }))
             let botDrift = hypot(hostBot.x - clientBot.x, hostBot.y - clientBot.y)
-            XCTAssertLessThan(botDrift, 0.25, "Bot \(hostBot.id) drifted too far between Host and Client: \(botDrift)")
+            XCTAssertLessThan(botDrift, 0.22, "Bot \(hostBot.id) drifted too far between Host and Client: \(botDrift)")
         }
 
         // Verify out-of-order stale snapshots (wrong epoch / seq: 1) are cleanly rejected!

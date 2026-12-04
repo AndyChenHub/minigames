@@ -277,20 +277,21 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(ropeExit.waitForNonExistence(timeout: 6))
         Thread.sleep(forTimeInterval: 0.45)
 
-        // 9. Launch SNOWBALL SUMMIT (Mario Party #4), verify ZERO overlapping HUD, Arena & Throw Dock, and exit!
+        // 9. Launch SNOWBALL BUMPERS (Mario Party #4), verify ZERO overlapping HUD, Arena & Momentum Dock (no Boost!), and exit!
         let snowballSoloBtn = app.buttons["home.snowballSoloButton"]
         scrollUntilHittable(snowballSoloBtn, in: screenBounds)
-        XCTAssertTrue(snowballSoloBtn.waitForExistence(timeout: 6), "Snowball Summit Solo button should exist on Home")
+        XCTAssertTrue(snowballSoloBtn.waitForExistence(timeout: 6), "Snowball Bumpers Solo button should exist on Home")
 
         let snowExit = app.buttons["snowball.exitButton"]
         let snowAlive = app.descendants(matching: .any)["snowball.aliveBadge"].firstMatch
         let snowTimer = app.descendants(matching: .any)["snowball.timerBadge"].firstMatch
         let snowArena = app.descendants(matching: .any)["snowball.arenaCanvas"].firstMatch
-        let snowThrow = app.buttons["snowball.throwButton"]
+        let snowDock = app.descendants(matching: .any)["snowball.statusDock"].firstMatch
 
-        XCTAssertTrue(tapAndWait(snowballSoloBtn, for: snowExit, timeout: 10), "Snowball Summit should open")
+        XCTAssertTrue(tapAndWait(snowballSoloBtn, for: snowExit, timeout: 10), "Snowball Bumpers should open")
         XCTAssertTrue(snowArena.waitForExistence(timeout: 6))
-        XCTAssertTrue(snowThrow.exists)
+        XCTAssertTrue(snowDock.exists, "Snowball Bumpers momentum dock should exist")
+        XCTAssertFalse(app.buttons["snowball.throwButton"].exists, "Boost button must be removed from Snowball Bumpers")
 
         assertNoOverlapsAndInBounds(
             screen: "SnowballSummit",
@@ -299,7 +300,7 @@ final class MinigamesUITests: XCTestCase {
                 ("snowball.aliveBadge", snowAlive),
                 ("snowball.timerBadge", snowTimer),
                 ("snowball.arenaCanvas", snowArena),
-                ("snowball.throwButton", snowThrow)
+                ("snowball.statusDock", snowDock)
             ],
             screenBounds: screenBounds
         )

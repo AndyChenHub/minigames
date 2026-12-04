@@ -25,20 +25,16 @@ public final class SnowballSummitViewModel: ObservableObject {
     private var localStartSeconds: Double = 0.0
     private var localInputX: Double = 0
     private var localInputY: Double = 0
-    private var pendingBoost: Bool = false
 
     // Host-authoritative multiplayer sync state
-    private var localBoostSeq: Int = 0
     private var inputPacketSeq: UInt32 = 0
     private var lastSentInputX: Double = 0
     private var lastSentInputY: Double = 0
     private var lastInputSentAt: Double = 0
 
-    private var remoteInputs: [String: (seq: UInt32, dx: Double, dy: Double, boostSeq: Int)] = [:]
-    private var processedRemoteBoostSeq: [String: Int] = [:]
+    private var remoteInputs: [String: (seq: UInt32, dx: Double, dy: Double)] = [:]
     private var hostSnapshotSeq: UInt32 = 0
     private var lastHostSnapshotAt: Double = 0
-    private var pendingBroadcastBoostOwners: [String] = []
     private var pendingBroadcastImpacts: [(Double, Double, Double)] = []
     private var pendingBroadcastEliminations: [String] = []
 
@@ -62,15 +58,11 @@ public final class SnowballSummitViewModel: ObservableObject {
         engine.players.first(where: { $0.id == localPlayerId })
     }
 
-    public var canBumpBoost: Bool {
-        guard case .playing = phase, let me = localPlayer, me.isAlive else { return false }
-        return me.boostCooldown <= 0.02
-    }
-
-    public var boostChargeFraction: Double {
-        guard let me = localPlayer else { return 1.0 }
-        let cd = SnowballSummitEngine.boostCooldownSeconds
-        return max(0, min(1, 1.0 - (me.boostCooldown / max(0.01, cd))))
+    /// Live rolling kinetic momentum fraction in [0, 1] — higher momentum delivers stronger Mario Party bumper knockbacks!
+    public var localMomentumFraction: Double {
+        guard let me = localPlayer, me.isAlive else { return 0.0 }
+        let speed = hypot(me.vx, me.vy)
+        return max(0.0, min(1.0, speed / max(0.01, SnowballSummitEngine.maxRollSpeed)))
     }
 
     // MARK: - Controls
@@ -81,21 +73,9 @@ public final class SnowballSummitViewModel: ObservableObject {
         if mode == .multiplayerClient, case .playing = phase {
             let delta = hypot(dx - lastSentInputX, dy - lastSentInputY)
             let stopped = (hypot(dx, dy) < 0.05 && hypot(lastSentInputX, lastSentInputY) >= 0.05)
-            if delta >= 0.14 || stopped {
+            if delta >= 0.12 || stopped {
                 sendClientInputToHost(force: true)
             }
-        }
-    }
-
-    public func requestBumpBoost() {
-        guard case .playing = phase else { return }
-        if mode == .multiplayerClient {
-            guard canBumpBoost else { return }
-            localBoostSeq += 1
-            ArcadeFeedback.shared.playSnowballThrow()
-            sendClientInputToHost(force: true)
-        } else {
-            pendingBoost = true
         }
     }
 
@@ -192,17 +172,13 @@ public final class SnowballSummitViewModel: ObservableObject {
         self.koCallouts.removeAll()
         self.localInputX = 0
         self.localInputY = 0
-        self.pendingBoost = false
-        self.localBoostSeq = 0
         self.inputPacketSeq = 0
         self.lastSentInputX = 0
         self.lastSentInputY = 0
         self.lastInputSentAt = 0
         self.remoteInputs.removeAll()
-        self.processedRemoteBoostSeq.removeAll()
         self.hostSnapshotSeq = 0
         self.lastHostSnapshotAt = 0
-        self.pendingBroadcastBoostOwners.removeAll()
         self.pendingBroadcastImpacts.removeAll()
         self.pendingBroadcastEliminations.removeAll()
         self.lastReceivedSnapshotSeq = 0
@@ -291,29 +267,17 @@ public final class SnowballSummitViewModel: ObservableObject {
     }
 
     private func stepAuthoritativeHostOrSolo(dt: Double, now: Double) {
-        let wantBoost = pendingBoost
-        pendingBoost = false
-
-        var humanInputs: [String: (dx: Double, dy: Double, wantLaunch: Bool)] = [
-            localPlayerId: (localInputX, localInputY, wantBoost)
+        var humanInputs: [String: (dx: Double, dy: Double)] = [
+            localPlayerId: (localInputX, localInputY)
         ]
 
         if mode == .multiplayerHost {
             for (playerId, input) in remoteInputs {
-                let lastDone = processedRemoteBoostSeq[playerId] ?? 0
-                let remoteWantsBoost = input.boostSeq > lastDone
-                if remoteWantsBoost {
-                    processedRemoteBoostSeq[playerId] = input.boostSeq
-                }
-                humanInputs[playerId] = (input.dx, input.dy, remoteWantsBoost)
+                humanInputs[playerId] = (input.dx, input.dy)
             }
         }
 
         let stepResult = engine.step(dt: dt, humanInputs: humanInputs)
-
-        if stepResult.launchedOwners.contains(localPlayerId) {
-            ArcadeFeedback.shared.playSnowballThrow()
-        }
 
         if !stepResult.impactPoints.isEmpty {
             ArcadeFeedback.shared.playWoodChop()
@@ -333,12 +297,9 @@ public final class SnowballSummitViewModel: ObservableObject {
         remainingSeconds = max(0, SnowballSummitEngine.matchDurationSeconds - engine.elapsedSeconds)
 
         if mode == .multiplayerHost {
-            pendingBroadcastBoostOwners.append(contentsOf: stepResult.launchedOwners)
             pendingBroadcastImpacts.append(contentsOf: stepResult.impactPoints)
             pendingBroadcastEliminations.append(contentsOf: stepResult.eliminatedPlayerIds)
-            let hasCriticalEvent = !pendingBroadcastBoostOwners.isEmpty
-                || !pendingBroadcastImpacts.isEmpty
-                || !pendingBroadcastEliminations.isEmpty
+            let hasCriticalEvent = !pendingBroadcastImpacts.isEmpty || !pendingBroadcastEliminations.isEmpty
             broadcastAuthoritativeSnapshot(force: hasCriticalEvent)
         }
 
@@ -375,8 +336,8 @@ public final class SnowballSummitViewModel: ObservableObject {
     private func sampleSnowTracks(now: Double) {
         guard (now - lastTrackSampleAt) >= 0.085 else { return }
         lastTrackSampleAt = now
-        for p in engine.players where p.isAlive && hypot(p.vx, p.vy) > 0.14 {
-            snowTracks.append(SnowTrackPoint(x: p.x, y: p.y, radius: p.snowballRadius * 0.50, createdAt: now))
+        for p in engine.players where p.isAlive && hypot(p.vx, p.vy) > 0.12 {
+            snowTracks.append(SnowTrackPoint(x: p.x, y: p.y, radius: p.snowballRadius * 0.48, createdAt: now))
         }
         snowTracks.removeAll { now - $0.createdAt > 1.6 }
         if snowTracks.count > 72 {
@@ -463,7 +424,7 @@ public final class SnowballSummitViewModel: ObservableObject {
             playerId: localPlayerId,
             dx: localInputX,
             dy: localInputY,
-            throwSeq: localBoostSeq
+            throwSeq: 0
         )
         p2pSession.sendToHost(.snowballInput(payload: payload), reliable: true)
     }
@@ -478,11 +439,9 @@ public final class SnowballSummitViewModel: ObservableObject {
         let snapshot = engine.makeWorldSnapshot(
             epoch: currentEpoch,
             seq: hostSnapshotSeq,
-            launchedOwners: pendingBroadcastBoostOwners,
             impacts: pendingBroadcastImpacts,
             eliminatedIds: pendingBroadcastEliminations
         )
-        pendingBroadcastBoostOwners.removeAll()
         pendingBroadcastImpacts.removeAll()
         pendingBroadcastEliminations.removeAll()
 
@@ -500,7 +459,7 @@ public final class SnowballSummitViewModel: ObservableObject {
             }
             let clampedDX = max(-1.0, min(1.0, payload.dx))
             let clampedDY = max(-1.0, min(1.0, payload.dy))
-            self.remoteInputs[senderId] = (payload.seq, clampedDX, clampedDY, payload.throwSeq)
+            self.remoteInputs[senderId] = (payload.seq, clampedDX, clampedDY)
         }
 
         p2pSession.onSnowballWorldSnapshot = { [weak self] snapshot in
@@ -514,9 +473,6 @@ public final class SnowballSummitViewModel: ObservableObject {
             self.engine.applyAuthoritativeSnapshot(snapshot, localPlayerId: self.localPlayerId)
             self.remainingSeconds = max(0, SnowballSummitEngine.matchDurationSeconds - snapshot.elapsedSeconds)
 
-            for ownerId in snapshot.launchedOwners where ownerId != self.localPlayerId {
-                ArcadeFeedback.shared.playSnowballThrow()
-            }
             if !snapshot.recentImpacts.isEmpty {
                 ArcadeFeedback.shared.playWoodChop()
                 for impact in snapshot.recentImpacts {
