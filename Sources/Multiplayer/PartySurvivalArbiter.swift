@@ -37,6 +37,7 @@ public struct PartyMatchStartPayload: Codable, Hashable, Sendable {
     public let epoch: UInt64
     public let seed: UInt64
     public let hostStartUptimeMs: Int64
+    public let leadInMs: Int
     public let roster: [PartyPlayerStanding]
 
     public init(
@@ -44,12 +45,14 @@ public struct PartyMatchStartPayload: Codable, Hashable, Sendable {
         epoch: UInt64,
         seed: UInt64,
         hostStartUptimeMs: Int64,
+        leadInMs: Int = 800,
         roster: [PartyPlayerStanding]
     ) {
         self.gameId = gameId
         self.epoch = epoch
         self.seed = seed
         self.hostStartUptimeMs = hostStartUptimeMs
+        self.leadInMs = leadInMs
         self.roster = roster
     }
 }

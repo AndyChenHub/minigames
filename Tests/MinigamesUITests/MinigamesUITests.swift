@@ -1,9 +1,9 @@
 import XCTest
 
 /// Real iOS Simulator end-to-end UI & non-overlap layout verification suite.
-/// Boots Minigames.app on iPhone Simulator, walks through every screen and all 5 minigames,
-/// tests Mario/Luigi/Peach/Yoshi character selection, mathematically verifies zero overlapping frames
-/// & zero off-screen clipping, and attaches rendered screenshots to the XCTest report.
+/// Boots Minigames.app on iPhone Simulator, verifies clear Create a Room / Join a Room / Play Solo separation,
+/// walks through every screen and all 5 minigames, tests Mario/Luigi/Peach/Yoshi selection,
+/// mathematically verifies zero overlapping frames & zero off-screen clipping, and attaches screenshots.
 final class MinigamesUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -19,7 +19,7 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(window.waitForExistence(timeout: 10), "App main window should appear")
         let screenBounds = window.frame
 
-        // 1. Verify Home Hub Screen + Playable Character Strip (Mario, Luigi, Peach, Yoshi)
+        // 1. Verify Home Hub Screen: Clear Create a Room, Join a Room, Play Solo + Character Strip
         let titleBlock = app.descendants(matching: .any)["home.titleBlock"].firstMatch
         let soundBtn = app.buttons["home.soundButton"]
         let updateBtn = app.buttons["home.updateButton"]
@@ -27,11 +27,13 @@ final class MinigamesUITests: XCTestCase {
         let luigiBtn = app.buttons["character.luigi"]
         let peachBtn = app.buttons["character.peach"]
         let yoshiBtn = app.buttons["character.yoshi"]
-        let soloBtn = app.buttons["home.soloButton"]
-        let multiBtn = app.buttons["home.multiplayerButton"]
+        let createRoomBtn = app.buttons["home.createRoomButton"]
+        let joinRoomBtn = app.buttons["home.joinRoomButton"]
+        let playSoloHeader = app.descendants(matching: .any)["home.playSoloHeader"].firstMatch
 
-        XCTAssertTrue(soloBtn.waitForExistence(timeout: 8), "Solo button should exist on Home")
-        XCTAssertTrue(multiBtn.exists, "Multiplayer button should exist on Home")
+        XCTAssertTrue(createRoomBtn.waitForExistence(timeout: 8), "Create a Room button should exist on Home")
+        XCTAssertTrue(joinRoomBtn.exists, "Join a Room button should exist on Home")
+        XCTAssertTrue(playSoloHeader.exists, "Play Solo section header should exist on Home")
         XCTAssertTrue(marioBtn.exists, "Mario character button should exist")
         XCTAssertTrue(luigiBtn.exists, "Luigi character button should exist")
         XCTAssertTrue(peachBtn.exists, "Peach character button should exist")
@@ -47,8 +49,9 @@ final class MinigamesUITests: XCTestCase {
                 ("character.luigi", luigiBtn),
                 ("character.peach", peachBtn),
                 ("character.yoshi", yoshiBtn),
-                ("home.soloButton", soloBtn),
-                ("home.multiplayerButton", multiBtn)
+                ("home.createRoomButton", createRoomBtn),
+                ("home.joinRoomButton", joinRoomBtn),
+                ("home.playSoloHeader", playSoloHeader)
             ],
             screenBounds: screenBounds
         )
@@ -56,32 +59,7 @@ final class MinigamesUITests: XCTestCase {
         yoshiBtn.tap()
         attachScreenshot(named: "01_HomeScreen")
 
-        // 2. Open Custom Face Studio & verify non-overlap
-        let faceBtn = app.buttons["home.faceStudioButton"]
-        scrollUntilHittable(faceBtn, in: screenBounds)
-        XCTAssertTrue(faceBtn.waitForExistence(timeout: 6), "Face Studio button should exist on Home")
-        faceBtn.tap()
-        let uploadBtn = app.descendants(matching: .any)["faceStudio.uploadButton"].firstMatch
-        let faceDoneBtn = app.buttons["faceStudio.doneButton"]
-        XCTAssertTrue(faceDoneBtn.waitForExistence(timeout: 6), "Face Studio should open")
-        XCTAssertTrue(uploadBtn.waitForExistence(timeout: 6), "Upload Photos button should appear")
-
-        assertNoOverlapsAndInBounds(
-            screen: "FaceStudio",
-            elements: [
-                ("faceStudio.doneButton", faceDoneBtn),
-                ("faceStudio.uploadButton", uploadBtn)
-            ],
-            screenBounds: screenBounds
-        )
-        attachScreenshot(named: "02_FaceStudio")
-        faceDoneBtn.tap()
-        XCTAssertTrue(updateBtn.waitForExistence(timeout: 6))
-
-        // 3. Open GitHub App Updates sheet & verify minimal single-button layout with zero overlap
-        if !updateBtn.isHittable {
-            app.swipeDown()
-        }
+        // 2. Open GitHub App Updates sheet & verify minimal single-button layout with zero overlap
         updateBtn.tap()
         let actionBtn = app.buttons["updater.actionButton"]
         let updaterDoneBtn = app.buttons["updater.doneButton"]
@@ -95,57 +73,81 @@ final class MinigamesUITests: XCTestCase {
             ],
             screenBounds: screenBounds
         )
-        attachScreenshot(named: "03_GitHubUpdater")
+        attachScreenshot(named: "02_GitHubUpdater")
         updaterDoneBtn.tap()
-        XCTAssertTrue(multiBtn.waitForExistence(timeout: 6))
+        XCTAssertTrue(createRoomBtn.waitForExistence(timeout: 6))
 
-        // 4. Open Local Party Lobby & Host a Room (verify 5-game selector & zero overlaps)
-        multiBtn.tap()
-        let hostBtn = app.buttons["lobby.hostRoomButton"]
-        let joinBtn = app.buttons["lobby.joinRoomButton"]
-        let closeLobbyBtn = app.buttons["lobby.closeButton"]
-        XCTAssertTrue(hostBtn.waitForExistence(timeout: 6), "Lobby should open")
-
-        assertNoOverlapsAndInBounds(
-            screen: "LobbyChooseRole",
-            elements: [
-                ("lobby.closeButton", closeLobbyBtn),
-                ("lobby.hostRoomButton", hostBtn),
-                ("lobby.joinRoomButton", joinBtn)
-            ],
-            screenBounds: screenBounds
-        )
-        attachScreenshot(named: "04_LobbyRoleSelect")
-
-        hostBtn.tap()
+        // 3. Open CREATE A ROOM directly & verify 4-letter Room Code + 5-game selector + zero overlaps
+        createRoomBtn.tap()
         dismissSystemPermissionAlertIfPresent()
 
+        let closeLobbyBtn = app.buttons["lobby.closeButton"]
         let roomCodeText = app.staticTexts["lobby.roomCodeText"]
         let leaveRoomBtn = app.buttons["lobby.leaveRoomButton"]
         let startMatchBtn = app.buttons["lobby.startMatchButton"]
         if !roomCodeText.waitForExistence(timeout: 3) {
             dismissSystemPermissionAlertIfPresent()
         }
-        XCTAssertTrue(roomCodeText.waitForExistence(timeout: 6), "Room code should appear when hosting")
+        XCTAssertTrue(roomCodeText.waitForExistence(timeout: 6), "Room code should appear immediately in Create a Room")
         XCTAssertEqual(roomCodeText.label.count, 4, "Room code should be 4 characters")
 
         assertNoOverlapsAndInBounds(
-            screen: "LobbyHosting",
+            screen: "CreateRoomLobbyHeader",
             elements: [
                 ("lobby.closeButton", closeLobbyBtn),
                 ("lobby.roomCodeText", roomCodeText),
-                ("lobby.leaveRoomButton", leaveRoomBtn),
+                ("lobby.leaveRoomButton", leaveRoomBtn)
+            ],
+            screenBounds: screenBounds
+        )
+
+        // Scroll slightly if needed so Start Match button is in frame on compact screens
+        scrollUntilHittable(startMatchBtn, in: screenBounds, maxSwipes: 3)
+        assertNoOverlapsAndInBounds(
+            screen: "CreateRoomLobbyStart",
+            elements: [
+                ("lobby.closeButton", closeLobbyBtn),
                 ("lobby.startMatchButton", startMatchBtn)
             ],
             screenBounds: screenBounds
         )
-        attachScreenshot(named: "05_LobbyHosting")
-        leaveRoomBtn.tap()
+        attachScreenshot(named: "03_CreateRoomLobby")
         closeLobbyBtn.tap()
-        XCTAssertTrue(soloBtn.waitForExistence(timeout: 6))
+        XCTAssertTrue(joinRoomBtn.waitForExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 0.30)
+
+        // 4. Open JOIN A ROOM directly & verify code input + nearby scanner + zero overlaps
+        joinRoomBtn.tap()
+        dismissSystemPermissionAlertIfPresent()
+
+        let codeField = app.textFields["lobby.roomCodeField"]
+        let joinByCodeBtn = app.buttons["lobby.joinByCodeButton"]
+        if !codeField.waitForExistence(timeout: 3) {
+            dismissSystemPermissionAlertIfPresent()
+        }
+        XCTAssertTrue(codeField.waitForExistence(timeout: 6), "Room code field should appear immediately in Join a Room")
+        XCTAssertTrue(joinByCodeBtn.exists, "Join button should exist in Join a Room")
+
+        assertNoOverlapsAndInBounds(
+            screen: "JoinRoomLobby",
+            elements: [
+                ("lobby.closeButton", closeLobbyBtn),
+                ("lobby.roomCodeField", codeField),
+                ("lobby.joinByCodeButton", joinByCodeBtn)
+            ],
+            screenBounds: screenBounds
+        )
+        attachScreenshot(named: "04_JoinRoomLobby")
+        closeLobbyBtn.tap()
+        XCTAssertTrue(createRoomBtn.waitForExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 0.30)
 
         // 5. Launch WANTED! Solo Arcade and assert ZERO overlaps across Poster HUD & Game Arena!
+        let soloBtn = app.buttons["home.soloButton"]
+        scrollUntilHittable(soloBtn, in: screenBounds)
+        XCTAssertTrue(soloBtn.waitForExistence(timeout: 6), "Wanted Solo button should exist under Play Solo")
         soloBtn.tap()
+
         let exitBtn = app.buttons["wanted.exitButton"]
         let levelHeader = app.descendants(matching: .any)["wanted.levelHeader"].firstMatch
         let scorePill = app.descendants(matching: .any)["wanted.scorePill"].firstMatch
@@ -173,7 +175,7 @@ final class MinigamesUITests: XCTestCase {
         )
         XCTAssertGreaterThan(arenaCanvas.frame.height, screenBounds.height * 0.45)
         XCTAssertGreaterThan(arenaCanvas.frame.width, screenBounds.width * 0.65)
-        attachScreenshot(named: "06_WantedGameplay")
+        attachScreenshot(named: "05_WantedGameplay")
 
         arenaCanvas.tap()
         Thread.sleep(forTimeInterval: 0.2)
@@ -184,7 +186,29 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(exitBtn.waitForNonExistence(timeout: 6))
         Thread.sleep(forTimeInterval: 0.35)
 
-        // 6. Launch TIMBER! Minigame #2, verify ZERO overlapping HUD frames, chop left & right, and exit!
+        // 6. Open Custom Face Studio & verify non-overlap
+        let faceBtn = app.buttons["home.faceStudioButton"]
+        scrollUntilHittable(faceBtn, in: screenBounds)
+        XCTAssertTrue(faceBtn.waitForExistence(timeout: 6), "Face Studio button should exist on Home")
+        faceBtn.tap()
+        let uploadBtn = app.descendants(matching: .any)["faceStudio.uploadButton"].firstMatch
+        let faceDoneBtn = app.buttons["faceStudio.doneButton"]
+        XCTAssertTrue(faceDoneBtn.waitForExistence(timeout: 6), "Face Studio should open")
+        XCTAssertTrue(uploadBtn.waitForExistence(timeout: 6), "Upload Photos button should appear")
+
+        assertNoOverlapsAndInBounds(
+            screen: "FaceStudio",
+            elements: [
+                ("faceStudio.doneButton", faceDoneBtn),
+                ("faceStudio.uploadButton", uploadBtn)
+            ],
+            screenBounds: screenBounds
+        )
+        attachScreenshot(named: "06_FaceStudio")
+        faceDoneBtn.tap()
+        Thread.sleep(forTimeInterval: 0.35)
+
+        // 7. Launch TIMBER! Minigame #2, verify ZERO overlapping HUD frames, chop left & right, and exit!
         let timberSoloBtn = app.buttons["home.timberSoloButton"]
         scrollUntilHittable(timberSoloBtn, in: screenBounds)
         XCTAssertTrue(timberSoloBtn.waitForExistence(timeout: 6), "Timber Solo button should exist on Home")
@@ -222,7 +246,7 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(timberExit.waitForNonExistence(timeout: 6))
         Thread.sleep(forTimeInterval: 0.35)
 
-        // 7. Launch HOT ROPE JUMP (Mario Party #3), verify ZERO overlapping HUD & Jump Zone, tap jump & exit!
+        // 8. Launch HOT ROPE JUMP (Mario Party #3), verify ZERO overlapping HUD & Jump Zone, tap jump & exit!
         let hotRopeSoloBtn = app.buttons["home.hotRopeSoloButton"]
         scrollUntilHittable(hotRopeSoloBtn, in: screenBounds)
         XCTAssertTrue(hotRopeSoloBtn.waitForExistence(timeout: 6), "Hot Rope Jump Solo button should exist on Home")
@@ -257,7 +281,7 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(ropeExit.waitForNonExistence(timeout: 6))
         Thread.sleep(forTimeInterval: 0.35)
 
-        // 8. Launch SNOWBALL SUMMIT (Mario Party #4), verify ZERO overlapping HUD, Arena & Throw Dock, and exit!
+        // 9. Launch SNOWBALL SUMMIT (Mario Party #4), verify ZERO overlapping HUD, Arena & Throw Dock, and exit!
         let snowballSoloBtn = app.buttons["home.snowballSoloButton"]
         scrollUntilHittable(snowballSoloBtn, in: screenBounds)
         XCTAssertTrue(snowballSoloBtn.waitForExistence(timeout: 6), "Snowball Summit Solo button should exist on Home")
@@ -294,7 +318,7 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(snowExit.waitForNonExistence(timeout: 6))
         Thread.sleep(forTimeInterval: 0.35)
 
-        // 9. Launch BOOKSQUIRM (Mario Party #5), verify ZERO overlapping HUD, Storybook Canvas & Status Dock, and exit!
+        // 10. Launch BOOKSQUIRM (Mario Party #5), verify ZERO overlapping HUD, Storybook Canvas & Status Dock, and exit!
         let bookSoloBtn = app.buttons["home.booksquirmSoloButton"]
         scrollUntilHittable(bookSoloBtn, in: screenBounds)
         XCTAssertTrue(bookSoloBtn.waitForExistence(timeout: 6), "Booksquirm Solo button should exist on Home")

@@ -16,7 +16,7 @@ final class SwiftUILayoutTests: XCTestCase {
         let appState = AppState()
 
         for (deviceName, size) in viewports {
-            // 1. HomeView
+            // 1. HomeView (Create a Room, Join a Room, Play Solo)
             assertRendersCleanly(
                 HomeView(
                     appState: appState,
@@ -35,12 +35,30 @@ final class SwiftUILayoutTests: XCTestCase {
                 label: "FaceStudioView-\(deviceName)"
             )
 
-            // 3. LobbyView
+            // 3a. LobbyView — Create a Room (Host)
+            appState.lobbyEntryMode = .createRoom
+            appState.p2pSession.configureForLoopbackHost(
+                roomCode: "ABCD",
+                players: [
+                    PlayerProfile(id: appState.p2pSession.localPlayerId, displayName: "MarioHost", character: .mario, isHost: true),
+                    PlayerProfile(id: "guest-1", displayName: "LuigiGuest", character: .luigi, isHost: false)
+                ]
+            )
             assertRendersCleanly(
                 LobbyView(appState: appState, p2p: appState.p2pSession, faceStore: appState.faceStore),
                 size: size,
-                label: "LobbyView-\(deviceName)"
+                label: "LobbyCreateRoom-\(deviceName)"
             )
+            appState.p2pSession.disconnect()
+
+            // 3b. LobbyView — Join a Room (Client browsing)
+            appState.lobbyEntryMode = .joinRoom
+            assertRendersCleanly(
+                LobbyView(appState: appState, p2p: appState.p2pSession, faceStore: appState.faceStore),
+                size: size,
+                label: "LobbyJoinRoom-\(deviceName)"
+            )
+            appState.p2pSession.disconnect()
 
             // 4. UpdateSheetView
             assertRendersCleanly(

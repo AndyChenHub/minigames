@@ -1,5 +1,10 @@
 import SwiftUI
 
+public enum LobbyEntryMode: Equatable, Sendable {
+    case createRoom
+    case joinRoom
+}
+
 /// Root application state connecting FaceStore, P2PMultiplayerSession, GitHubUpdater,
 /// and all registered minigame ViewModels (Wanted!, Timber!, Hot Rope Jump, Snowball Summit, Booksquirm).
 @MainActor
@@ -14,6 +19,7 @@ public final class AppState: ObservableObject {
     public let booksquirmViewModel: BooksquirmViewModel
 
     @Published public var isShowingLobby: Bool = false
+    @Published public var lobbyEntryMode: LobbyEntryMode = .createRoom
     @Published public var activeGame: MinigameID? = nil
     public private(set) var isTransitioningToMatch: Bool = false
 
@@ -74,13 +80,44 @@ public final class AppState: ObservableObject {
         }
 
         session.onReturnToLobby = { [weak self] _ in
-            self?.activeGame = nil
+            guard let self else { return }
+            self.activeGame = nil
+            self.reopenLobbyIfStillConnected()
         }
     }
 
-    public func openLobby(for game: MinigameID) {
-        p2pSession.selectedGame = game
+    // MARK: - Clear 3-Way Entry Points: Create a Room, Join a Room, Play Solo
+
+    public func openCreateRoom(defaultGame: MinigameID? = nil) {
+        if let defaultGame {
+            p2pSession.selectedGame = defaultGame
+        }
+        lobbyEntryMode = .createRoom
+        if p2pSession.role != .host || p2pSession.phase == .idle {
+            p2pSession.hostRoom()
+        }
         isShowingLobby = true
+    }
+
+    public func openJoinRoom() {
+        lobbyEntryMode = .joinRoom
+        if p2pSession.role != .client || p2pSession.phase == .idle {
+            p2pSession.startBrowsing()
+        }
+        isShowingLobby = true
+    }
+
+    public func openActiveRoom() {
+        if p2pSession.role == .host {
+            lobbyEntryMode = .createRoom
+        } else if p2pSession.role == .client {
+            lobbyEntryMode = .joinRoom
+        }
+        isShowingLobby = true
+    }
+
+    public func openLobby(for game: MinigameID) {
+        openCreateRoom(defaultGame: game)
     }
 
     public func launchSoloWanted() {
@@ -140,8 +177,22 @@ public final class AppState: ObservableObject {
     }
 
     public func dismissGame() {
+        let shouldReturnToRoom = (p2pSession.role != .idle && p2pSession.phase == .inLobby)
         activeGame = nil
         isTransitioningToMatch = false
+        if shouldReturnToRoom {
+            reopenLobbyIfStillConnected()
+        }
+    }
+
+    private func reopenLobbyIfStillConnected() {
+        guard p2pSession.role != .idle && p2pSession.phase == .inLobby else { return }
+        lobbyEntryMode = (p2pSession.role == .host) ? .createRoom : .joinRoom
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 360_000_000)
+            guard let self, self.activeGame == nil, self.p2pSession.phase == .inLobby else { return }
+            self.isShowingLobby = true
+        }
     }
 
     private func presentGameSafely(_ game: MinigameID) {

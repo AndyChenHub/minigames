@@ -36,7 +36,11 @@ public final class HotRopeJumpViewModel: ObservableObject {
     private var localStartSeconds: Double = 0.0
     private var bufferedJumpUntil: Double = 0.0
     private var localJumpSeq: Int = 0
-    private var lastTelemetrySentAt: Double = 0.0
+    private var actionPacketSeq: UInt32 = 0
+    private var hostSnapshotSeq: UInt32 = 0
+    private var lastHostSnapshotAt: Double = 0.0
+    private var lastReceivedSnapshotSeq: UInt32 = 0
+    private var lastRemoteJumpSeqById: [String: Int] = [:]
     private var botRng = SplitMix64(seed: 1)
 
     private var simTask: Task<Void, Never>?
@@ -57,7 +61,7 @@ public final class HotRopeJumpViewModel: ObservableObject {
 
     // MARK: - Start Solo (You + 3 Mario Party AI Characters)
 
-    public func startSolo() {
+    public func startSolo(leadInMs: Int = 500) {
         stopAllTasks()
         mode = .soloWithBots
         currentEpoch &+= 1
@@ -84,12 +88,12 @@ public final class HotRopeJumpViewModel: ObservableObject {
             )
         }
 
-        setupMatch(epoch: currentEpoch, seed: seed, roster: roster, localStartMs: MonotonicClock.nowMs() + 500)
+        setupMatch(epoch: currentEpoch, seed: seed, roster: roster, localStartMs: MonotonicClock.nowMs() + Int64(leadInMs))
     }
 
     // MARK: - Start Multiplayer (Host)
 
-    public func startMultiplayerAsHost() {
+    public func startMultiplayerAsHost(leadInMs: Int = 800, seed: UInt64? = nil) {
         stopAllTasks()
         mode = .multiplayerHost
         currentEpoch = UInt64(Date().timeIntervalSince1970 * 1000) ^ UInt64.random(in: 1...UInt64.max)
@@ -97,12 +101,11 @@ public final class HotRopeJumpViewModel: ObservableObject {
         p2pSession.markMatchPhase(true)
         bindMultiplayerCallbacks()
 
-        let seed = UInt64.random(in: 1...UInt64.max)
-        let hostStartMs = MonotonicClock.nowMs() + 650
+        let matchSeed = seed ?? UInt64.random(in: 1...UInt64.max)
+        let hostStartMs = MonotonicClock.nowMs() + Int64(leadInMs)
         var roster: [PartyPlayerStanding] = p2pSession.players.map {
             PartyPlayerStanding(playerId: $0.id, displayName: $0.displayName, character: $0.character, isBot: false)
         }
-        // Fill remaining seats up to 4 with unused Mario/Luigi/Peach/Yoshi AI bots
         let usedChars = Set(roster.map(\.character))
         let unused = PlayableCharacter.allCases.filter { !usedChars.contains($0) }
         for (i, botChar) in unused.enumerated() where roster.count < 4 {
@@ -119,12 +122,13 @@ public final class HotRopeJumpViewModel: ObservableObject {
         let payload = PartyMatchStartPayload(
             gameId: .hotRopeJump,
             epoch: currentEpoch,
-            seed: seed,
+            seed: matchSeed,
             hostStartUptimeMs: hostStartMs,
+            leadInMs: leadInMs,
             roster: roster
         )
         p2pSession.broadcast(.partyMatchStarted(payload: payload), reliable: true)
-        setupMatch(epoch: currentEpoch, seed: seed, roster: roster, localStartMs: hostStartMs)
+        setupMatch(epoch: currentEpoch, seed: matchSeed, roster: roster, localStartMs: hostStartMs)
     }
 
     // MARK: - Attach Multiplayer (Client)
@@ -138,7 +142,10 @@ public final class HotRopeJumpViewModel: ObservableObject {
 
         Task { [weak self] in
             guard let self else { return }
-            let localStartMs = await self.p2pSession.clockSync.toLocalTimeMs(payload.hostStartUptimeMs)
+            let localStartMs = await self.p2pSession.clockSync.safeLocalStartMs(
+                hostStartUptimeMs: payload.hostStartUptimeMs,
+                leadInMs: payload.leadInMs
+            )
             self.setupMatch(epoch: payload.epoch, seed: payload.seed, roster: payload.roster, localStartMs: localStartMs)
         }
     }
@@ -149,6 +156,8 @@ public final class HotRopeJumpViewModel: ObservableObject {
         if mode == .multiplayerHost {
             p2pSession.broadcast(.returnToLobby(epoch: currentEpoch), reliable: true)
             p2pSession.markMatchPhase(false)
+        } else if mode == .multiplayerClient {
+            p2pSession.disconnect()
         }
     }
 
@@ -161,10 +170,26 @@ public final class HotRopeJumpViewModel: ObservableObject {
         if HotRopeJumpEngine.triggerJump(&jumpers[idx], now: elapsedSeconds) {
             localJumpSeq += 1
             ArcadeFeedback.shared.playJump()
-            sendLocalTelemetryIfNeeded(force: true)
+            notifyJumpTriggered()
         } else {
             // 90ms jump buffer so rapid landings never eat a tap!
             bufferedJumpUntil = MonotonicClock.nowSeconds() + 0.09
+        }
+    }
+
+    private func notifyJumpTriggered() {
+        if mode == .multiplayerClient {
+            actionPacketSeq &+= 1
+            let payload = HotRopeJumpActionPayload(
+                epoch: currentEpoch,
+                seq: actionPacketSeq,
+                playerId: localPlayerId,
+                jumpSeq: localJumpSeq,
+                elapsedSeconds: elapsedSeconds
+            )
+            p2pSession.sendToHost(.hotRopeJumpAction(payload: payload), reliable: true)
+        } else if mode == .multiplayerHost {
+            broadcastHostWorldSnapshot(force: true)
         }
     }
 
@@ -183,6 +208,11 @@ public final class HotRopeJumpViewModel: ObservableObject {
         self.ropeSnapshot = engine.ropeState(at: 0)
         self.bufferedJumpUntil = 0
         self.localJumpSeq = 0
+        self.actionPacketSeq = 0
+        self.hostSnapshotSeq = 0
+        self.lastHostSnapshotAt = 0
+        self.lastReceivedSnapshotSeq = 0
+        self.lastRemoteJumpSeqById.removeAll()
         self.localStartSeconds = Double(localStartMs) / 1000.0
         self.phase = .readyLeadIn
 
@@ -213,7 +243,7 @@ public final class HotRopeJumpViewModel: ObservableObject {
             _ = await self.arbiter.startMatch(epoch: epoch, roster: roster)
         }
 
-        let waitMs = max(0, localStartMs - MonotonicClock.nowMs())
+        let waitMs = max(0, min(3_000, localStartMs - MonotonicClock.nowMs()))
         leadInTask?.cancel()
         leadInTask = Task { [weak self] in
             if waitMs > 0 {
@@ -222,6 +252,9 @@ public final class HotRopeJumpViewModel: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             self.phase = .playing
             ArcadeFeedback.shared.playRoundStart()
+            if self.mode == .multiplayerHost {
+                self.broadcastHostWorldSnapshot(force: true)
+            }
             self.startSimLoop()
         }
     }
@@ -248,15 +281,19 @@ public final class HotRopeJumpViewModel: ObservableObject {
                 let rope = self.engine.ropeState(at: elapsed)
                 self.ropeSnapshot = rope
 
-                self.stepAllJumpers(dt: dt, now: now, elapsed: elapsed, rope: rope)
-                self.sendLocalTelemetryIfNeeded(force: false)
+                let hadNotableEvent = self.stepAllJumpers(dt: dt, now: now, elapsed: elapsed, rope: rope)
+                if self.mode == .multiplayerHost {
+                    self.broadcastHostWorldSnapshot(force: hadNotableEvent)
+                }
             }
         }
     }
 
-    private func stepAllJumpers(dt: Double, now: Double, elapsed: Double, rope: RopeSnapshot) {
+    @discardableResult
+    private func stepAllJumpers(dt: Double, now: Double, elapsed: Double, rope: RopeSnapshot) -> Bool {
         let elapsedMs = Int((elapsed * 1000.0).rounded())
         let isAuthoritativeForBots = (mode == .soloWithBots || mode == .multiplayerHost)
+        var hadNotableEvent = false
 
         for i in jumpers.indices {
             HotRopeJumpEngine.stepJumperPhysics(&jumpers[i], dt: dt, now: elapsed)
@@ -267,29 +304,32 @@ public final class HotRopeJumpViewModel: ObservableObject {
                 if HotRopeJumpEngine.triggerJump(&jumpers[i], now: elapsed) {
                     localJumpSeq += 1
                     ArcadeFeedback.shared.playJump()
-                    sendLocalTelemetryIfNeeded(force: true)
+                    notifyJumpTriggered()
+                    hadNotableEvent = true
                 }
             }
 
-            // AI bot jumping behavior
+            // Authoritative AI bot jumping (Host / Solo only; Clients receive live bot jumps via HotRopeWorldSnapshot!)
             if jumpers[i].isBot && jumpers[i].isAlive && isAuthoritativeForBots {
-                // Jump right as the fiery rope swings past angle ~2.35 rad down toward the ground
                 if rope.angleRadians >= 2.25 && rope.angleRadians <= 2.68 && jumpers[i].height <= 0.005 {
                     let overSkill = max(0, rope.completedSwings - jumpers[i].botSkillSwings)
                     let failChance = overSkill > 0 ? min(0.45, 0.08 + Double(overSkill) * 0.07) : 0.015
                     if !botRng.nextBool(probability: failChance) {
-                        _ = HotRopeJumpEngine.triggerJump(&jumpers[i], now: elapsed)
+                        if HotRopeJumpEngine.triggerJump(&jumpers[i], now: elapsed) {
+                            hadNotableEvent = true
+                        }
                     }
                 }
             }
 
-            // Check rope collision for locally-simulated jumpers (local player + host bots)
-            let locallySimulated = (jumpers[i].id == localPlayerId) || (jumpers[i].isBot && isAuthoritativeForBots)
-            if locallySimulated && jumpers[i].isAlive {
+            // Check rope collision for locally-authoritative jumpers (local human + Host's AI bots)
+            let locallyAuthoritative = (jumpers[i].id == localPlayerId) || (jumpers[i].isBot && isAuthoritativeForBots)
+            if locallyAuthoritative && jumpers[i].isAlive {
                 if HotRopeJumpEngine.isSinged(jumper: jumpers[i], rope: rope) {
                     jumpers[i].isAlive = false
                     jumpers[i].survivedMs = elapsedMs
                     jumpers[i].singedAtSeconds = elapsed
+                    hadNotableEvent = true
 
                     if jumpers[i].id == localPlayerId {
                         shakeTrigger += 1
@@ -304,8 +344,16 @@ public final class HotRopeJumpViewModel: ObservableObject {
                         ArcadeFeedback.shared.playTick()
                     }
                 }
+            } else if mode == .multiplayerHost && !jumpers[i].isBot && jumpers[i].isAlive {
+                // Keep remote human players' cleared swings fresh on Host while alive
+                if rope.completedSwings > jumpers[i].lastClearedSwing && rope.completedSwings > 0 {
+                    jumpers[i].lastClearedSwing = rope.completedSwings
+                    jumpers[i].jumpsCleared = rope.completedSwings
+                    jumpers[i].survivedMs = elapsedMs
+                }
             }
         }
+        return hadNotableEvent
     }
 
     private func reportElimination(playerId: String, survivedMs: Int, jumps: Int) {
@@ -319,8 +367,6 @@ public final class HotRopeJumpViewModel: ObservableObject {
             return
         }
 
-        // In Solo mode let the player keep chasing their endless high score even after all 3 bots are out;
-        // once the human is eliminated, finish immediately!
         let finishWhenOneLeft = (mode == .multiplayerHost)
         let epochCopy = currentEpoch
         Task { [weak self] in
@@ -334,7 +380,6 @@ public final class HotRopeJumpViewModel: ObservableObject {
             )
             self.standings = updated
             if self.mode == .soloWithBots && playerId == self.localPlayerId && !didFinish {
-                // Human was eliminated in Solo -> finalize standings right away!
                 for j in self.jumpers where j.isAlive {
                     _ = await self.arbiter.updateScore(
                         epoch: epochCopy,
@@ -375,58 +420,95 @@ public final class HotRopeJumpViewModel: ObservableObject {
         }
     }
 
-    // MARK: - P2P Telemetry Sync
+    // MARK: - Host-Authoritative World Snapshot Sync (Syncs Host, Clients, AND AI Bots!)
 
-    private func sendLocalTelemetryIfNeeded(force: Bool) {
-        guard mode != .soloWithBots else { return }
+    private func broadcastHostWorldSnapshot(force: Bool) {
+        guard mode == .multiplayerHost else { return }
         let now = MonotonicClock.nowSeconds()
-        if !force && (now - lastTelemetrySentAt) < 0.05 { return }
-        lastTelemetrySentAt = now
+        if !force && (now - lastHostSnapshotAt) < 0.040 { return }
+        lastHostSnapshotAt = now
+        hostSnapshotSeq &+= 1
 
-        guard let me = localJumper else { return }
-        let msg = WireMessage.partyTelemetry(
-            telemetry: PartyPlayerTelemetry(
-                epoch: currentEpoch,
-                playerId: localPlayerId,
-                x: me.slotX,
-                y: 0,
-                aux1: me.height,
-                aux2: me.velocityY,
-                score: me.jumpsCleared,
-                isAlive: me.isAlive,
-                triggerActionSeq: localJumpSeq
-            )
+        let snapshot = HotRopeWorldSnapshot(
+            epoch: currentEpoch,
+            seq: hostSnapshotSeq,
+            elapsedSeconds: elapsedSeconds,
+            jumpers: jumpers.map { j in
+                HotRopeJumperSnapshot(
+                    id: j.id,
+                    height: j.height,
+                    velocityY: j.velocityY,
+                    isAlive: j.isAlive,
+                    jumpsCleared: j.jumpsCleared,
+                    survivedMs: j.survivedMs,
+                    singedAtSeconds: j.singedAtSeconds,
+                    lastJumpAtSeconds: j.lastJumpAtSeconds,
+                    lastLandAtSeconds: j.lastLandAtSeconds
+                )
+            }
         )
-        if mode == .multiplayerHost {
-            p2pSession.broadcast(msg, reliable: false)
-        } else {
-            p2pSession.sendToHost(msg, reliable: false)
-        }
+        p2pSession.broadcast(.hotRopeWorldSnapshot(snapshot: snapshot), reliable: true)
     }
 
     private func bindMultiplayerCallbacks() {
-        p2pSession.onPartyTelemetryReceived = { [weak self] telemetry, senderId in
-            guard let self, telemetry.epoch == self.currentEpoch, senderId != self.localPlayerId else { return }
-            if let idx = self.jumpers.firstIndex(where: { $0.id == senderId }) {
-                self.jumpers[idx].height = telemetry.aux1
-                self.jumpers[idx].velocityY = telemetry.aux2
-                let updatedJumps = max(self.jumpers[idx].jumpsCleared, telemetry.score)
-                self.jumpers[idx].jumpsCleared = updatedJumps
-                self.jumpers[idx].isAlive = telemetry.isAlive
-            }
-            if self.mode == .multiplayerHost {
-                // Relay peer telemetry to other peers
-                self.p2pSession.broadcast(.partyTelemetry(telemetry: telemetry), reliable: false)
+        p2pSession.onHotRopeJumpActionReceived = { [weak self] payload, senderId in
+            guard let self,
+                  self.mode == .multiplayerHost,
+                  payload.epoch == self.currentEpoch,
+                  senderId != self.localPlayerId else { return }
+            let lastSeq = self.lastRemoteJumpSeqById[senderId] ?? 0
+            guard payload.jumpSeq > lastSeq else { return }
+            self.lastRemoteJumpSeqById[senderId] = payload.jumpSeq
+
+            if let idx = self.jumpers.firstIndex(where: { $0.id == senderId }), self.jumpers[idx].isAlive {
+                self.jumpers[idx].velocityY = HotRopeJumpEngine.jumpImpulse
+                self.jumpers[idx].height = max(0.006, self.jumpers[idx].height)
+                self.jumpers[idx].lastJumpAtSeconds = self.elapsedSeconds
+                self.broadcastHostWorldSnapshot(force: true)
             }
         }
+
+        p2pSession.onHotRopeWorldSnapshot = { [weak self] snapshot in
+            guard let self,
+                  self.mode == .multiplayerClient,
+                  snapshot.epoch == self.currentEpoch,
+                  snapshot.seq > self.lastReceivedSnapshotSeq else { return }
+            self.lastReceivedSnapshotSeq = snapshot.seq
+
+            // Keep rope clock tightly aligned to Host without visual jitter
+            let nowSec = MonotonicClock.nowSeconds()
+            let localElapsed = max(0.0, nowSec - self.localStartSeconds)
+            if abs(snapshot.elapsedSeconds - localElapsed) > 0.12 {
+                self.localStartSeconds = nowSec - snapshot.elapsedSeconds
+                self.elapsedSeconds = snapshot.elapsedSeconds
+                self.ropeSnapshot = self.engine.ropeState(at: snapshot.elapsedSeconds)
+            }
+
+            // Sync EVERY non-local jumper (Host, other human Clients, AND all AI bots!)
+            for js in snapshot.jumpers where js.id != self.localPlayerId {
+                guard let idx = self.jumpers.firstIndex(where: { $0.id == js.id }) else { continue }
+                self.jumpers[idx].height = js.height
+                self.jumpers[idx].velocityY = js.velocityY
+                self.jumpers[idx].isAlive = js.isAlive
+                self.jumpers[idx].jumpsCleared = max(self.jumpers[idx].jumpsCleared, js.jumpsCleared)
+                self.jumpers[idx].survivedMs = max(self.jumpers[idx].survivedMs, js.survivedMs)
+                self.jumpers[idx].singedAtSeconds = js.singedAtSeconds
+                self.jumpers[idx].lastJumpAtSeconds = js.lastJumpAtSeconds
+                self.jumpers[idx].lastLandAtSeconds = js.lastLandAtSeconds
+            }
+        }
+
         p2pSession.onPartyPlayerEliminated = { [weak self] epoch, playerId, survivedMs, score in
             guard let self, epoch == self.currentEpoch, self.mode == .multiplayerHost else { return }
             if let idx = self.jumpers.firstIndex(where: { $0.id == playerId }) {
                 self.jumpers[idx].isAlive = false
                 self.jumpers[idx].singedAtSeconds = Double(survivedMs) / 1000.0
+                self.jumpers[idx].jumpsCleared = max(self.jumpers[idx].jumpsCleared, score)
             }
+            self.broadcastHostWorldSnapshot(force: true)
             self.reportElimination(playerId: playerId, survivedMs: survivedMs, jumps: score)
         }
+
         p2pSession.onPartyStandingsSync = { [weak self] epoch, synced in
             guard let self, epoch == self.currentEpoch else { return }
             self.standings = synced
@@ -434,6 +516,14 @@ public final class HotRopeJumpViewModel: ObservableObject {
         p2pSession.onPartyMatchFinished = { [weak self] epoch, finalStandings in
             guard let self, epoch == self.currentEpoch else { return }
             self.finishMatch(finalStandings: finalStandings)
+        }
+        p2pSession.onPlayerDisconnectedDuringMatch = { [weak self] playerId in
+            guard let self, self.mode == .multiplayerHost else { return }
+            if let idx = self.jumpers.firstIndex(where: { $0.id == playerId }) {
+                self.jumpers[idx].isAlive = false
+            }
+            self.broadcastHostWorldSnapshot(force: true)
+            self.reportElimination(playerId: playerId, survivedMs: Int(self.elapsedSeconds * 1000), jumps: 0)
         }
         p2pSession.onHostDisconnected = { [weak self] in
             self?.disconnectBanner = "Host left the game."

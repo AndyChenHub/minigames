@@ -64,24 +64,19 @@ public final class P2PMultiplayerSession: ObservableObject {
     @Published public var localDisplayName: String {
         didSet {
             UserDefaults.standard.set(localDisplayName, forKey: "minigames.displayName")
+            syncLocalProfileChangeIfInLobby()
         }
     }
     @Published public var localBadgeEmoji: String {
         didSet {
             UserDefaults.standard.set(localBadgeEmoji, forKey: "minigames.badgeEmoji")
+            syncLocalProfileChangeIfInLobby()
         }
     }
     @Published public var localCharacter: PlayableCharacter {
         didSet {
             UserDefaults.standard.set(localCharacter.rawValue, forKey: "minigames.selectedCharacter")
-            if role == .host && phase == .inLobby {
-                if let idx = players.firstIndex(where: { $0.id == localPlayerId }) {
-                    players[idx].character = localCharacter
-                    broadcastLobbySnapshot()
-                }
-            } else if role == .client && phase == .inLobby {
-                sendToHost(.hello(profile: localProfile), reliable: true)
-            }
+            syncLocalProfileChangeIfInLobby()
         }
     }
 
@@ -99,12 +94,22 @@ public final class P2PMultiplayerSession: ObservableObject {
     public var onTimberMatchFinished: ((UInt64, [TimberPlayerProgress]) -> Void)?
     public var onPartyMatchStarted: ((PartyMatchStartPayload) -> Void)?
     public var onPartyTelemetryReceived: ((PartyPlayerTelemetry, String) -> Void)?
+    public var onSnowballInputReceived: ((SnowballInputPayload, String) -> Void)?
+    public var onSnowballWorldSnapshot: ((SnowballWorldSnapshot) -> Void)?
+    public var onBooksquirmInputReceived: ((BooksquirmInputPayload, String) -> Void)?
+    public var onBooksquirmWorldSnapshot: ((BooksquirmWorldSnapshot) -> Void)?
+    public var onHotRopeJumpActionReceived: ((HotRopeJumpActionPayload, String) -> Void)?
+    public var onHotRopeWorldSnapshot: ((HotRopeWorldSnapshot) -> Void)?
     public var onPartyPlayerEliminated: ((UInt64, String, Int, Int) -> Void)?
     public var onPartyStandingsSync: ((UInt64, [PartyPlayerStanding]) -> Void)?
     public var onPartyMatchFinished: ((UInt64, [PartyPlayerStanding]) -> Void)?
     public var onReturnToLobby: ((UInt64) -> Void)?
     public var onPlayerDisconnectedDuringMatch: ((String) -> Void)?
     public var onHostDisconnected: (() -> Void)?
+
+    /// Optional in-memory transport hook used by end-to-end automated multiplayer tests
+    /// to deliver real JSON-encoded `WireMessage` packets across Host and Client sessions.
+    public var loopbackSendHook: ((_ data: Data, _ toHostOnly: Bool, _ targetPlayerId: String?, _ reliable: Bool) -> Void)?
 
     // MARK: - Clock Synchronizer
 
@@ -128,14 +133,22 @@ public final class P2PMultiplayerSession: ObservableObject {
     private var pingSeq: UInt32 = 0
     private var pendingAutoJoinCode: String?
     private var currentDeckSignature: String = ""
+    private var lastAdvertisedInfo: [String: String]?
 
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
-    public init(faceStore: FaceStore) {
+    public init(
+        faceStore: FaceStore,
+        customPlayerId: String? = nil,
+        customDisplayName: String? = nil,
+        customCharacter: PlayableCharacter? = nil
+    ) {
         self.faceStore = faceStore
 
-        if let savedId = UserDefaults.standard.string(forKey: "minigames.localPlayerId"), !savedId.isEmpty {
+        if let customPlayerId {
+            self.localPlayerId = customPlayerId
+        } else if let savedId = UserDefaults.standard.string(forKey: "minigames.localPlayerId"), !savedId.isEmpty {
             self.localPlayerId = savedId
         } else {
             let newId = UUID().uuidString
@@ -147,13 +160,27 @@ public final class P2PMultiplayerSession: ObservableObject {
             .replacingOccurrences(of: "'s iPhone", with: "")
             .replacingOccurrences(of: "'s iPad", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        self.localDisplayName = UserDefaults.standard.string(forKey: "minigames.displayName")
+        self.localDisplayName = customDisplayName
+            ?? UserDefaults.standard.string(forKey: "minigames.displayName")
             ?? (defaultName.isEmpty ? "Player" : String(defaultName.prefix(16)))
         self.localBadgeEmoji = UserDefaults.standard.string(forKey: "minigames.badgeEmoji") ?? "⚡️"
         let savedCharRaw = UserDefaults.standard.string(forKey: "minigames.selectedCharacter") ?? PlayableCharacter.mario.rawValue
-        self.localCharacter = PlayableCharacter(rawValue: savedCharRaw) ?? .mario
+        self.localCharacter = customCharacter ?? (PlayableCharacter(rawValue: savedCharRaw) ?? .mario)
 
         rebuildLocalPeerIdentity()
+    }
+
+    private func syncLocalProfileChangeIfInLobby() {
+        if role == .host && phase == .inLobby {
+            if let idx = players.firstIndex(where: { $0.id == localPlayerId }) {
+                players[idx].displayName = localDisplayName
+                players[idx].badgeEmoji = localBadgeEmoji
+                players[idx].character = localCharacter
+                broadcastLobbySnapshot()
+            }
+        } else if role == .client && phase == .inLobby {
+            sendToHost(.hello(profile: localProfile), reliable: true)
+        }
     }
 
     public var localProfile: PlayerProfile {
@@ -272,6 +299,7 @@ public final class P2PMultiplayerSession: ObservableObject {
 
         advertiser?.stopAdvertisingPeer()
         advertiser = nil
+        lastAdvertisedInfo = nil
         browser?.stopBrowsingForPeers()
         browser = nil
         mcSession?.disconnect()
@@ -295,19 +323,60 @@ public final class P2PMultiplayerSession: ObservableObject {
         Task { await clockSync.reset() }
     }
 
+    // MARK: - Loopback Test Harness Support
+
+    public func configureForLoopbackHost(roomCode: String = "TEST", players: [PlayerProfile]) {
+        self.role = .host
+        self.phase = .inLobby
+        self.roomCode = roomCode
+        self.players = players
+        self.syncedPlayerIds = Set(players.map(\.id))
+        self.currentDeckSignature = deckSignature(for: faceStore?.activeLocalDeck ?? [])
+    }
+
+    public func configureForLoopbackClient(roomCode: String = "TEST", players: [PlayerProfile]) {
+        self.role = .client
+        self.phase = .inLobby
+        self.roomCode = roomCode
+        self.players = players
+        self.syncedPlayerIds = Set(players.map(\.id))
+    }
+
+    public func receiveLoopbackData(_ data: Data, fromPlayerId: String, receivedAtMs: Int64 = MonotonicClock.nowMs()) {
+        processIncomingData(data, fromPeer: nil, overrideSenderId: fromPlayerId, receivedAtMs: receivedAtMs)
+    }
+
     // MARK: - Outgoing Message Helpers
 
     public func broadcast(_ message: WireMessage, reliable: Bool = true) {
+        if let hook = loopbackSendHook {
+            if let data = try? encoder.encode(message) {
+                hook(data, false, nil, reliable)
+            }
+            return
+        }
         guard let session = mcSession, !session.connectedPeers.isEmpty else { return }
         send(message, to: session.connectedPeers, reliable: reliable)
     }
 
     public func sendToHost(_ message: WireMessage, reliable: Bool = true) {
+        if let hook = loopbackSendHook {
+            if let data = try? encoder.encode(message) {
+                hook(data, true, nil, reliable)
+            }
+            return
+        }
         guard let hostPeer else { return }
         send(message, to: [hostPeer], reliable: reliable)
     }
 
     public func sendToPlayer(_ playerId: String, message: WireMessage, reliable: Bool = true) {
+        if let hook = loopbackSendHook {
+            if let data = try? encoder.encode(message) {
+                hook(data, false, playerId, reliable)
+            }
+            return
+        }
         guard let peer = playerIdToPeer[playerId] else { return }
         send(message, to: [peer], reliable: reliable)
     }
@@ -322,17 +391,30 @@ public final class P2PMultiplayerSession: ObservableObject {
         }
     }
 
+    private func sendReply(_ message: WireMessage, toPeer peer: MCPeerID?, fallbackPlayerId: String?, reliable: Bool) {
+        if let peer {
+            send(message, to: [peer], reliable: reliable)
+        } else if let fallbackPlayerId {
+            sendToPlayer(fallbackPlayerId, message: message, reliable: reliable)
+        }
+    }
+
     // MARK: - Host Snapshot & Advertising
 
     private func startAdvertising() {
         guard role == .host, let proxy = delegateProxy else { return }
-        advertiser?.stopAdvertisingPeer()
         let info: [String: String] = [
             "code": roomCode,
             "host": String(localDisplayName.prefix(16)),
             "game": selectedGame.rawValue,
             "players": "\(players.count)"
         ]
+        // Avoid tearing down and restarting Bonjour advertising when discovery info is unchanged
+        if advertiser != nil && lastAdvertisedInfo == info {
+            return
+        }
+        advertiser?.stopAdvertisingPeer()
+        lastAdvertisedInfo = info
         let adv = MCNearbyServiceAdvertiser(
             peer: localPeerID,
             discoveryInfo: info,
@@ -429,13 +511,30 @@ public final class P2PMultiplayerSession: ObservableObject {
     }
 
     fileprivate func handleIncomingData(_ data: Data, from peer: MCPeerID, receivedAtMs: Int64) {
+        processIncomingData(data, fromPeer: peer, overrideSenderId: nil, receivedAtMs: receivedAtMs)
+    }
+
+    private func processIncomingData(
+        _ data: Data,
+        fromPeer peer: MCPeerID?,
+        overrideSenderId: String?,
+        receivedAtMs: Int64
+    ) {
         guard let message = try? decoder.decode(WireMessage.self, from: data) else { return }
+
+        func resolvedSenderId(fallback: String) -> String {
+            if let overrideSenderId { return overrideSenderId }
+            if let peer, let mapped = peerToPlayerId[peer] { return mapped }
+            return fallback
+        }
 
         switch message {
         case .hello(let profile):
             guard role == .host else { return }
-            peerToPlayerId[peer] = profile.id
-            playerIdToPeer[profile.id] = peer
+            if let peer {
+                peerToPlayerId[peer] = profile.id
+                playerIdToPeer[profile.id] = peer
+            }
             var cleanProfile = profile
             cleanProfile.isHost = false
             if let idx = players.firstIndex(where: { $0.id == profile.id }) {
@@ -466,7 +565,12 @@ public final class P2PMultiplayerSession: ObservableObject {
         case .clockPing(let seq, let clientSendMs):
             guard role == .host else { return }
             let sendNow = MonotonicClock.nowMs()
-            send(.clockPong(seq: seq, clientSendMs: clientSendMs, hostRecvMs: receivedAtMs, hostSendMs: sendNow), to: [peer], reliable: true)
+            sendReply(
+                .clockPong(seq: seq, clientSendMs: clientSendMs, hostRecvMs: receivedAtMs, hostSendMs: sendNow),
+                toPeer: peer,
+                fallbackPlayerId: overrideSenderId,
+                reliable: true
+            )
 
         case .clockPong(_, let clientSendMs, let hostRecvMs, let hostSendMs):
             guard role == .client else { return }
@@ -481,11 +585,11 @@ public final class P2PMultiplayerSession: ObservableObject {
                 self.clockSyncState = updated
             }
 
-        case .requestMissingFaces(_, let hashes):
+        case .requestMissingFaces(let requesterId, let hashes):
             guard role == .host, let faceStore else { return }
             let payloads = faceStore.makeTransferPayloads(for: Set(hashes))
             for payload in payloads {
-                send(.faceAssetChunk(payload: payload), to: [peer], reliable: true)
+                sendReply(.faceAssetChunk(payload: payload), toPeer: peer, fallbackPlayerId: overrideSenderId ?? requesterId, reliable: true)
             }
 
         case .faceAssetChunk(let payload):
@@ -510,7 +614,7 @@ public final class P2PMultiplayerSession: ObservableObject {
 
         case .tapClaim(let claim):
             guard role == .host else { return }
-            let senderId = peerToPlayerId[peer] ?? claim.playerId
+            let senderId = resolvedSenderId(fallback: claim.playerId)
             onTapClaimReceived?(claim, senderId)
 
         case .wrongTapNotice(let epoch, let roundIndex, let playerId, let standings):
@@ -528,7 +632,7 @@ public final class P2PMultiplayerSession: ObservableObject {
 
         case .timberProgress(let update):
             guard role == .host else { return }
-            let senderId = peerToPlayerId[peer] ?? update.playerId
+            let senderId = resolvedSenderId(fallback: update.playerId)
             onTimberProgressReceived?(update, senderId)
 
         case .timberStandingsSync(let epoch, let standings):
@@ -542,11 +646,38 @@ public final class P2PMultiplayerSession: ObservableObject {
             onPartyMatchStarted?(payload)
 
         case .partyTelemetry(let telemetry):
-            let senderId = peerToPlayerId[peer] ?? telemetry.playerId
+            let senderId = resolvedSenderId(fallback: telemetry.playerId)
             onPartyTelemetryReceived?(telemetry, senderId)
 
+        case .snowballInput(let payload):
+            guard role == .host else { return }
+            let senderId = resolvedSenderId(fallback: payload.playerId)
+            onSnowballInputReceived?(payload, senderId)
+
+        case .snowballWorldSnapshot(let snapshot):
+            guard role == .client else { return }
+            onSnowballWorldSnapshot?(snapshot)
+
+        case .booksquirmInput(let payload):
+            guard role == .host else { return }
+            let senderId = resolvedSenderId(fallback: payload.playerId)
+            onBooksquirmInputReceived?(payload, senderId)
+
+        case .booksquirmWorldSnapshot(let snapshot):
+            guard role == .client else { return }
+            onBooksquirmWorldSnapshot?(snapshot)
+
+        case .hotRopeJumpAction(let payload):
+            guard role == .host else { return }
+            let senderId = resolvedSenderId(fallback: payload.playerId)
+            onHotRopeJumpActionReceived?(payload, senderId)
+
+        case .hotRopeWorldSnapshot(let snapshot):
+            guard role == .client else { return }
+            onHotRopeWorldSnapshot?(snapshot)
+
         case .partyPlayerEliminated(let epoch, let playerId, let survivedMs, let score):
-            let senderId = (role == .host) ? (peerToPlayerId[peer] ?? playerId) : playerId
+            let senderId = (role == .host) ? resolvedSenderId(fallback: playerId) : playerId
             onPartyPlayerEliminated?(epoch, senderId, survivedMs, score)
 
         case .partyStandingsSync(let epoch, let standings):

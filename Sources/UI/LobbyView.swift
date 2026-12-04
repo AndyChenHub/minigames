@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Local Peer-to-Peer Multiplayer Lobby (Host or Join nearby friends with zero backend server).
+/// Dedicated Create Room (Host) & Join Room (Client) Multiplayer Lobby.
+/// Enters directly into either Create a Room or Join a Room based on `appState.lobbyEntryMode`.
 public struct LobbyView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var p2p: P2PMultiplayerSession
@@ -18,6 +19,16 @@ public struct LobbyView: View {
         self.faceStore = faceStore
     }
 
+    private var navigationHeaderTitle: String {
+        if p2p.role == .host {
+            return "Create a Room"
+        }
+        if p2p.role == .client && (p2p.phase == .inLobby || p2p.phase == .inMatch) {
+            return "Joined Room"
+        }
+        return appState.lobbyEntryMode == .createRoom ? "Create a Room" : "Join a Room"
+    }
+
     public var body: some View {
         NavigationStack {
             ZStack {
@@ -25,13 +36,15 @@ public struct LobbyView: View {
 
                 ScrollView {
                     VStack(spacing: 16) {
-                        if p2p.phase == .idle {
-                            playerIdentityCard
-                        }
+                        playerIdentityCard
 
                         switch p2p.phase {
                         case .idle:
-                            chooseRoleCard
+                            if appState.lobbyEntryMode == .createRoom {
+                                createRoomFallbackCard
+                            } else {
+                                joinNearbyCard
+                            }
                         case .browsing, .connecting:
                             joinNearbyCard
                         case .inLobby, .inMatch:
@@ -54,7 +67,7 @@ public struct LobbyView: View {
                     .padding(18)
                 }
             }
-            .navigationTitle("Local Party Lobby")
+            .navigationTitle(navigationHeaderTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -73,11 +86,24 @@ public struct LobbyView: View {
                     p2p.refreshHostDeckAndSync()
                 }
             }
+            .onAppear {
+                ensureSessionMatchesEntryMode()
+            }
         }
         .preferredColorScheme(.dark)
     }
 
-    // MARK: - Player Identity
+    private func ensureSessionMatchesEntryMode() {
+        guard p2p.phase == .idle else { return }
+        switch appState.lobbyEntryMode {
+        case .createRoom:
+            p2p.hostRoom()
+        case .joinRoom:
+            p2p.startBrowsing()
+        }
+    }
+
+    // MARK: - Player Identity (Live-Editable Name & Character in Both Create & Join)
 
     private var playerIdentityCard: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -95,110 +121,68 @@ public struct LobbyView: View {
                     }
                 } label: {
                     Text(p2p.localBadgeEmoji)
-                        .font(.system(size: 26))
-                        .frame(width: 48, height: 48)
-                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .font(.system(size: 24))
+                        .frame(width: 44, height: 44)
+                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
                 TextField("Your Name", text: $p2p.localDisplayName)
-                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 10)
                     .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .disabled(p2p.phase != .idle)
             }
 
             CharacterPickerStrip(selected: $p2p.localCharacter, title: "CHARACTER")
         }
-        .padding(16)
+        .padding(14)
         .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(ArcadeTheme.cardBorder, lineWidth: 1))
     }
 
-    // MARK: - Choose Host or Join
+    // MARK: - Create Room Fallback (if user closed room and wants to reopen immediately)
 
-    private var chooseRoleCard: some View {
-        VStack(spacing: 12) {
-            Button {
-                ArcadeFeedback.shared.playButtonTap()
-                p2p.hostRoom()
-            } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: "antenna.radiowaves.left.and.right")
-                        .font(.system(size: 24, weight: .black))
-                        .foregroundStyle(.black)
-                        .frame(width: 48, height: 48)
-                        .background(Color.white.opacity(0.35), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Host a Room")
-                            .font(.system(size: 18, weight: .black, design: .rounded))
-                            .foregroundStyle(.black)
-                        Text("Create a 4-letter room & launch any of 5 minigames")
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
-                            .foregroundStyle(.black.opacity(0.75))
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 15, weight: .black))
-                        .foregroundStyle(.black.opacity(0.65))
-                }
-                .padding(16)
-                .background(ArcadeTheme.goldButtonGradient, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    private var createRoomFallbackCard: some View {
+        Button {
+            ArcadeFeedback.shared.playButtonTap()
+            p2p.hostRoom()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "antenna.radiowaves.left.and.right")
+                    .font(.system(size: 20, weight: .black))
+                Text("Start Hosting Room")
+                    .font(.system(size: 17, weight: .black, design: .rounded))
             }
-            .accessibilityIdentifier("lobby.hostRoomButton")
-
-            Button {
-                ArcadeFeedback.shared.playButtonTap()
-                p2p.startBrowsing()
-            } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: "person.2.wave.2.fill")
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(ArcadeTheme.sky)
-                        .frame(width: 48, height: 48)
-                        .background(ArcadeTheme.sky.opacity(0.18), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Join Nearby Room")
-                            .font(.system(size: 18, weight: .black, design: .rounded))
-                            .foregroundStyle(.white)
-                        Text("Direct Wi-Fi / Bluetooth P2P • Ultra-low latency")
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.68))
-                            .multilineTextAlignment(.leading)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.5))
-                }
-                .padding(16)
-                .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 20).stroke(ArcadeTheme.sky.opacity(0.35), lineWidth: 1.5))
-            }
-            .accessibilityIdentifier("lobby.joinRoomButton")
+            .foregroundStyle(.black)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .background(ArcadeTheme.goldButtonGradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
+        .accessibilityIdentifier("lobby.hostRoomButton")
     }
 
-    // MARK: - Join / Browse Nearby
+    // MARK: - Join a Room (Browse Nearby Wi-Fi / Enter 4-Letter Code)
 
     private var joinNearbyCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                HStack(spacing: 8) {
-                    ProgressView().tint(ArcadeTheme.sky)
-                    Text(p2p.statusBanner ?? "Scanning nearby...")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
+            HStack(spacing: 8) {
+                ProgressView().tint(ArcadeTheme.sky)
+                Text(p2p.statusBanner ?? "Scanning nearby Wi-Fi & Bluetooth...")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                Spacer(minLength: 6)
+                Button {
+                    p2p.startBrowsing()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(ArcadeTheme.sky)
+                        .frame(width: 32, height: 32)
+                        .background(ArcadeTheme.sky.opacity(0.16), in: Circle())
                 }
-                Spacer()
-                Button("Back") {
-                    p2p.disconnect()
-                }
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .foregroundStyle(.white.opacity(0.75))
+                .accessibilityIdentifier("lobby.refreshScanButton")
             }
 
             HStack(spacing: 10) {
@@ -210,8 +194,10 @@ public struct LobbyView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 12)
                     .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .accessibilityIdentifier("lobby.roomCodeField")
 
                 Button("Join") {
+                    ArcadeFeedback.shared.playButtonTap()
                     p2p.tryJoinByCode(roomCodeInput)
                 }
                 .font(.system(size: 15, weight: .black, design: .rounded))
@@ -220,6 +206,7 @@ public struct LobbyView: View {
                 .padding(.vertical, 12)
                 .background(ArcadeTheme.sky, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .disabled(roomCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityIdentifier("lobby.joinByCodeButton")
             }
 
             Divider().background(Color.white.opacity(0.15))
@@ -230,13 +217,14 @@ public struct LobbyView: View {
                 .foregroundStyle(.white.opacity(0.55))
 
             if p2p.nearbyRooms.isEmpty {
-                Text("Make sure Wi-Fi & Local Network permission are enabled on both iPhones. Rooms appear automatically within 1–2 seconds.")
+                Text("Ask a friend to tap Create a Room on nearby Wi-Fi or Bluetooth. Their room will appear here automatically within 1–2 seconds.")
                     .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(.white.opacity(0.65))
                     .padding(.vertical, 8)
             } else {
                 ForEach(p2p.nearbyRooms) { room in
                     Button {
+                        ArcadeFeedback.shared.playButtonTap()
                         p2p.joinRoom(room)
                     } label: {
                         HStack {
@@ -268,20 +256,22 @@ public struct LobbyView: View {
         }
         .padding(16)
         .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(ArcadeTheme.cardBorder, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(ArcadeTheme.sky.opacity(0.38), lineWidth: 1.5))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("lobby.joinNearbyCard")
     }
 
-    // MARK: - Active Room Lobby
+    // MARK: - Active Room Lobby (Host or Connected Client)
 
     private var activeLobbyCard: some View {
         VStack(spacing: 14) {
             // Room Code Header
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(p2p.role == .host ? "HOSTING ROOM" : "CONNECTED TO ROOM")
+                    Text(p2p.role == .host ? "HOSTING ROOM • SHARE CODE" : "CONNECTED TO ROOM")
                         .font(.system(size: 11, weight: .black, design: .rounded))
                         .tracking(1.4)
-                        .foregroundStyle(ArcadeTheme.gold)
+                        .foregroundStyle(p2p.role == .host ? ArcadeTheme.gold : ArcadeTheme.mint)
                     Text(p2p.roomCode)
                         .font(.system(size: 32, weight: .black, design: .monospaced))
                         .foregroundStyle(.white)
@@ -290,7 +280,7 @@ public struct LobbyView: View {
 
                 Spacer()
 
-                VStack(alignment: .trailing, spacing: 4) {
+                VStack(alignment: .trailing, spacing: 6) {
                     if p2p.role == .client {
                         HStack(spacing: 5) {
                             Circle()
@@ -305,8 +295,9 @@ public struct LobbyView: View {
                         .background(Color.white.opacity(0.10), in: Capsule())
                     }
 
-                    Button("Leave Room", role: .destructive) {
+                    Button(p2p.role == .host ? "Close Room" : "Leave Room", role: .destructive) {
                         p2p.disconnect()
+                        dismiss()
                     }
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .accessibilityIdentifier("lobby.leaveRoomButton")
@@ -314,7 +305,7 @@ public struct LobbyView: View {
             }
             .padding(14)
             .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20).stroke(ArcadeTheme.gold.opacity(0.4), lineWidth: 1.5))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke((p2p.role == .host ? ArcadeTheme.gold : ArcadeTheme.mint).opacity(0.45), lineWidth: 1.5))
 
             // Players Roster with Playable Character Avatars
             VStack(alignment: .leading, spacing: 10) {
@@ -366,8 +357,8 @@ public struct LobbyView: View {
                                 .foregroundStyle(player.character.primaryColor)
                         }
                         Spacer(minLength: 6)
-                        let isSynced = p2p.syncedPlayerIds.contains(player.id)
-                        Label(isSynced ? "Synced" : "Syncing...", systemImage: isSynced ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
+                        let isSynced = (p2p.selectedGame != .wanted) || p2p.syncedPlayerIds.contains(player.id)
+                        Label(isSynced ? "Ready" : "Syncing...", systemImage: isSynced ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
                             .font(.system(size: 11, weight: .bold, design: .rounded))
                             .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(isSynced ? ArcadeTheme.mint : .orange)
@@ -527,10 +518,10 @@ public struct LobbyView: View {
                     ProgressView().tint(ArcadeTheme.gold)
                     Text("Waiting for host to launch \(def.title)...")
                         .font(.system(size: 14, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(.white.opacity(0.85))
                     Text(clientGameSummary(for: p2p.selectedGame))
                         .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(.white.opacity(0.60))
                         .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)

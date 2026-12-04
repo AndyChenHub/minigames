@@ -144,9 +144,12 @@ public final class WantedViewModel: ObservableObject {
 
     // MARK: - Start Multiplayer (Host)
 
-    public func startMultiplayerAsHost() {
+    private var matchLeadInMs: Int = 800
+
+    public func startMultiplayerAsHost(leadInMs: Int = 800) {
         stopAllTasks()
         mode = .multiplayerHost
+        matchLeadInMs = leadInMs
         matchConfig = p2pSession.matchConfig
         currentEpoch = UInt64(Date().timeIntervalSince1970 * 1000) ^ UInt64.random(in: 1...UInt64.max)
         disconnectBanner = nil
@@ -247,6 +250,8 @@ public final class WantedViewModel: ObservableObject {
         if mode == .multiplayerHost {
             p2pSession.broadcast(.returnToLobby(epoch: currentEpoch), reliable: true)
             p2pSession.markMatchPhase(false)
+        } else if mode == .multiplayerClient {
+            p2pSession.disconnect()
         }
     }
 
@@ -477,9 +482,10 @@ public final class WantedViewModel: ObservableObject {
         let target = deck[rng.nextInt(in: 0...(deck.count - 1))]
         let level = matchConfig.startingLevel + roundIndex
 
-        // Schedule start 650ms in the future so every peer receives packet, displays
+        // Schedule start slightly in the future so every peer receives packet, displays
         // level banner, and launches motion at the EXACT same synchronized millisecond!
-        let hostStartMs = MonotonicClock.nowMs() + 650
+        let leadMs = matchLeadInMs
+        let hostStartMs = MonotonicClock.nowMs() + Int64(leadMs)
 
         let descriptor = RoundDescriptor(
             epoch: currentEpoch,
@@ -490,6 +496,7 @@ public final class WantedViewModel: ObservableObject {
             deckFaceIds: deck.map(\.id),
             targetFaceId: target.id,
             hostStartUptimeMs: hostStartMs,
+            leadInMs: leadMs,
             timeLimitSeconds: matchConfig.roundTimeLimitSeconds
         )
 
@@ -505,7 +512,10 @@ public final class WantedViewModel: ObservableObject {
         guard descriptor.epoch == currentEpoch else { return }
         Task { [weak self] in
             guard let self else { return }
-            let localStartMs = await self.p2pSession.clockSync.toLocalTimeMs(descriptor.hostStartUptimeMs)
+            let localStartMs = await self.p2pSession.clockSync.safeLocalStartMs(
+                hostStartUptimeMs: descriptor.hostStartUptimeMs,
+                leadInMs: descriptor.leadInMs
+            )
             self.applySynchronizedRoundStart(descriptor, localStartMs: localStartMs)
         }
     }
@@ -536,7 +546,7 @@ public final class WantedViewModel: ObservableObject {
         self.roundLocalStartSeconds = Double(localStartMs) / 1000.0
         self.phase = .readyLeadIn(level: descriptor.level, title: newBoard.levelSpec.title)
 
-        let waitMs = max(0, localStartMs - MonotonicClock.nowMs())
+        let waitMs = max(0, min(3_000, localStartMs - MonotonicClock.nowMs()))
         phaseTransitionTask = Task { [weak self] in
             if waitMs > 0 {
                 try? await Task.sleep(nanoseconds: UInt64(waitMs) * 1_000_000)

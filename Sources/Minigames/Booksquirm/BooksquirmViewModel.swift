@@ -28,7 +28,18 @@ public final class BooksquirmViewModel: ObservableObject {
     private var currentEpoch: UInt64 = 0
     private var localInputX: Double = 0
     private var localInputY: Double = 0
-    private var lastTelemetryAt: Double = 0
+
+    // Host-authoritative multiplayer sync state
+    private var inputPacketSeq: UInt32 = 0
+    private var lastSentInputX: Double = 0
+    private var lastSentInputY: Double = 0
+    private var lastInputSentAt: Double = 0
+
+    private var remoteInputs: [String: (seq: UInt32, dx: Double, dy: Double)] = [:]
+    private var hostSnapshotSeq: UInt32 = 0
+    private var lastHostSnapshotAt: Double = 0
+    private var lastReceivedSnapshotSeq: UInt32 = 0
+
     private var lastDustAt: Double = 0
     private var soloFinishScheduled: Bool = false
 
@@ -67,11 +78,18 @@ public final class BooksquirmViewModel: ObservableObject {
     public func setMoveInput(dx: Double, dy: Double) {
         localInputX = dx
         localInputY = dy
+        if mode == .multiplayerClient, case .playing = phase {
+            let delta = hypot(dx - lastSentInputX, dy - lastSentInputY)
+            let stopped = (hypot(dx, dy) < 0.05 && hypot(lastSentInputX, lastSentInputY) >= 0.05)
+            if delta >= 0.14 || stopped {
+                sendClientInputToHost(force: true)
+            }
+        }
     }
 
     // MARK: - Start Solo & Multiplayer
 
-    public func startSolo() {
+    public func startSolo(leadInMs: Int = 500) {
         stopAllTasks()
         mode = .soloWithBots
         currentEpoch &+= 1
@@ -88,10 +106,10 @@ public final class BooksquirmViewModel: ObservableObject {
                 PartyPlayerStanding(playerId: "bot-\(i)-\(botChar.rawValue)", displayName: botChar.displayName, character: botChar, isBot: true)
             )
         }
-        setupMatch(epoch: currentEpoch, seed: seed, roster: roster, localStartMs: MonotonicClock.nowMs() + 500)
+        setupMatch(epoch: currentEpoch, seed: seed, roster: roster, localStartMs: MonotonicClock.nowMs() + Int64(leadInMs))
     }
 
-    public func startMultiplayerAsHost() {
+    public func startMultiplayerAsHost(leadInMs: Int = 800, seed: UInt64? = nil) {
         stopAllTasks()
         mode = .multiplayerHost
         currentEpoch = UInt64(Date().timeIntervalSince1970 * 1000) ^ UInt64.random(in: 1...UInt64.max)
@@ -100,8 +118,8 @@ public final class BooksquirmViewModel: ObservableObject {
         p2pSession.markMatchPhase(true)
         bindMultiplayerCallbacks()
 
-        let seed = UInt64.random(in: 1...UInt64.max)
-        let hostStartMs = MonotonicClock.nowMs() + 650
+        let matchSeed = seed ?? UInt64.random(in: 1...UInt64.max)
+        let hostStartMs = MonotonicClock.nowMs() + Int64(leadInMs)
         var roster = p2pSession.players.map {
             PartyPlayerStanding(playerId: $0.id, displayName: $0.displayName, character: $0.character, isBot: false)
         }
@@ -115,12 +133,13 @@ public final class BooksquirmViewModel: ObservableObject {
         let payload = PartyMatchStartPayload(
             gameId: .booksquirm,
             epoch: currentEpoch,
-            seed: seed,
+            seed: matchSeed,
             hostStartUptimeMs: hostStartMs,
+            leadInMs: leadInMs,
             roster: roster
         )
         p2pSession.broadcast(.partyMatchStarted(payload: payload), reliable: true)
-        setupMatch(epoch: currentEpoch, seed: seed, roster: roster, localStartMs: hostStartMs)
+        setupMatch(epoch: currentEpoch, seed: matchSeed, roster: roster, localStartMs: hostStartMs)
     }
 
     public func attachAsMultiplayerClient(_ payload: PartyMatchStartPayload) {
@@ -133,7 +152,10 @@ public final class BooksquirmViewModel: ObservableObject {
 
         Task { [weak self] in
             guard let self else { return }
-            let localStartMs = await self.p2pSession.clockSync.toLocalTimeMs(payload.hostStartUptimeMs)
+            let localStartMs = await self.p2pSession.clockSync.safeLocalStartMs(
+                hostStartUptimeMs: payload.hostStartUptimeMs,
+                leadInMs: payload.leadInMs
+            )
             self.setupMatch(epoch: payload.epoch, seed: payload.seed, roster: payload.roster, localStartMs: localStartMs)
         }
     }
@@ -144,6 +166,8 @@ public final class BooksquirmViewModel: ObservableObject {
         if mode == .multiplayerHost {
             p2pSession.broadcast(.returnToLobby(epoch: currentEpoch), reliable: true)
             p2pSession.markMatchPhase(false)
+        } else if mode == .multiplayerClient {
+            p2pSession.disconnect()
         }
     }
 
@@ -154,6 +178,14 @@ public final class BooksquirmViewModel: ObservableObject {
         self.standings = roster
         self.localInputX = 0
         self.localInputY = 0
+        self.inputPacketSeq = 0
+        self.lastSentInputX = 0
+        self.lastSentInputY = 0
+        self.lastInputSentAt = 0
+        self.remoteInputs.removeAll()
+        self.hostSnapshotSeq = 0
+        self.lastHostSnapshotAt = 0
+        self.lastReceivedSnapshotSeq = 0
         self.slamFlashOpacity = 0
         self.lastSlamAtMonotonic = -10.0
         self.footstepDust.removeAll()
@@ -171,7 +203,7 @@ public final class BooksquirmViewModel: ObservableObject {
             _ = await self.arbiter.startMatch(epoch: epoch, roster: roster)
         }
 
-        let waitMs = max(0, localStartMs - MonotonicClock.nowMs())
+        let waitMs = max(0, min(3_000, localStartMs - MonotonicClock.nowMs()))
         leadInTask?.cancel()
         leadInTask = Task { [weak self] in
             if waitMs > 0 {
@@ -180,6 +212,9 @@ public final class BooksquirmViewModel: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             self.phase = .playing
             ArcadeFeedback.shared.playRoundStart()
+            if self.mode == .multiplayerHost {
+                self.broadcastAuthoritativeSnapshot(force: true, didSlam: false, eliminatedIds: [], survivedIds: [])
+            }
             self.startSimLoop()
         }
     }
@@ -201,94 +236,110 @@ public final class BooksquirmViewModel: ObservableObject {
                 let dt = min(0.05, max(0.001, now - lastTick))
                 lastTick = now
 
-                let stepResult = self.engine.step(
-                    dt: dt,
-                    humanInputs: [self.localPlayerId: (self.localInputX, self.localInputY)]
-                )
-
                 if self.slamFlashOpacity > 0 {
                     self.slamFlashOpacity = max(0, self.slamFlashOpacity - dt * 2.8)
                 }
 
-                // Spawn crisp cartoon sprinting footstep puffs behind running characters
-                if (now - self.lastDustAt) >= 0.095 {
-                    self.lastDustAt = now
-                    for p in self.engine.players where p.isAlive && hypot(p.vx, p.vy) > 0.16 {
-                        self.footstepDust.append(BookFootstepDust(x: p.x, y: p.y, createdAt: now))
-                    }
-                    self.footstepDust.removeAll { now - $0.createdAt > 0.42 }
+                if self.mode == .multiplayerClient {
+                    self.engine.extrapolateClientVisuals(
+                        dt: dt,
+                        localPlayerId: self.localPlayerId,
+                        localInput: (self.localInputX, self.localInputY)
+                    )
+                    self.sampleFootstepDust(now: now)
+                    self.sendClientInputToHost(force: false)
+                } else {
+                    self.stepAuthoritativeHostOrSolo(dt: dt, now: now)
                 }
-
-                if stepResult.didSlamPage {
-                    self.slamFlashOpacity = 0.55
-                    self.lastSlamAtMonotonic = now
-                    ArcadeFeedback.shared.playPageSlam()
-
-                    if stepResult.survivedPlayerIds.contains(self.localPlayerId) {
-                        ArcadeFeedback.shared.playFound()
-                    }
-                    if stepResult.eliminatedPlayerIds.contains(self.localPlayerId) {
-                        self.shakeTrigger += 1
-                        ArcadeFeedback.shared.playWrong()
-                    }
-
-                    // Update scores for all survivors
-                    let epochCopy = self.currentEpoch
-                    let currentPlayers = self.engine.players
-                    if self.mode != .multiplayerClient {
-                        Task { [weak self] in
-                            guard let self else { return }
-                            for p in currentPlayers where p.isAlive {
-                                _ = await self.arbiter.updateScore(
-                                    epoch: epochCopy,
-                                    playerId: p.id,
-                                    score: p.pagesSurvived,
-                                    survivedMs: p.survivedMs
-                                )
-                            }
-                        }
-                    }
-
-                    for elimId in stepResult.eliminatedPlayerIds {
-                        let p = self.engine.players.first(where: { $0.id == elimId })
-                        self.reportElimination(
-                            playerId: elimId,
-                            survivedMs: p?.survivedMs ?? Int(self.engine.elapsedSeconds * 1000),
-                            pagesSurvived: p?.pagesSurvived ?? 0
-                        )
-                    }
-
-                    // In Solo mode, if the human player got squished while bots are still alive,
-                    // let the dramatic pancake pose show for 0.65s and then wrap cleanly to the podium!
-                    if self.mode == .soloWithBots && stepResult.eliminatedPlayerIds.contains(self.localPlayerId) && !self.soloFinishScheduled {
-                        self.soloFinishScheduled = true
-                        let finishEpoch = self.currentEpoch
-                        Task { [weak self] in
-                            try? await Task.sleep(nanoseconds: 650_000_000)
-                            guard let self, finishEpoch == self.currentEpoch, case .playing = self.phase else { return }
-                            _ = await self.arbiter.finishByTimeout(epoch: finishEpoch)
-                        }
-                    }
-                }
-
-                self.sendLocalTelemetry(force: stepResult.didSlamPage)
             }
         }
     }
 
-    private func reportElimination(playerId: String, survivedMs: Int, pagesSurvived: Int) {
-        if mode == .multiplayerClient {
-            if playerId == localPlayerId {
-                p2pSession.sendToHost(
-                    .partyPlayerEliminated(epoch: currentEpoch, playerId: playerId, survivedMs: survivedMs, score: pagesSurvived),
-                    reliable: true
-                )
+    private func stepAuthoritativeHostOrSolo(dt: Double, now: Double) {
+        let prevPage = engine.currentPage.pageNumber
+        var humanInputs: [String: (dx: Double, dy: Double)] = [
+            localPlayerId: (localInputX, localInputY)
+        ]
+        if mode == .multiplayerHost {
+            for (playerId, input) in remoteInputs {
+                humanInputs[playerId] = (input.dx, input.dy)
             }
-            return
         }
 
+        let stepResult = engine.step(dt: dt, humanInputs: humanInputs)
+        sampleFootstepDust(now: now)
+
+        if stepResult.didSlamPage {
+            slamFlashOpacity = 0.55
+            lastSlamAtMonotonic = now
+            ArcadeFeedback.shared.playPageSlam()
+
+            if stepResult.survivedPlayerIds.contains(localPlayerId) {
+                ArcadeFeedback.shared.playFound()
+            }
+            if stepResult.eliminatedPlayerIds.contains(localPlayerId) {
+                shakeTrigger += 1
+                ArcadeFeedback.shared.playWrong()
+            }
+
+            let epochCopy = currentEpoch
+            let currentPlayers = engine.players
+            Task { [weak self] in
+                guard let self else { return }
+                for p in currentPlayers where p.isAlive {
+                    _ = await self.arbiter.updateScore(
+                        epoch: epochCopy,
+                        playerId: p.id,
+                        score: p.pagesSurvived,
+                        survivedMs: p.survivedMs
+                    )
+                }
+            }
+
+            for elimId in stepResult.eliminatedPlayerIds {
+                let p = engine.players.first(where: { $0.id == elimId })
+                reportElimination(
+                    playerId: elimId,
+                    survivedMs: p?.survivedMs ?? Int(engine.elapsedSeconds * 1000),
+                    pagesSurvived: p?.pagesSurvived ?? 0
+                )
+            }
+
+            if mode == .soloWithBots && stepResult.eliminatedPlayerIds.contains(localPlayerId) && !soloFinishScheduled {
+                soloFinishScheduled = true
+                let finishEpoch = currentEpoch
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 650_000_000)
+                    guard let self, finishEpoch == self.currentEpoch, case .playing = self.phase else { return }
+                    _ = await self.arbiter.finishByTimeout(epoch: finishEpoch)
+                }
+            }
+        }
+
+        if mode == .multiplayerHost {
+            let pageChanged = (engine.currentPage.pageNumber != prevPage)
+            broadcastAuthoritativeSnapshot(
+                force: stepResult.didSlamPage || pageChanged,
+                didSlam: stepResult.didSlamPage,
+                eliminatedIds: stepResult.eliminatedPlayerIds,
+                survivedIds: stepResult.survivedPlayerIds
+            )
+        }
+    }
+
+    private func sampleFootstepDust(now: Double) {
+        guard (now - lastDustAt) >= 0.095 else { return }
+        lastDustAt = now
+        for p in engine.players where p.isAlive && hypot(p.vx, p.vy) > 0.16 {
+            footstepDust.append(BookFootstepDust(x: p.x, y: p.y, createdAt: now))
+        }
+        footstepDust.removeAll { now - $0.createdAt > 0.42 }
+    }
+
+    private func reportElimination(playerId: String, survivedMs: Int, pagesSurvived: Int) {
+        guard mode != .multiplayerClient else { return }
+
         let epochCopy = currentEpoch
-        // In solo mode, allow human to keep breaking Endless Pages records even after all 3 bots are squished!
         let finishWhenOneLeft = (mode == .multiplayerHost)
         Task { [weak self] in
             guard let self else { return }
@@ -332,54 +383,89 @@ public final class BooksquirmViewModel: ObservableObject {
         }
     }
 
-    // MARK: - P2P Sync
+    // MARK: - Host-Authoritative P2P Sync
 
-    private func sendLocalTelemetry(force: Bool) {
-        guard mode != .soloWithBots else { return }
+    private func sendClientInputToHost(force: Bool) {
+        guard mode == .multiplayerClient else { return }
         let now = MonotonicClock.nowSeconds()
-        if !force && (now - lastTelemetryAt) < 0.045 { return }
-        lastTelemetryAt = now
+        if !force && (now - lastInputSentAt) < 0.033 { return }
+        lastInputSentAt = now
+        lastSentInputX = localInputX
+        lastSentInputY = localInputY
+        inputPacketSeq &+= 1
 
-        guard let me = localPlayer else { return }
-        let msg = WireMessage.partyTelemetry(
-            telemetry: PartyPlayerTelemetry(
-                epoch: currentEpoch,
-                playerId: localPlayerId,
-                x: me.x,
-                y: me.y,
-                aux1: me.facingRight ? 1.0 : 0.0,
-                aux2: Double(engine.currentPage.pageNumber),
-                score: me.pagesSurvived,
-                isAlive: me.isAlive,
-                triggerActionSeq: me.pagesSurvived
-            )
+        let payload = BooksquirmInputPayload(
+            epoch: currentEpoch,
+            seq: inputPacketSeq,
+            playerId: localPlayerId,
+            dx: localInputX,
+            dy: localInputY
         )
-        if mode == .multiplayerHost {
-            p2pSession.broadcast(msg, reliable: false)
-        } else {
-            p2pSession.sendToHost(msg, reliable: false)
-        }
+        p2pSession.sendToHost(.booksquirmInput(payload: payload), reliable: true)
+    }
+
+    private func broadcastAuthoritativeSnapshot(
+        force: Bool,
+        didSlam: Bool,
+        eliminatedIds: [String],
+        survivedIds: [String]
+    ) {
+        guard mode == .multiplayerHost else { return }
+        let now = MonotonicClock.nowSeconds()
+        if !force && (now - lastHostSnapshotAt) < 0.033 { return }
+        lastHostSnapshotAt = now
+        hostSnapshotSeq &+= 1
+
+        let snapshot = engine.makeWorldSnapshot(
+            epoch: currentEpoch,
+            seq: hostSnapshotSeq,
+            didSlamThisTick: didSlam,
+            eliminatedIds: eliminatedIds,
+            survivedIds: survivedIds
+        )
+        p2pSession.broadcast(.booksquirmWorldSnapshot(snapshot: snapshot), reliable: true)
     }
 
     private func bindMultiplayerCallbacks() {
-        p2pSession.onPartyTelemetryReceived = { [weak self] telemetry, senderId in
-            guard let self, telemetry.epoch == self.currentEpoch, senderId != self.localPlayerId else { return }
-            self.engine.syncRemotePlayer(
-                playerId: senderId,
-                x: telemetry.x,
-                y: telemetry.y,
-                facingRight: telemetry.aux1 >= 0.5,
-                isAlive: telemetry.isAlive,
-                pagesSurvived: telemetry.score
+        p2pSession.onBooksquirmInputReceived = { [weak self] payload, senderId in
+            guard let self,
+                  self.mode == .multiplayerHost,
+                  payload.epoch == self.currentEpoch,
+                  senderId != self.localPlayerId else { return }
+            if let existing = self.remoteInputs[senderId], payload.seq <= existing.seq {
+                return
+            }
+            self.remoteInputs[senderId] = (
+                payload.seq,
+                max(-1.0, min(1.0, payload.dx)),
+                max(-1.0, min(1.0, payload.dy))
             )
-            if self.mode == .multiplayerHost {
-                self.p2pSession.broadcast(.partyTelemetry(telemetry: telemetry), reliable: false)
+        }
+
+        p2pSession.onBooksquirmWorldSnapshot = { [weak self] snapshot in
+            guard let self,
+                  self.mode == .multiplayerClient,
+                  snapshot.epoch == self.currentEpoch,
+                  snapshot.seq > self.lastReceivedSnapshotSeq else { return }
+            self.lastReceivedSnapshotSeq = snapshot.seq
+            let now = MonotonicClock.nowSeconds()
+
+            self.engine.applyAuthoritativeSnapshot(snapshot, localPlayerId: self.localPlayerId)
+
+            if snapshot.didSlamThisTick {
+                self.slamFlashOpacity = 0.55
+                self.lastSlamAtMonotonic = now
+                ArcadeFeedback.shared.playPageSlam()
+                if snapshot.newlySurvivedIds.contains(self.localPlayerId) {
+                    ArcadeFeedback.shared.playFound()
+                }
+                if snapshot.newlyEliminatedIds.contains(self.localPlayerId) {
+                    self.shakeTrigger += 1
+                    ArcadeFeedback.shared.playWrong()
+                }
             }
         }
-        p2pSession.onPartyPlayerEliminated = { [weak self] epoch, playerId, survivedMs, score in
-            guard let self, epoch == self.currentEpoch, self.mode == .multiplayerHost else { return }
-            self.reportElimination(playerId: playerId, survivedMs: survivedMs, pagesSurvived: score)
-        }
+
         p2pSession.onPartyStandingsSync = { [weak self] epoch, synced in
             guard let self, epoch == self.currentEpoch else { return }
             self.standings = synced
@@ -387,6 +473,11 @@ public final class BooksquirmViewModel: ObservableObject {
         p2pSession.onPartyMatchFinished = { [weak self] epoch, finalStandings in
             guard let self, epoch == self.currentEpoch else { return }
             self.finishMatch(finalStandings: finalStandings)
+        }
+        p2pSession.onPlayerDisconnectedDuringMatch = { [weak self] playerId in
+            guard let self, self.mode == .multiplayerHost else { return }
+            self.remoteInputs.removeValue(forKey: playerId)
+            self.reportElimination(playerId: playerId, survivedMs: Int(self.engine.elapsedSeconds * 1000), pagesSurvived: 0)
         }
         p2pSession.onHostDisconnected = { [weak self] in
             self?.disconnectBanner = "Host left the game."

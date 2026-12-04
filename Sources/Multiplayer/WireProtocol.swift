@@ -22,8 +22,9 @@ public struct RoundDescriptor: Codable, Hashable, Sendable {
     public let deckFaceIds: [String]
     public let targetFaceId: String
     /// Scheduled round start timestamp in the host's monotonic clock (milliseconds).
-    /// Setting this slightly in the future (~180ms) ensures all devices start on the exact same millisecond.
+    /// Setting this slightly in the future (~650ms) ensures all devices start on the exact same millisecond.
     public let hostStartUptimeMs: Int64
+    public let leadInMs: Int
     public let timeLimitSeconds: Double
 
     public init(
@@ -35,6 +36,7 @@ public struct RoundDescriptor: Codable, Hashable, Sendable {
         deckFaceIds: [String],
         targetFaceId: String,
         hostStartUptimeMs: Int64,
+        leadInMs: Int = 650,
         timeLimitSeconds: Double
     ) {
         self.epoch = epoch
@@ -45,6 +47,7 @@ public struct RoundDescriptor: Codable, Hashable, Sendable {
         self.deckFaceIds = deckFaceIds
         self.targetFaceId = targetFaceId
         self.hostStartUptimeMs = hostStartUptimeMs
+        self.leadInMs = leadInMs
         self.timeLimitSeconds = timeLimitSeconds
     }
 }
@@ -163,6 +166,7 @@ public struct TimberMatchStartPayload: Codable, Hashable, Sendable {
     public let config: TimberMatchConfig
     public let treeSeed: UInt64
     public let hostStartUptimeMs: Int64
+    public let leadInMs: Int
     public let standings: [TimberPlayerProgress]
 
     public init(
@@ -170,12 +174,14 @@ public struct TimberMatchStartPayload: Codable, Hashable, Sendable {
         config: TimberMatchConfig,
         treeSeed: UInt64,
         hostStartUptimeMs: Int64,
+        leadInMs: Int = 800,
         standings: [TimberPlayerProgress]
     ) {
         self.epoch = epoch
         self.config = config
         self.treeSeed = treeSeed
         self.hostStartUptimeMs = hostStartUptimeMs
+        self.leadInMs = leadInMs
         self.standings = standings
     }
 }
@@ -208,6 +214,312 @@ public struct TimberProgressPayload: Codable, Hashable, Sendable {
         self.bestStreak = bestStreak
         self.penalties = penalties
         self.finishedElapsedMs = finishedElapsedMs
+    }
+}
+
+// MARK: - Host-Authoritative Action Minigame Payloads (Snowball Summit, Booksquirm, Hot Rope Jump)
+
+public struct SnowballInputPayload: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let seq: UInt32
+    public let playerId: String
+    public let dx: Double
+    public let dy: Double
+    public let throwSeq: Int
+
+    public init(epoch: UInt64, seq: UInt32, playerId: String, dx: Double, dy: Double, throwSeq: Int) {
+        self.epoch = epoch
+        self.seq = seq
+        self.playerId = playerId
+        self.dx = dx
+        self.dy = dy
+        self.throwSeq = throwSeq
+    }
+}
+
+public struct SnowballPlayerSnapshot: Codable, Hashable, Sendable {
+    public let id: String
+    public let x: Double
+    public let y: Double
+    public let vx: Double
+    public let vy: Double
+    public let facingAngle: Double
+    public let snowballRadius: Double
+    public let isAlive: Bool
+    public let knockouts: Int
+    public let survivedMs: Int
+    public let stunRemaining: Double
+    public let fallProgress: Double
+    public let rollDistance: Double
+    public let lastThrowAt: Double
+
+    public init(
+        id: String,
+        x: Double,
+        y: Double,
+        vx: Double,
+        vy: Double,
+        facingAngle: Double,
+        snowballRadius: Double,
+        isAlive: Bool,
+        knockouts: Int,
+        survivedMs: Int,
+        stunRemaining: Double,
+        fallProgress: Double,
+        rollDistance: Double,
+        lastThrowAt: Double
+    ) {
+        self.id = id
+        self.x = x
+        self.y = y
+        self.vx = vx
+        self.vy = vy
+        self.facingAngle = facingAngle
+        self.snowballRadius = snowballRadius
+        self.isAlive = isAlive
+        self.knockouts = knockouts
+        self.survivedMs = survivedMs
+        self.stunRemaining = stunRemaining
+        self.fallProgress = fallProgress
+        self.rollDistance = rollDistance
+        self.lastThrowAt = lastThrowAt
+    }
+}
+
+public struct SnowballProjectileSnapshot: Codable, Hashable, Sendable {
+    public let id: Int
+    public let ownerId: String
+    public let ownerCharacter: PlayableCharacter
+    public let x: Double
+    public let y: Double
+    public let vx: Double
+    public let vy: Double
+    public let radius: Double
+    public let rollDistance: Double
+    public let age: Double
+
+    public init(
+        id: Int,
+        ownerId: String,
+        ownerCharacter: PlayableCharacter,
+        x: Double,
+        y: Double,
+        vx: Double,
+        vy: Double,
+        radius: Double,
+        rollDistance: Double,
+        age: Double
+    ) {
+        self.id = id
+        self.ownerId = ownerId
+        self.ownerCharacter = ownerCharacter
+        self.x = x
+        self.y = y
+        self.vx = vx
+        self.vy = vy
+        self.radius = radius
+        self.rollDistance = rollDistance
+        self.age = age
+    }
+}
+
+public struct SnowballImpactEvent: Codable, Hashable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let radius: Double
+
+    public init(x: Double, y: Double, radius: Double) {
+        self.x = x
+        self.y = y
+        self.radius = radius
+    }
+}
+
+public struct SnowballWorldSnapshot: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let seq: UInt32
+    public let elapsedSeconds: Double
+    public let players: [SnowballPlayerSnapshot]
+    public let projectiles: [SnowballProjectileSnapshot]
+    public let launchedOwners: [String]
+    public let recentImpacts: [SnowballImpactEvent]
+    public let newlyEliminatedIds: [String]
+
+    public init(
+        epoch: UInt64,
+        seq: UInt32,
+        elapsedSeconds: Double,
+        players: [SnowballPlayerSnapshot],
+        projectiles: [SnowballProjectileSnapshot],
+        launchedOwners: [String] = [],
+        recentImpacts: [SnowballImpactEvent] = [],
+        newlyEliminatedIds: [String] = []
+    ) {
+        self.epoch = epoch
+        self.seq = seq
+        self.elapsedSeconds = elapsedSeconds
+        self.players = players
+        self.projectiles = projectiles
+        self.launchedOwners = launchedOwners
+        self.recentImpacts = recentImpacts
+        self.newlyEliminatedIds = newlyEliminatedIds
+    }
+}
+
+public struct BooksquirmInputPayload: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let seq: UInt32
+    public let playerId: String
+    public let dx: Double
+    public let dy: Double
+
+    public init(epoch: UInt64, seq: UInt32, playerId: String, dx: Double, dy: Double) {
+        self.epoch = epoch
+        self.seq = seq
+        self.playerId = playerId
+        self.dx = dx
+        self.dy = dy
+    }
+}
+
+public struct BooksquirmPlayerSnapshot: Codable, Hashable, Sendable {
+    public let id: String
+    public let x: Double
+    public let y: Double
+    public let vx: Double
+    public let vy: Double
+    public let facingRight: Bool
+    public let isAlive: Bool
+    public let isSquished: Bool
+    public let pagesSurvived: Int
+    public let survivedMs: Int
+
+    public init(
+        id: String,
+        x: Double,
+        y: Double,
+        vx: Double,
+        vy: Double,
+        facingRight: Bool,
+        isAlive: Bool,
+        isSquished: Bool,
+        pagesSurvived: Int,
+        survivedMs: Int
+    ) {
+        self.id = id
+        self.x = x
+        self.y = y
+        self.vx = vx
+        self.vy = vy
+        self.facingRight = facingRight
+        self.isAlive = isAlive
+        self.isSquished = isSquished
+        self.pagesSurvived = pagesSurvived
+        self.survivedMs = survivedMs
+    }
+}
+
+public struct BooksquirmWorldSnapshot: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let seq: UInt32
+    public let elapsedSeconds: Double
+    public let pageNumber: Int
+    public let isSlammed: Bool
+    public let flipProgress: Double
+    public let slamHoldRemaining: Double
+    public let didSlamThisTick: Bool
+    public let players: [BooksquirmPlayerSnapshot]
+    public let newlyEliminatedIds: [String]
+    public let newlySurvivedIds: [String]
+
+    public init(
+        epoch: UInt64,
+        seq: UInt32,
+        elapsedSeconds: Double,
+        pageNumber: Int,
+        isSlammed: Bool,
+        flipProgress: Double,
+        slamHoldRemaining: Double,
+        didSlamThisTick: Bool,
+        players: [BooksquirmPlayerSnapshot],
+        newlyEliminatedIds: [String] = [],
+        newlySurvivedIds: [String] = []
+    ) {
+        self.epoch = epoch
+        self.seq = seq
+        self.elapsedSeconds = elapsedSeconds
+        self.pageNumber = pageNumber
+        self.isSlammed = isSlammed
+        self.flipProgress = flipProgress
+        self.slamHoldRemaining = slamHoldRemaining
+        self.didSlamThisTick = didSlamThisTick
+        self.players = players
+        self.newlyEliminatedIds = newlyEliminatedIds
+        self.newlySurvivedIds = newlySurvivedIds
+    }
+}
+
+public struct HotRopeJumpActionPayload: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let seq: UInt32
+    public let playerId: String
+    public let jumpSeq: Int
+    public let elapsedSeconds: Double
+
+    public init(epoch: UInt64, seq: UInt32, playerId: String, jumpSeq: Int, elapsedSeconds: Double) {
+        self.epoch = epoch
+        self.seq = seq
+        self.playerId = playerId
+        self.jumpSeq = jumpSeq
+        self.elapsedSeconds = elapsedSeconds
+    }
+}
+
+public struct HotRopeJumperSnapshot: Codable, Hashable, Sendable {
+    public let id: String
+    public let height: Double
+    public let velocityY: Double
+    public let isAlive: Bool
+    public let jumpsCleared: Int
+    public let survivedMs: Int
+    public let singedAtSeconds: Double?
+    public let lastJumpAtSeconds: Double
+    public let lastLandAtSeconds: Double
+
+    public init(
+        id: String,
+        height: Double,
+        velocityY: Double,
+        isAlive: Bool,
+        jumpsCleared: Int,
+        survivedMs: Int,
+        singedAtSeconds: Double?,
+        lastJumpAtSeconds: Double,
+        lastLandAtSeconds: Double
+    ) {
+        self.id = id
+        self.height = height
+        self.velocityY = velocityY
+        self.isAlive = isAlive
+        self.jumpsCleared = jumpsCleared
+        self.survivedMs = survivedMs
+        self.singedAtSeconds = singedAtSeconds
+        self.lastJumpAtSeconds = lastJumpAtSeconds
+        self.lastLandAtSeconds = lastLandAtSeconds
+    }
+}
+
+public struct HotRopeWorldSnapshot: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let seq: UInt32
+    public let elapsedSeconds: Double
+    public let jumpers: [HotRopeJumperSnapshot]
+
+    public init(epoch: UInt64, seq: UInt32, elapsedSeconds: Double, jumpers: [HotRopeJumperSnapshot]) {
+        self.epoch = epoch
+        self.seq = seq
+        self.elapsedSeconds = elapsedSeconds
+        self.jumpers = jumpers
     }
 }
 
@@ -250,6 +562,12 @@ public enum WireMessage: Codable, Sendable {
     case timberMatchFinished(epoch: UInt64, finalStandings: [TimberPlayerProgress])
     case partyMatchStarted(payload: PartyMatchStartPayload)
     case partyTelemetry(telemetry: PartyPlayerTelemetry)
+    case snowballInput(payload: SnowballInputPayload)
+    case snowballWorldSnapshot(snapshot: SnowballWorldSnapshot)
+    case booksquirmInput(payload: BooksquirmInputPayload)
+    case booksquirmWorldSnapshot(snapshot: BooksquirmWorldSnapshot)
+    case hotRopeJumpAction(payload: HotRopeJumpActionPayload)
+    case hotRopeWorldSnapshot(snapshot: HotRopeWorldSnapshot)
     case partyPlayerEliminated(epoch: UInt64, playerId: String, survivedMs: Int, score: Int)
     case partyStandingsSync(epoch: UInt64, standings: [PartyPlayerStanding])
     case partyMatchFinished(epoch: UInt64, finalStandings: [PartyPlayerStanding])

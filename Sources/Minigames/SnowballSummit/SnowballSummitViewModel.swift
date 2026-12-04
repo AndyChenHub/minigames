@@ -24,8 +24,23 @@ public final class SnowballSummitViewModel: ObservableObject {
     private var localInputX: Double = 0
     private var localInputY: Double = 0
     private var pendingLaunch: Bool = false
-    private var localLaunchSeq: Int = 0
-    private var lastTelemetryAt: Double = 0
+
+    // Host-authoritative multiplayer sync state
+    private var localThrowSeq: Int = 0
+    private var inputPacketSeq: UInt32 = 0
+    private var lastSentInputX: Double = 0
+    private var lastSentInputY: Double = 0
+    private var lastInputSentAt: Double = 0
+
+    private var remoteInputs: [String: (seq: UInt32, dx: Double, dy: Double, throwSeq: Int)] = [:]
+    private var processedRemoteThrowSeq: [String: Int] = [:]
+    private var hostSnapshotSeq: UInt32 = 0
+    private var lastHostSnapshotAt: Double = 0
+    private var pendingBroadcastLaunchedOwners: [String] = []
+    private var pendingBroadcastImpacts: [(Double, Double, Double)] = []
+    private var pendingBroadcastEliminations: [String] = []
+
+    private var lastReceivedSnapshotSeq: UInt32 = 0
     private var lastTrackSampleAt: Double = 0
 
     private var simTask: Task<Void, Never>?
@@ -60,16 +75,30 @@ public final class SnowballSummitViewModel: ObservableObject {
     public func setMoveInput(dx: Double, dy: Double) {
         localInputX = dx
         localInputY = dy
+        if mode == .multiplayerClient, case .playing = phase {
+            let delta = hypot(dx - lastSentInputX, dy - lastSentInputY)
+            let stopped = (hypot(dx, dy) < 0.05 && hypot(lastSentInputX, lastSentInputY) >= 0.05)
+            if delta >= 0.14 || stopped {
+                sendClientInputToHost(force: true)
+            }
+        }
     }
 
     public func requestThrowSnowball() {
         guard case .playing = phase else { return }
-        pendingLaunch = true
+        if mode == .multiplayerClient {
+            guard canThrowSnowball else { return }
+            localThrowSeq += 1
+            ArcadeFeedback.shared.playSnowballThrow()
+            sendClientInputToHost(force: true)
+        } else {
+            pendingLaunch = true
+        }
     }
 
     // MARK: - Start Solo & Multiplayer
 
-    public func startSolo() {
+    public func startSolo(leadInMs: Int = 500) {
         stopAllTasks()
         mode = .soloWithBots
         currentEpoch &+= 1
@@ -85,10 +114,10 @@ public final class SnowballSummitViewModel: ObservableObject {
                 PartyPlayerStanding(playerId: "bot-\(i)-\(botChar.rawValue)", displayName: botChar.displayName, character: botChar, isBot: true)
             )
         }
-        setupMatch(epoch: currentEpoch, seed: seed, roster: roster, localStartMs: MonotonicClock.nowMs() + 500)
+        setupMatch(epoch: currentEpoch, seed: seed, roster: roster, localStartMs: MonotonicClock.nowMs() + Int64(leadInMs))
     }
 
-    public func startMultiplayerAsHost() {
+    public func startMultiplayerAsHost(leadInMs: Int = 800, seed: UInt64? = nil) {
         stopAllTasks()
         mode = .multiplayerHost
         currentEpoch = UInt64(Date().timeIntervalSince1970 * 1000) ^ UInt64.random(in: 1...UInt64.max)
@@ -96,8 +125,8 @@ public final class SnowballSummitViewModel: ObservableObject {
         p2pSession.markMatchPhase(true)
         bindMultiplayerCallbacks()
 
-        let seed = UInt64.random(in: 1...UInt64.max)
-        let hostStartMs = MonotonicClock.nowMs() + 650
+        let matchSeed = seed ?? UInt64.random(in: 1...UInt64.max)
+        let hostStartMs = MonotonicClock.nowMs() + Int64(leadInMs)
         var roster = p2pSession.players.map {
             PartyPlayerStanding(playerId: $0.id, displayName: $0.displayName, character: $0.character, isBot: false)
         }
@@ -111,12 +140,13 @@ public final class SnowballSummitViewModel: ObservableObject {
         let payload = PartyMatchStartPayload(
             gameId: .snowballSummit,
             epoch: currentEpoch,
-            seed: seed,
+            seed: matchSeed,
             hostStartUptimeMs: hostStartMs,
+            leadInMs: leadInMs,
             roster: roster
         )
         p2pSession.broadcast(.partyMatchStarted(payload: payload), reliable: true)
-        setupMatch(epoch: currentEpoch, seed: seed, roster: roster, localStartMs: hostStartMs)
+        setupMatch(epoch: currentEpoch, seed: matchSeed, roster: roster, localStartMs: hostStartMs)
     }
 
     public func attachAsMultiplayerClient(_ payload: PartyMatchStartPayload) {
@@ -128,7 +158,10 @@ public final class SnowballSummitViewModel: ObservableObject {
 
         Task { [weak self] in
             guard let self else { return }
-            let localStartMs = await self.p2pSession.clockSync.toLocalTimeMs(payload.hostStartUptimeMs)
+            let localStartMs = await self.p2pSession.clockSync.safeLocalStartMs(
+                hostStartUptimeMs: payload.hostStartUptimeMs,
+                leadInMs: payload.leadInMs
+            )
             self.setupMatch(epoch: payload.epoch, seed: payload.seed, roster: payload.roster, localStartMs: localStartMs)
         }
     }
@@ -139,6 +172,8 @@ public final class SnowballSummitViewModel: ObservableObject {
         if mode == .multiplayerHost {
             p2pSession.broadcast(.returnToLobby(epoch: currentEpoch), reliable: true)
             p2pSession.markMatchPhase(false)
+        } else if mode == .multiplayerClient {
+            p2pSession.disconnect()
         }
     }
 
@@ -154,7 +189,20 @@ public final class SnowballSummitViewModel: ObservableObject {
         self.localInputX = 0
         self.localInputY = 0
         self.pendingLaunch = false
-        self.localLaunchSeq = 0
+        self.localThrowSeq = 0
+        self.inputPacketSeq = 0
+        self.lastSentInputX = 0
+        self.lastSentInputY = 0
+        self.lastInputSentAt = 0
+        self.remoteInputs.removeAll()
+        self.processedRemoteThrowSeq.removeAll()
+        self.hostSnapshotSeq = 0
+        self.lastHostSnapshotAt = 0
+        self.pendingBroadcastLaunchedOwners.removeAll()
+        self.pendingBroadcastImpacts.removeAll()
+        self.pendingBroadcastEliminations.removeAll()
+        self.lastReceivedSnapshotSeq = 0
+        self.lastTrackSampleAt = 0
         self.localStartSeconds = Double(localStartMs) / 1000.0
         self.phase = .readyLeadIn
 
@@ -170,7 +218,7 @@ public final class SnowballSummitViewModel: ObservableObject {
             _ = await self.arbiter.startMatch(epoch: epoch, roster: roster)
         }
 
-        let waitMs = max(0, localStartMs - MonotonicClock.nowMs())
+        let waitMs = max(0, min(3_000, localStartMs - MonotonicClock.nowMs()))
         leadInTask?.cancel()
         leadInTask = Task { [weak self] in
             if waitMs > 0 {
@@ -179,6 +227,9 @@ public final class SnowballSummitViewModel: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             self.phase = .playing
             ArcadeFeedback.shared.playRoundStart()
+            if self.mode == .multiplayerHost {
+                self.broadcastAuthoritativeSnapshot(force: true)
+            }
             self.startSimLoop()
         }
     }
@@ -200,90 +251,126 @@ public final class SnowballSummitViewModel: ObservableObject {
                 let dt = min(0.05, max(0.001, now - lastTick))
                 lastTick = now
 
-                let wantLaunch = self.pendingLaunch
-                self.pendingLaunch = false
-                let stepResult = self.engine.step(
-                    dt: dt,
-                    humanInputs: [self.localPlayerId: (self.localInputX, self.localInputY, wantLaunch)]
-                )
-
-                if stepResult.launchedOwners.contains(self.localPlayerId) {
-                    self.localLaunchSeq += 1
-                    ArcadeFeedback.shared.playSnowballThrow()
-                    self.sendLocalTelemetry(force: true)
+                if self.mode == .multiplayerClient {
+                    self.stepClientVisuals(dt: dt, now: now)
+                } else {
+                    self.stepAuthoritativeHostOrSolo(dt: dt, now: now)
                 }
-
-                for (ix, iy, ir) in stepResult.impactPoints {
-                    self.snowBursts.append(SnowBurstEffect(x: ix, y: iy, radius: ir, createdAt: now))
-                }
-                self.snowBursts.removeAll { now - $0.createdAt > 0.55 }
-
-                // Leave crisp rolling snow tracks behind moving brawlers
-                if (now - self.lastTrackSampleAt) >= 0.085 {
-                    self.lastTrackSampleAt = now
-                    for p in self.engine.players where p.isAlive && hypot(p.vx, p.vy) > 0.14 {
-                        self.snowTracks.append(SnowTrackPoint(x: p.x, y: p.y, radius: p.snowballRadius * 0.55, createdAt: now))
-                    }
-                    self.snowTracks.removeAll { now - $0.createdAt > 1.6 }
-                    if self.snowTracks.count > 72 {
-                        self.snowTracks.removeFirst(self.snowTracks.count - 72)
-                    }
-                }
-
-                for elimId in stepResult.eliminatedPlayerIds {
-                    if elimId == self.localPlayerId {
-                        self.shakeTrigger += 1
-                        ArcadeFeedback.shared.playWrong()
-                    } else {
-                        ArcadeFeedback.shared.playFound()
-                    }
-                    let playerState = self.engine.players.first(where: { $0.id == elimId })
-                    if let ps = playerState {
-                        self.koCallouts.append(SnowKOCallout(x: ps.x, y: ps.y, text: "\(ps.character.displayName.uppercased()) KO!", createdAt: now))
-                    }
-                    self.reportElimination(
-                        playerId: elimId,
-                        survivedMs: playerState?.survivedMs ?? Int(self.engine.elapsedSeconds * 1000),
-                        koScore: playerState?.knockouts ?? 0
-                    )
-                }
-                self.koCallouts.removeAll { now - $0.createdAt > 1.1 }
-
-                self.remainingSeconds = max(0, SnowballSummitEngine.matchDurationSeconds - self.engine.elapsedSeconds)
-                if self.remainingSeconds <= 0.001 {
-                    if self.mode == .soloWithBots || self.mode == .multiplayerHost {
-                        let epochCopy = self.currentEpoch
-                        Task { [weak self] in
-                            guard let self else { return }
-                            for p in self.engine.players {
-                                _ = await self.arbiter.updateScore(
-                                    epoch: epochCopy,
-                                    playerId: p.id,
-                                    score: p.knockouts,
-                                    survivedMs: p.survivedMs
-                                )
-                            }
-                            _ = await self.arbiter.finishByTimeout(epoch: epochCopy)
-                        }
-                    }
-                    return
-                }
-
-                self.sendLocalTelemetry(force: false)
             }
         }
     }
 
-    private func reportElimination(playerId: String, survivedMs: Int, koScore: Int) {
-        if mode == .multiplayerClient {
-            if playerId == localPlayerId {
-                p2pSession.sendToHost(
-                    .partyPlayerEliminated(epoch: currentEpoch, playerId: playerId, survivedMs: survivedMs, score: koScore),
-                    reliable: true
-                )
+    private func stepAuthoritativeHostOrSolo(dt: Double, now: Double) {
+        let wantLaunch = pendingLaunch
+        pendingLaunch = false
+
+        var humanInputs: [String: (dx: Double, dy: Double, wantLaunch: Bool)] = [
+            localPlayerId: (localInputX, localInputY, wantLaunch)
+        ]
+
+        if mode == .multiplayerHost {
+            for (playerId, input) in remoteInputs {
+                let lastDone = processedRemoteThrowSeq[playerId] ?? 0
+                let remoteWantsThrow = input.throwSeq > lastDone
+                if remoteWantsThrow {
+                    processedRemoteThrowSeq[playerId] = input.throwSeq
+                }
+                humanInputs[playerId] = (input.dx, input.dy, remoteWantsThrow)
             }
-            return
         }
+
+        let stepResult = engine.step(dt: dt, humanInputs: humanInputs)
+
+        if stepResult.launchedOwners.contains(localPlayerId) {
+            ArcadeFeedback.shared.playSnowballThrow()
+        }
+
+        for (ix, iy, ir) in stepResult.impactPoints {
+            snowBursts.append(SnowBurstEffect(x: ix, y: iy, radius: ir, createdAt: now))
+        }
+        snowBursts.removeAll { now - $0.createdAt > 0.55 }
+
+        sampleSnowTracks(now: now)
+
+        for elimId in stepResult.eliminatedPlayerIds {
+            handleEliminationVisualAndArbiter(elimId: elimId, now: now)
+        }
+        koCallouts.removeAll { now - $0.createdAt > 1.1 }
+
+        remainingSeconds = max(0, SnowballSummitEngine.matchDurationSeconds - engine.elapsedSeconds)
+
+        if mode == .multiplayerHost {
+            pendingBroadcastLaunchedOwners.append(contentsOf: stepResult.launchedOwners)
+            pendingBroadcastImpacts.append(contentsOf: stepResult.impactPoints)
+            pendingBroadcastEliminations.append(contentsOf: stepResult.eliminatedPlayerIds)
+            let hasCriticalEvent = !pendingBroadcastLaunchedOwners.isEmpty
+                || !pendingBroadcastImpacts.isEmpty
+                || !pendingBroadcastEliminations.isEmpty
+            broadcastAuthoritativeSnapshot(force: hasCriticalEvent)
+        }
+
+        if remainingSeconds <= 0.001 {
+            let epochCopy = currentEpoch
+            Task { [weak self] in
+                guard let self else { return }
+                for p in self.engine.players {
+                    _ = await self.arbiter.updateScore(
+                        epoch: epochCopy,
+                        playerId: p.id,
+                        score: p.knockouts,
+                        survivedMs: p.survivedMs
+                    )
+                }
+                _ = await self.arbiter.finishByTimeout(epoch: epochCopy)
+            }
+        }
+    }
+
+    private func stepClientVisuals(dt: Double, now: Double) {
+        engine.extrapolateClientVisuals(
+            dt: dt,
+            localPlayerId: localPlayerId,
+            localInput: (localInputX, localInputY)
+        )
+        snowBursts.removeAll { now - $0.createdAt > 0.55 }
+        koCallouts.removeAll { now - $0.createdAt > 1.1 }
+        sampleSnowTracks(now: now)
+        remainingSeconds = max(0, SnowballSummitEngine.matchDurationSeconds - engine.elapsedSeconds)
+        sendClientInputToHost(force: false)
+    }
+
+    private func sampleSnowTracks(now: Double) {
+        guard (now - lastTrackSampleAt) >= 0.085 else { return }
+        lastTrackSampleAt = now
+        for p in engine.players where p.isAlive && hypot(p.vx, p.vy) > 0.14 {
+            snowTracks.append(SnowTrackPoint(x: p.x, y: p.y, radius: p.snowballRadius * 0.55, createdAt: now))
+        }
+        snowTracks.removeAll { now - $0.createdAt > 1.6 }
+        if snowTracks.count > 72 {
+            snowTracks.removeFirst(snowTracks.count - 72)
+        }
+    }
+
+    private func handleEliminationVisualAndArbiter(elimId: String, now: Double) {
+        if elimId == localPlayerId {
+            shakeTrigger += 1
+            ArcadeFeedback.shared.playWrong()
+        } else {
+            ArcadeFeedback.shared.playFound()
+        }
+        let playerState = engine.players.first(where: { $0.id == elimId })
+        if let ps = playerState {
+            koCallouts.append(SnowKOCallout(x: ps.x, y: ps.y, text: "\(ps.character.displayName.uppercased()) KO!", createdAt: now))
+        }
+        reportElimination(
+            playerId: elimId,
+            survivedMs: playerState?.survivedMs ?? Int(engine.elapsedSeconds * 1000),
+            koScore: playerState?.knockouts ?? 0
+        )
+    }
+
+    private func reportElimination(playerId: String, survivedMs: Int, koScore: Int) {
+        guard mode != .multiplayerClient else { return }
 
         let epochCopy = currentEpoch
         Task { [weak self] in
@@ -326,55 +413,93 @@ public final class SnowballSummitViewModel: ObservableObject {
         }
     }
 
-    // MARK: - P2P Sync
+    // MARK: - Host-Authoritative P2P Sync (Reliable Ordered Inputs & 30Hz World Snapshots)
 
-    private func sendLocalTelemetry(force: Bool) {
-        guard mode != .soloWithBots else { return }
+    private func sendClientInputToHost(force: Bool) {
+        guard mode == .multiplayerClient else { return }
         let now = MonotonicClock.nowSeconds()
-        if !force && (now - lastTelemetryAt) < 0.045 { return }
-        lastTelemetryAt = now
+        if !force && (now - lastInputSentAt) < 0.033 { return }
+        lastInputSentAt = now
+        lastSentInputX = localInputX
+        lastSentInputY = localInputY
+        inputPacketSeq &+= 1
 
-        guard let me = localPlayer else { return }
-        let msg = WireMessage.partyTelemetry(
-            telemetry: PartyPlayerTelemetry(
-                epoch: currentEpoch,
-                playerId: localPlayerId,
-                x: me.x,
-                y: me.y,
-                aux1: me.snowballRadius,
-                aux2: me.facingAngle,
-                score: me.knockouts,
-                isAlive: me.isAlive,
-                triggerActionSeq: localLaunchSeq
-            )
+        let payload = SnowballInputPayload(
+            epoch: currentEpoch,
+            seq: inputPacketSeq,
+            playerId: localPlayerId,
+            dx: localInputX,
+            dy: localInputY,
+            throwSeq: localThrowSeq
         )
-        if mode == .multiplayerHost {
-            p2pSession.broadcast(msg, reliable: false)
-        } else {
-            p2pSession.sendToHost(msg, reliable: false)
-        }
+        p2pSession.sendToHost(.snowballInput(payload: payload), reliable: true)
+    }
+
+    private func broadcastAuthoritativeSnapshot(force: Bool) {
+        guard mode == .multiplayerHost else { return }
+        let now = MonotonicClock.nowSeconds()
+        if !force && (now - lastHostSnapshotAt) < 0.033 { return }
+        lastHostSnapshotAt = now
+        hostSnapshotSeq &+= 1
+
+        let snapshot = engine.makeWorldSnapshot(
+            epoch: currentEpoch,
+            seq: hostSnapshotSeq,
+            launchedOwners: pendingBroadcastLaunchedOwners,
+            impacts: pendingBroadcastImpacts,
+            eliminatedIds: pendingBroadcastEliminations
+        )
+        pendingBroadcastLaunchedOwners.removeAll()
+        pendingBroadcastImpacts.removeAll()
+        pendingBroadcastEliminations.removeAll()
+
+        p2pSession.broadcast(.snowballWorldSnapshot(snapshot: snapshot), reliable: true)
     }
 
     private func bindMultiplayerCallbacks() {
-        p2pSession.onPartyTelemetryReceived = { [weak self] telemetry, senderId in
-            guard let self, telemetry.epoch == self.currentEpoch, senderId != self.localPlayerId else { return }
-            self.engine.syncRemotePlayer(
-                playerId: senderId,
-                x: telemetry.x,
-                y: telemetry.y,
-                snowballRadius: telemetry.aux1,
-                facingAngle: telemetry.aux2,
-                isAlive: telemetry.isAlive,
-                actionSeq: telemetry.triggerActionSeq
-            )
-            if self.mode == .multiplayerHost {
-                self.p2pSession.broadcast(.partyTelemetry(telemetry: telemetry), reliable: false)
+        p2pSession.onSnowballInputReceived = { [weak self] payload, senderId in
+            guard let self,
+                  self.mode == .multiplayerHost,
+                  payload.epoch == self.currentEpoch,
+                  senderId != self.localPlayerId else { return }
+            if let existing = self.remoteInputs[senderId], payload.seq <= existing.seq {
+                return
+            }
+            let clampedDX = max(-1.0, min(1.0, payload.dx))
+            let clampedDY = max(-1.0, min(1.0, payload.dy))
+            self.remoteInputs[senderId] = (payload.seq, clampedDX, clampedDY, payload.throwSeq)
+        }
+
+        p2pSession.onSnowballWorldSnapshot = { [weak self] snapshot in
+            guard let self,
+                  self.mode == .multiplayerClient,
+                  snapshot.epoch == self.currentEpoch,
+                  snapshot.seq > self.lastReceivedSnapshotSeq else { return }
+            self.lastReceivedSnapshotSeq = snapshot.seq
+            let now = MonotonicClock.nowSeconds()
+
+            self.engine.applyAuthoritativeSnapshot(snapshot, localPlayerId: self.localPlayerId)
+            self.remainingSeconds = max(0, SnowballSummitEngine.matchDurationSeconds - snapshot.elapsedSeconds)
+
+            for ownerId in snapshot.launchedOwners where ownerId != self.localPlayerId {
+                ArcadeFeedback.shared.playSnowballThrow()
+            }
+            for impact in snapshot.recentImpacts {
+                self.snowBursts.append(SnowBurstEffect(x: impact.x, y: impact.y, radius: impact.radius, createdAt: now))
+            }
+            for elimId in snapshot.newlyEliminatedIds {
+                if elimId == self.localPlayerId {
+                    self.shakeTrigger += 1
+                    ArcadeFeedback.shared.playWrong()
+                } else {
+                    ArcadeFeedback.shared.playFound()
+                }
+                if let ps = self.engine.players.first(where: { $0.id == elimId }) {
+                    self.koCallouts.append(SnowKOCallout(x: ps.x, y: ps.y, text: "\(ps.character.displayName.uppercased()) KO!", createdAt: now))
+                }
             }
         }
-        p2pSession.onPartyPlayerEliminated = { [weak self] epoch, playerId, survivedMs, score in
-            guard let self, epoch == self.currentEpoch, self.mode == .multiplayerHost else { return }
-            self.reportElimination(playerId: playerId, survivedMs: survivedMs, koScore: score)
-        }
+
         p2pSession.onPartyStandingsSync = { [weak self] epoch, synced in
             guard let self, epoch == self.currentEpoch else { return }
             self.standings = synced
@@ -382,6 +507,11 @@ public final class SnowballSummitViewModel: ObservableObject {
         p2pSession.onPartyMatchFinished = { [weak self] epoch, finalStandings in
             guard let self, epoch == self.currentEpoch else { return }
             self.finishMatch(finalStandings: finalStandings)
+        }
+        p2pSession.onPlayerDisconnectedDuringMatch = { [weak self] playerId in
+            guard let self, self.mode == .multiplayerHost else { return }
+            self.remoteInputs.removeValue(forKey: playerId)
+            self.reportElimination(playerId: playerId, survivedMs: Int(self.engine.elapsedSeconds * 1000), koScore: 0)
         }
         p2pSession.onHostDisconnected = { [weak self] in
             self?.disconnectBanner = "Host left the game."

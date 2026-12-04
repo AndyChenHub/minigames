@@ -132,7 +132,7 @@ public final class TimberViewModel: ObservableObject {
 
     // MARK: - Start Multiplayer (Host)
 
-    public func startMultiplayerAsHost() {
+    public func startMultiplayerAsHost(leadInMs: Int = 800, seed: UInt64? = nil) {
         stopAllTasks()
         mode = .multiplayerHost
         matchConfig = p2pSession.timberConfig
@@ -143,8 +143,8 @@ public final class TimberViewModel: ObservableObject {
         p2pSession.markMatchPhase(true)
         bindMultiplayerCallbacks()
 
-        let seed = UInt64.random(in: 1...UInt64.max)
-        let hostStartMs = MonotonicClock.nowMs() + 650
+        let matchSeed = seed ?? UInt64.random(in: 1...UInt64.max)
+        let hostStartMs = MonotonicClock.nowMs() + Int64(leadInMs)
         let roster = p2pSession.players
         let epochCopy = currentEpoch
         let configCopy = matchConfig
@@ -166,8 +166,9 @@ public final class TimberViewModel: ObservableObject {
             let payload = TimberMatchStartPayload(
                 epoch: epochCopy,
                 config: configCopy,
-                treeSeed: seed,
+                treeSeed: matchSeed,
                 hostStartUptimeMs: hostStartMs,
+                leadInMs: leadInMs,
                 standings: initial
             )
             self.p2pSession.broadcast(.timberMatchStarted(payload: payload), reliable: true)
@@ -189,7 +190,10 @@ public final class TimberViewModel: ObservableObject {
 
         Task { [weak self] in
             guard let self else { return }
-            let localStartMs = await self.p2pSession.clockSync.toLocalTimeMs(payload.hostStartUptimeMs)
+            let localStartMs = await self.p2pSession.clockSync.safeLocalStartMs(
+                hostStartUptimeMs: payload.hostStartUptimeMs,
+                leadInMs: payload.leadInMs
+            )
             self.applySynchronizedRaceStart(payload, localStartMs: localStartMs)
         }
     }
@@ -222,6 +226,8 @@ public final class TimberViewModel: ObservableObject {
         if mode == .multiplayerHost {
             p2pSession.broadcast(.returnToLobby(epoch: currentEpoch), reliable: true)
             p2pSession.markMatchPhase(false)
+        } else if mode == .multiplayerClient {
+            p2pSession.disconnect()
         }
     }
 
@@ -328,7 +334,7 @@ public final class TimberViewModel: ObservableObject {
         raceLocalStartSeconds = Double(localStartMs) / 1000.0
         phase = .readyLeadIn
 
-        let waitMs = max(0, localStartMs - MonotonicClock.nowMs())
+        let waitMs = max(0, min(3_000, localStartMs - MonotonicClock.nowMs()))
         leadInTask?.cancel()
         leadInTask = Task { [weak self] in
             if waitMs > 0 {
@@ -393,7 +399,7 @@ public final class TimberViewModel: ObservableObject {
         if mode == .multiplayerHost {
             hostMergeProgress(payload)
         } else {
-            p2pSession.sendToHost(.timberProgress(update: payload), reliable: finishedElapsedMs != nil)
+            p2pSession.sendToHost(.timberProgress(update: payload), reliable: true)
         }
     }
 
@@ -420,7 +426,7 @@ public final class TimberViewModel: ObservableObject {
             if !result.didTriggerFinish {
                 self.p2pSession.broadcast(
                     .timberStandingsSync(epoch: self.currentEpoch, standings: result.standings),
-                    reliable: false
+                    reliable: true
                 )
             }
         }

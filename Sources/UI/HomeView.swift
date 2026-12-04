@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Main Minigames Hub screen with Playable Character Selector (Mario, Luigi, Peach, Yoshi),
-/// GitHub auto-update indicator, Custom Face Studio access, and Solo / P2P Multiplayer launching
-/// for all 5 minigames: Wanted!, Timber!, Hot Rope Jump, Snowball Summit, and Booksquirm.
+/// Main Minigames Hub with crystal-clear 3-way separation:
+/// 1. Create a Room (Host local Wi-Fi party & pick any minigame)
+/// 2. Join a Room (Scan nearby Wi-Fi rooms or enter 4-letter room code)
+/// 3. Play Solo (Instant solo arcade & CPU matches across all 5 minigames)
 public struct HomeView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var faceStore: FaceStore
@@ -38,7 +39,17 @@ public struct HomeView: View {
                             updateAvailableBanner(version: latest.version)
                         }
 
+                        if p2p.role != .idle && !p2p.roomCode.isEmpty {
+                            activeRoomBanner
+                        }
+
                         CharacterPickerStrip(selected: $p2p.localCharacter)
+
+                        // SECTION 1 & 2: CLEAR MULTIPLAYER ROOM ACTIONS (CREATE A ROOM / JOIN A ROOM)
+                        multiplayerRoomHubSection
+
+                        // SECTION 3: CLEAR PLAY SOLO ARCADE SECTION
+                        playSoloSectionHeader
 
                         featuredWantedCard
 
@@ -198,7 +209,148 @@ public struct HomeView: View {
         .accessibilityIdentifier("home.updateNowBanner")
     }
 
-    // MARK: - Featured WANTED! Minigame Card
+    private var activeRoomBanner: some View {
+        Button {
+            ArcadeFeedback.shared.playButtonTap()
+            appState.openActiveRoom()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "antenna.radiowaves.left.and.right")
+                    .font(.system(size: 20, weight: .black))
+                    .foregroundStyle(ArcadeTheme.mint)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("ACTIVE ROOM \(p2p.roomCode)")
+                        .font(.system(size: 13, weight: .black, design: .monospaced))
+                        .foregroundStyle(ArcadeTheme.mint)
+                    Text("\(p2p.players.count) player\(p2p.players.count == 1 ? "" : "s") connected • Tap to return")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .black))
+                    .foregroundStyle(ArcadeTheme.mint)
+            }
+            .padding(14)
+            .background(ArcadeTheme.mint.opacity(0.14), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(ArcadeTheme.mint.opacity(0.55), lineWidth: 1.5))
+        }
+        .accessibilityIdentifier("home.activeRoomBanner")
+    }
+
+    // MARK: - Clear Multiplayer Separation: Create a Room & Join a Room
+
+    private var multiplayerRoomHubSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("MULTIPLAYER ROOMS", systemImage: "person.2.wave.2.fill")
+                    .font(.system(size: 12, weight: .black, design: .rounded))
+                    .tracking(1.4)
+                    .foregroundStyle(ArcadeTheme.mint)
+                Spacer()
+                Text("2–8 PLAYERS")
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+            }
+
+            // 1. CREATE A ROOM (HOST)
+            Button {
+                ArcadeFeedback.shared.playButtonTap()
+                appState.openCreateRoom()
+            } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 26, weight: .black))
+                        .foregroundStyle(.black)
+                        .frame(width: 48, height: 48)
+                        .background(Color.white.opacity(0.35), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Create a Room")
+                            .font(.system(size: 18, weight: .black, design: .rounded))
+                            .foregroundStyle(.black)
+                            .lineLimit(1)
+                        Text("Host a 4-letter party room & choose any minigame")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundStyle(.black.opacity(0.75))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 15, weight: .black))
+                        .foregroundStyle(.black.opacity(0.70))
+                }
+                .padding(14)
+                .background(ArcadeTheme.goldButtonGradient, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            }
+            .accessibilityIdentifier("home.createRoomButton")
+
+            // 2. JOIN A ROOM (CLIENT)
+            Button {
+                ArcadeFeedback.shared.playButtonTap()
+                appState.openJoinRoom()
+            } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: "wifi")
+                        .font(.system(size: 22, weight: .black))
+                        .foregroundStyle(ArcadeTheme.sky)
+                        .frame(width: 48, height: 48)
+                        .background(ArcadeTheme.sky.opacity(0.18), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Join a Room")
+                            .font(.system(size: 18, weight: .black, design: .rounded))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text("Find nearby Wi-Fi rooms or enter a 4-letter code")
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.72))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(ArcadeTheme.sky)
+                }
+                .padding(14)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20).stroke(ArcadeTheme.sky.opacity(0.45), lineWidth: 1.5))
+            }
+            .accessibilityIdentifier("home.joinRoomButton")
+        }
+        .padding(16)
+        .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26).stroke(ArcadeTheme.mint.opacity(0.28), lineWidth: 1))
+    }
+
+    // MARK: - Clear Play Solo Section Header
+
+    private var playSoloSectionHeader: some View {
+        HStack {
+            Label("PLAY SOLO", systemImage: "gamecontroller.fill")
+                .font(.system(size: 12, weight: .black, design: .rounded))
+                .tracking(1.4)
+                .foregroundStyle(ArcadeTheme.gold)
+            Spacer()
+            Text("INSTANT 1-PLAYER")
+                .font(.system(size: 10, weight: .black, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.6))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.white.opacity(0.08), in: Capsule())
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("home.playSoloHeader")
+    }
+
+    // MARK: - Solo WANTED! Card
 
     private var featuredWantedCard: some View {
         VStack(spacing: 14) {
@@ -222,7 +374,7 @@ public struct HomeView: View {
                             .padding(.vertical, 4)
                             .background(Color.white.opacity(0.35), in: Capsule())
                         Spacer()
-                        Label("1–8 Players", systemImage: "person.2.fill")
+                        Label("SOLO", systemImage: "person.fill")
                             .font(.system(size: 11, weight: .black, design: .rounded))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 10)
@@ -231,7 +383,7 @@ public struct HomeView: View {
                     }
 
                     Text("WANTED!")
-                        .font(.system(size: 36, weight: .black, design: .rounded))
+                        .font(.system(size: 34, weight: .black, design: .rounded))
                         .tracking(2)
                         .foregroundStyle(Color(red: 0.14, green: 0.05, blue: 0.01))
 
@@ -258,59 +410,31 @@ public struct HomeView: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
-            VStack(spacing: 10) {
-                Button {
-                    ArcadeFeedback.shared.playButtonTap()
-                    appState.launchSoloWanted()
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "play.fill")
-                        Text("Play Solo Arcade")
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                        Spacer()
-                        if appState.wantedViewModel.soloHighScore > 0 {
-                            Text("HI \(appState.wantedViewModel.soloHighScore)")
-                                .font(.system(size: 12, weight: .black, design: .monospaced))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color.black.opacity(0.22), in: Capsule())
-                        }
-                    }
-                    .font(.system(size: 16, weight: .black, design: .rounded))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 14)
-                    .background(ArcadeTheme.goldButtonGradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                }
-                .accessibilityIdentifier("home.soloButton")
-
-                Button {
-                    ArcadeFeedback.shared.playButtonTap()
-                    appState.openLobby(for: .wanted)
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "wifi")
-                        Text("Multiplayer Race (Host / Join)")
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-                        Spacer()
-                        Text("P2P")
-                            .font(.system(size: 11, weight: .black, design: .monospaced))
-                            .foregroundStyle(.black)
+            Button {
+                ArcadeFeedback.shared.playButtonTap()
+                appState.launchSoloWanted()
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "play.fill")
+                    Text("Play Solo — Wanted!")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Spacer()
+                    if appState.wantedViewModel.soloHighScore > 0 {
+                        Text("HI \(appState.wantedViewModel.soloHighScore)")
+                            .font(.system(size: 12, weight: .black, design: .monospaced))
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(ArcadeTheme.mint, in: Capsule())
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.22), in: Capsule())
                     }
-                    .font(.system(size: 15, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 14)
-                    .background(Color.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(ArcadeTheme.mint.opacity(0.45), lineWidth: 1.5))
                 }
-                .accessibilityIdentifier("home.multiplayerButton")
+                .font(.system(size: 16, weight: .black, design: .rounded))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+                .background(ArcadeTheme.goldButtonGradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
+            .accessibilityIdentifier("home.soloButton")
         }
         .padding(16)
         .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -362,10 +486,10 @@ public struct HomeView: View {
         .accessibilityIdentifier("home.faceStudioButton")
     }
 
-    // MARK: - Featured TIMBER! Minigame Card
+    // MARK: - Solo TIMBER! Card
 
     private var featuredTimberCard: some View {
-        partyGameCard(
+        soloGameCard(
             badge: "★ MINIGAME #2 ★",
             title: "TIMBER!",
             emojiLead: "🪓",
@@ -373,20 +497,17 @@ public struct HomeView: View {
             summary: "Chop an endless tree with a branch at every chop! Tap the safe side opposite each branch or take a 0.5s bonk penalty!",
             gradient: [Color(red: 0.16, green: 0.72, blue: 0.44), Color(red: 0.08, green: 0.36, blue: 0.24)],
             accentColor: ArcadeTheme.mint,
-            soloTitle: "Play Solo Chop Blitz",
+            soloTitle: "Play Solo — Timber!",
             soloBadge: appState.timberViewModel.soloBestChops > 0 ? "BEST \(appState.timberViewModel.soloBestChops)" : nil,
             soloId: "home.timberSoloButton",
-            multiTitle: "Timber Race (Host / Join)",
-            multiId: "home.timberMultiplayerButton",
-            onSolo: { appState.launchSoloTimber() },
-            onMulti: { appState.openLobby(for: .timber) }
+            onSolo: { appState.launchSoloTimber() }
         )
     }
 
-    // MARK: - Featured HOT ROPE JUMP Card (Mario Party)
+    // MARK: - Solo HOT ROPE JUMP Card
 
     private var featuredHotRopeJumpCard: some View {
-        partyGameCard(
+        soloGameCard(
             badge: "★ MARIO PARTY #3 ★",
             title: "HOT ROPE JUMP",
             emojiLead: "🔥",
@@ -394,20 +515,17 @@ public struct HomeView: View {
             summary: "Leap over the blazing fireball jump rope as the rhythm speeds up and throws tricky fake-outs!",
             gradient: [Color(red: 0.96, green: 0.36, blue: 0.14), Color(red: 0.58, green: 0.09, blue: 0.10)],
             accentColor: Color(red: 1.0, green: 0.56, blue: 0.20),
-            soloTitle: "Jump vs CPU (\(p2p.localCharacter.displayName))",
+            soloTitle: "Play Solo vs CPU (\(p2p.localCharacter.displayName))",
             soloBadge: appState.hotRopeJumpViewModel.soloBestJumps > 0 ? "BEST \(appState.hotRopeJumpViewModel.soloBestJumps)" : nil,
             soloId: "home.hotRopeSoloButton",
-            multiTitle: "Hot Rope Party (Host / Join)",
-            multiId: "home.hotRopeMultiplayerButton",
-            onSolo: { appState.launchSoloHotRopeJump() },
-            onMulti: { appState.openLobby(for: .hotRopeJump) }
+            onSolo: { appState.launchSoloHotRopeJump() }
         )
     }
 
-    // MARK: - Featured SNOWBALL SUMMIT Card (Mario Party)
+    // MARK: - Solo SNOWBALL SUMMIT Card
 
     private var featuredSnowballSummitCard: some View {
-        partyGameCard(
+        soloGameCard(
             badge: "★ MARIO PARTY #4 ★",
             title: "SNOWBALL SUMMIT",
             emojiLead: "❄️",
@@ -415,20 +533,17 @@ public struct HomeView: View {
             summary: "Roll & pack a giant snowball, aim, and blast Mario, Luigi, Peach & Yoshi off the shrinking icy peak!",
             gradient: [Color(red: 0.22, green: 0.64, blue: 0.96), Color(red: 0.10, green: 0.26, blue: 0.56)],
             accentColor: ArcadeTheme.sky,
-            soloTitle: "Brawl vs CPU (\(p2p.localCharacter.displayName))",
+            soloTitle: "Play Solo vs CPU (\(p2p.localCharacter.displayName))",
             soloBadge: appState.snowballSummitViewModel.soloWins > 0 ? "WINS \(appState.snowballSummitViewModel.soloWins)" : nil,
             soloId: "home.snowballSoloButton",
-            multiTitle: "Summit Brawl (Host / Join)",
-            multiId: "home.snowballMultiplayerButton",
-            onSolo: { appState.launchSoloSnowballSummit() },
-            onMulti: { appState.openLobby(for: .snowballSummit) }
+            onSolo: { appState.launchSoloSnowballSummit() }
         )
     }
 
-    // MARK: - Featured BOOKSQUIRM Card (Mario Party)
+    // MARK: - Solo BOOKSQUIRM Card
 
     private var featuredBooksquirmCard: some View {
-        partyGameCard(
+        soloGameCard(
             badge: "★ MARIO PARTY #5 ★",
             title: "BOOKSQUIRM",
             emojiLead: "📖",
@@ -436,19 +551,16 @@ public struct HomeView: View {
             summary: "Sprint into the shaped cut-out holes before the giant picture-book page slams flat and squishes you!",
             gradient: [Color(red: 0.62, green: 0.34, blue: 0.92), Color(red: 0.28, green: 0.14, blue: 0.52)],
             accentColor: Color(red: 0.80, green: 0.56, blue: 1.0),
-            soloTitle: "Survive vs CPU (\(p2p.localCharacter.displayName))",
+            soloTitle: "Play Solo vs CPU (\(p2p.localCharacter.displayName))",
             soloBadge: appState.booksquirmViewModel.soloBestPages > 0 ? "BEST \(appState.booksquirmViewModel.soloBestPages)" : nil,
             soloId: "home.booksquirmSoloButton",
-            multiTitle: "Booksquirm Party (Host / Join)",
-            multiId: "home.booksquirmMultiplayerButton",
-            onSolo: { appState.launchSoloBooksquirm() },
-            onMulti: { appState.openLobby(for: .booksquirm) }
+            onSolo: { appState.launchSoloBooksquirm() }
         )
     }
 
-    // MARK: - Shared Party Game Card Template
+    // MARK: - Shared Solo Minigame Card Template
 
-    private func partyGameCard(
+    private func soloGameCard(
         badge: String,
         title: String,
         emojiLead: String,
@@ -459,10 +571,7 @@ public struct HomeView: View {
         soloTitle: String,
         soloBadge: String?,
         soloId: String,
-        multiTitle: String,
-        multiId: String,
-        onSolo: @escaping () -> Void,
-        onMulti: @escaping () -> Void
+        onSolo: @escaping () -> Void
     ) -> some View {
         VStack(spacing: 14) {
             ZStack {
@@ -478,7 +587,7 @@ public struct HomeView: View {
                             .padding(.vertical, 4)
                             .background(Color.black.opacity(0.32), in: Capsule())
                         Spacer()
-                        Label("1–8 Players", systemImage: "person.2.fill")
+                        Label("SOLO", systemImage: "person.fill")
                             .font(.system(size: 11, weight: .black, design: .rounded))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 10)
@@ -488,15 +597,15 @@ public struct HomeView: View {
 
                     HStack(spacing: 8) {
                         Text(emojiLead)
-                            .font(.system(size: 28))
+                            .font(.system(size: 26))
                         Text(title)
-                            .font(.system(size: 28, weight: .black, design: .rounded))
+                            .font(.system(size: 26, weight: .black, design: .rounded))
                             .tracking(1.2)
                             .foregroundStyle(.white)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                         Text(emojiTrail)
-                            .font(.system(size: 28))
+                            .font(.system(size: 26))
                     }
 
                     Text(summary)
@@ -508,69 +617,41 @@ public struct HomeView: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
-            VStack(spacing: 10) {
-                Button {
-                    ArcadeFeedback.shared.playButtonTap()
-                    onSolo()
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "play.fill")
-                        Text(soloTitle)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-                        Spacer()
-                        if let soloBadge {
-                            Text(soloBadge)
-                                .font(.system(size: 12, weight: .black, design: .monospaced))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color.black.opacity(0.22), in: Capsule())
-                        }
-                    }
-                    .font(.system(size: 16, weight: .black, design: .rounded))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 14)
-                    .background(
-                        LinearGradient(colors: [.white.opacity(0.94), accentColor], startPoint: .topLeading, endPoint: .bottomTrailing),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    )
-                }
-                .accessibilityIdentifier(soloId)
-
-                Button {
-                    ArcadeFeedback.shared.playButtonTap()
-                    onMulti()
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "wifi")
-                        Text(multiTitle)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-                        Spacer()
-                        Text("P2P")
-                            .font(.system(size: 11, weight: .black, design: .monospaced))
-                            .foregroundStyle(.black)
+            Button {
+                ArcadeFeedback.shared.playButtonTap()
+                onSolo()
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "play.fill")
+                    Text(soloTitle)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                    Spacer()
+                    if let soloBadge {
+                        Text(soloBadge)
+                            .font(.system(size: 12, weight: .black, design: .monospaced))
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(accentColor, in: Capsule())
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.22), in: Capsule())
                     }
-                    .font(.system(size: 15, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 14)
-                    .background(Color.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(accentColor.opacity(0.45), lineWidth: 1.5))
                 }
-                .accessibilityIdentifier(multiId)
+                .font(.system(size: 16, weight: .black, design: .rounded))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+                .background(
+                    LinearGradient(colors: [.white.opacity(0.94), accentColor], startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
             }
+            .accessibilityIdentifier(soloId)
         }
         .padding(16)
         .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 26).stroke(accentColor.opacity(0.28), lineWidth: 1))
     }
 
-    // MARK: - Future Minigames Platform Card
+    // MARK: - Footer Info Card
 
     private var architectureReadyCard: some View {
         HStack(spacing: 12) {
@@ -581,10 +662,10 @@ public struct HomeView: View {
                 .background(ArcadeTheme.sky.opacity(0.16), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("5 Party Minigames & 4 Characters")
+                Text("5 Party Minigames • Host-Synced P2P")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("Push new games to GitHub and update straight from inside the app.")
+                Text("Create a room to host all 5 games, join nearby friends, or play solo anytime.")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.6))
             }

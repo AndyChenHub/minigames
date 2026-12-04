@@ -214,6 +214,125 @@ public struct BooksquirmEngine: Sendable {
         }
     }
 
+    /// Builds a compact, authoritative snapshot of the current page, flip timing, and all characters/bots.
+    public func makeWorldSnapshot(
+        epoch: UInt64,
+        seq: UInt32,
+        didSlamThisTick: Bool = false,
+        eliminatedIds: [String] = [],
+        survivedIds: [String] = []
+    ) -> BooksquirmWorldSnapshot {
+        let isSlammed: Bool
+        let flipProgress: Double
+        let slamHoldRemaining: Double
+        switch subphase {
+        case .turning(let progress):
+            isSlammed = false
+            flipProgress = progress
+            slamHoldRemaining = 0
+        case .slammed(let remaining):
+            isSlammed = true
+            flipProgress = 1.0
+            slamHoldRemaining = remaining
+        }
+
+        return BooksquirmWorldSnapshot(
+            epoch: epoch,
+            seq: seq,
+            elapsedSeconds: elapsedSeconds,
+            pageNumber: currentPage.pageNumber,
+            isSlammed: isSlammed,
+            flipProgress: flipProgress,
+            slamHoldRemaining: slamHoldRemaining,
+            didSlamThisTick: didSlamThisTick,
+            players: players.map { p in
+                BooksquirmPlayerSnapshot(
+                    id: p.id,
+                    x: p.x,
+                    y: p.y,
+                    vx: p.vx,
+                    vy: p.vy,
+                    facingRight: p.facingRight,
+                    isAlive: p.isAlive,
+                    isSquished: p.isSquished,
+                    pagesSurvived: p.pagesSurvived,
+                    survivedMs: p.survivedMs
+                )
+            },
+            newlyEliminatedIds: eliminatedIds,
+            newlySurvivedIds: survivedIds
+        )
+    }
+
+    /// Reconciles client Booksquirm state with an authoritative Host snapshot.
+    public mutating func applyAuthoritativeSnapshot(_ snapshot: BooksquirmWorldSnapshot, localPlayerId: String) {
+        self.elapsedSeconds = snapshot.elapsedSeconds
+
+        if snapshot.pageNumber != currentPage.pageNumber {
+            self.currentPage = Self.generatePage(pageNumber: snapshot.pageNumber, seed: seed)
+        }
+        if snapshot.isSlammed {
+            self.subphase = .slammed(remainingHold: snapshot.slamHoldRemaining)
+            self.pageElapsed = currentPage.flipDuration
+        } else {
+            self.subphase = .turning(progress: snapshot.flipProgress)
+            self.pageElapsed = snapshot.flipProgress * currentPage.flipDuration
+        }
+
+        for s in snapshot.players {
+            guard let idx = players.firstIndex(where: { $0.id == s.id }) else { continue }
+            let isLocal = (s.id == localPlayerId)
+            let err = hypot(s.x - players[idx].x, s.y - players[idx].y)
+            if snapshot.isSlammed || !s.isAlive || err > 0.16 {
+                players[idx].x = max(Self.minX, min(Self.maxX, s.x))
+                players[idx].y = max(Self.minY, min(Self.maxY, s.y))
+            } else {
+                let blend = isLocal ? 0.52 : 0.72
+                players[idx].x = max(Self.minX, min(Self.maxX, players[idx].x + (s.x - players[idx].x) * blend))
+                players[idx].y = max(Self.minY, min(Self.maxY, players[idx].y + (s.y - players[idx].y) * blend))
+            }
+            players[idx].vx = s.vx
+            players[idx].vy = s.vy
+            players[idx].facingRight = s.facingRight
+            players[idx].isAlive = s.isAlive
+            players[idx].isSquished = s.isSquished
+            players[idx].pagesSurvived = max(players[idx].pagesSurvived, s.pagesSurvived)
+            players[idx].survivedMs = max(players[idx].survivedMs, s.survivedMs)
+        }
+    }
+
+    /// Smoothly extrapolates client visuals between 30Hz Host snapshots without running conflicting slams/bots.
+    public mutating func extrapolateClientVisuals(
+        dt: Double,
+        localPlayerId: String,
+        localInput: (dx: Double, dy: Double)
+    ) {
+        let clampedDt = min(0.05, max(0.001, dt))
+        elapsedSeconds += clampedDt
+
+        if case .turning(let progress) = subphase {
+            let nextProg = min(0.992, progress + clampedDt / max(0.25, currentPage.flipDuration))
+            subphase = .turning(progress: nextProg)
+
+            for i in players.indices where players[i].isAlive {
+                if players[i].id == localPlayerId {
+                    var ix = localInput.dx
+                    var iy = localInput.dy
+                    let mag = hypot(ix, iy)
+                    if mag > 1.0 { ix /= mag; iy /= mag }
+                    let blend = min(1.0, clampedDt * 18.0)
+                    players[i].vx += (ix * Self.moveSpeed - players[i].vx) * blend
+                    players[i].vy += (iy * Self.moveSpeed - players[i].vy) * blend
+                    if abs(players[i].vx) > 0.03 {
+                        players[i].facingRight = players[i].vx >= 0
+                    }
+                }
+                players[i].x = max(Self.minX, min(Self.maxX, players[i].x + players[i].vx * clampedDt))
+                players[i].y = max(Self.minY, min(Self.maxY, players[i].y + players[i].vy * clampedDt))
+            }
+        }
+    }
+
     /// Smoothly updates a remote P2P player's position from live telemetry.
     public mutating func syncRemotePlayer(
         playerId: String,

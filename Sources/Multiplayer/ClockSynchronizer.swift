@@ -91,4 +91,26 @@ public actor ClockSynchronizer {
     public func toLocalTimeMs(_ hostMs: Int64) -> Int64 {
         hostMs - Int64(currentState.offsetMs.rounded())
     }
+
+    /// Safe conversion for scheduled match/round start timestamps:
+    /// - If NTP clock sync has not completed yet (`!isSynced`), falls back immediately to
+    ///   `nowMs + leadInMs` instead of blindly comparing two unrelated device `systemUptime` clocks
+    ///   (which can differ by hours or days!).
+    /// - If synced, converts via the measured offset and clamps out any impossible skew anomaly.
+    public func safeLocalStartMs(
+        hostStartUptimeMs: Int64,
+        leadInMs: Int,
+        nowMs: Int64 = MonotonicClock.nowMs()
+    ) -> Int64 {
+        let clampedLeadIn = Int64(max(0, min(5_000, leadInMs)))
+        guard currentState.isSynced else {
+            return nowMs + clampedLeadIn
+        }
+        let converted = hostStartUptimeMs - Int64(currentState.offsetMs.rounded())
+        let delta = converted - nowMs
+        if delta < -1_500 || delta > max(3_500, clampedLeadIn + 2_000) {
+            return nowMs + clampedLeadIn
+        }
+        return converted
+    }
 }

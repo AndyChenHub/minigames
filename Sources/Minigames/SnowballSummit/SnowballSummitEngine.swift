@@ -325,6 +325,158 @@ public struct SnowballSummitEngine: Sendable {
         return result
     }
 
+    /// Builds a compact, authoritative world snapshot of every player, bot, and projectile on the summit.
+    public func makeWorldSnapshot(
+        epoch: UInt64,
+        seq: UInt32,
+        launchedOwners: [String] = [],
+        impacts: [(Double, Double, Double)] = [],
+        eliminatedIds: [String] = []
+    ) -> SnowballWorldSnapshot {
+        SnowballWorldSnapshot(
+            epoch: epoch,
+            seq: seq,
+            elapsedSeconds: elapsedSeconds,
+            players: players.map { p in
+                SnowballPlayerSnapshot(
+                    id: p.id,
+                    x: p.x,
+                    y: p.y,
+                    vx: p.vx,
+                    vy: p.vy,
+                    facingAngle: p.facingAngle,
+                    snowballRadius: p.snowballRadius,
+                    isAlive: p.isAlive,
+                    knockouts: p.knockouts,
+                    survivedMs: p.survivedMs,
+                    stunRemaining: p.stunRemaining,
+                    fallProgress: p.fallProgress,
+                    rollDistance: p.rollDistance,
+                    lastThrowAt: p.lastThrowAt
+                )
+            },
+            projectiles: projectiles.map { pr in
+                SnowballProjectileSnapshot(
+                    id: pr.id,
+                    ownerId: pr.ownerId,
+                    ownerCharacter: pr.ownerCharacter,
+                    x: pr.x,
+                    y: pr.y,
+                    vx: pr.vx,
+                    vy: pr.vy,
+                    radius: pr.radius,
+                    rollDistance: pr.rollDistance,
+                    age: pr.age
+                )
+            },
+            launchedOwners: launchedOwners,
+            recentImpacts: impacts.map { SnowballImpactEvent(x: $0.0, y: $0.1, radius: $0.2) },
+            newlyEliminatedIds: eliminatedIds
+        )
+    }
+
+    /// Reconciles client visual state smoothly with an authoritative Host snapshot.
+    /// Projectiles, collisions, knockbacks, bots, and eliminations come 100% from Host (zero phantom/glitching balls!).
+    public mutating func applyAuthoritativeSnapshot(_ snapshot: SnowballWorldSnapshot, localPlayerId: String) {
+        self.elapsedSeconds = snapshot.elapsedSeconds
+
+        for s in snapshot.players {
+            guard let idx = players.firstIndex(where: { $0.id == s.id }) else { continue }
+            let isLocal = (s.id == localPlayerId)
+            let err = hypot(s.x - players[idx].x, s.y - players[idx].y)
+
+            if !s.isAlive || s.stunRemaining > 0.01 || err > 0.22 {
+                // Hard snap immediately on KO, hit-stun knockback, or large drift so impacts feel instant
+                players[idx].x = s.x
+                players[idx].y = s.y
+            } else {
+                // Smooth reconciliation between 30Hz host snapshots
+                let blend = isLocal ? 0.50 : 0.72
+                players[idx].x += (s.x - players[idx].x) * blend
+                players[idx].y += (s.y - players[idx].y) * blend
+            }
+
+            players[idx].vx = s.vx
+            players[idx].vy = s.vy
+            players[idx].facingAngle = s.facingAngle
+            players[idx].snowballRadius = s.snowballRadius
+            players[idx].isAlive = s.isAlive
+            players[idx].knockouts = s.knockouts
+            players[idx].survivedMs = s.survivedMs
+            players[idx].stunRemaining = s.stunRemaining
+            players[idx].fallProgress = s.fallProgress
+            players[idx].rollDistance = s.rollDistance
+            players[idx].lastThrowAt = s.lastThrowAt
+        }
+
+        self.projectiles = snapshot.projectiles.map { pr in
+            SnowballProjectile(
+                id: pr.id,
+                ownerId: pr.ownerId,
+                ownerCharacter: pr.ownerCharacter,
+                x: pr.x,
+                y: pr.y,
+                vx: pr.vx,
+                vy: pr.vy,
+                radius: pr.radius,
+                rollDistance: pr.rollDistance,
+                age: pr.age
+            )
+        }
+    }
+
+    /// Advances smooth 60Hz/120Hz client-side dead-reckoning & local movement prediction between 30Hz Host snapshots.
+    /// Does NOT spawn phantom projectiles or run conflicting client collisions.
+    public mutating func extrapolateClientVisuals(
+        dt: Double,
+        localPlayerId: String,
+        localInput: (dx: Double, dy: Double)
+    ) {
+        guard dt > 0 else { return }
+        elapsedSeconds += dt
+
+        for i in players.indices {
+            if !players[i].isAlive {
+                players[i].fallProgress = min(1.0, players[i].fallProgress + dt * 1.6)
+                players[i].x += players[i].vx * dt * 0.4
+                players[i].y += players[i].vy * dt * 0.4
+                continue
+            }
+
+            if players[i].stunRemaining > 0 {
+                players[i].stunRemaining = max(0, players[i].stunRemaining - dt)
+            }
+
+            if players[i].id == localPlayerId && players[i].stunRemaining <= 0 {
+                let inputMag = hypot(localInput.dx, localInput.dy)
+                if inputMag > 0.08 {
+                    let nx = localInput.dx / max(1.0, inputMag)
+                    let ny = localInput.dy / max(1.0, inputMag)
+                    let weightPenalty = 1.0 - ((players[i].snowballRadius - Self.minSnowballRadius) / (Self.maxSnowballRadius - Self.minSnowballRadius)) * 0.30
+                    let maxSpeed = 0.68 * weightPenalty
+                    players[i].vx += (nx * maxSpeed - players[i].vx) * min(1.0, dt * 8.5)
+                    players[i].vy += (ny * maxSpeed - players[i].vy) * min(1.0, dt * 8.5)
+                    players[i].facingAngle = atan2(ny, nx)
+                } else {
+                    let damping = pow(0.08, dt)
+                    players[i].vx *= damping
+                    players[i].vy *= damping
+                }
+            }
+
+            players[i].x += players[i].vx * dt
+            players[i].y += players[i].vy * dt
+            players[i].rollDistance += hypot(players[i].vx, players[i].vy) * dt
+        }
+
+        for i in projectiles.indices {
+            projectiles[i].x += projectiles[i].vx * dt
+            projectiles[i].y += projectiles[i].vy * dt
+            projectiles[i].rollDistance += hypot(projectiles[i].vx, projectiles[i].vy) * dt
+            projectiles[i].age += dt
+        }
+    }
+
     public mutating func syncRemotePlayer(
         playerId: String,
         x: Double,
