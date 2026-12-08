@@ -33,7 +33,7 @@ jobs:
   build-and-release:
     name: Test, UI-Verify, Build .IPA & Release
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
 
     outputs:
       should_deploy_pages: ${{ steps.meta.outputs.should_release }}
@@ -219,6 +219,9 @@ jobs:
           set -euo pipefail
           VERSION="${{ steps.meta.outputs.version }}"
           BUILD_NUM="${{ steps.meta.outputs.build }}"
+
+          # Free Simulator RAM/CPU before Release arm64 whole-module compilation
+          xcrun simctl shutdown "${{ steps.sim.outputs.udid }}" || true
 
           xcodebuild build \
             -project Minigames.xcodeproj \
