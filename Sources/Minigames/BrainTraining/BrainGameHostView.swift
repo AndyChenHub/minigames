@@ -72,23 +72,20 @@ public struct BrainGameHostView: View {
                            session.standings.contains(where: { $0.wrongCount < session.maxLives }) {
                             VStack(spacing: 10) {
                                 Image(systemName: "heart.slash.fill")
-                                    .font(.system(size: 34, weight: .black))
-                                    .foregroundStyle(Color(red: 0.94, green: 0.28, blue: 0.34))
-                                Text("OUT OF LIVES")
-                                    .font(.system(size: 20, weight: .black, design: .rounded))
-                                    .foregroundStyle(.white)
-                                Text("Score: \(session.localScore) • Watching remaining players…")
-                                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.white.opacity(0.84))
+                                    .font(.system(size: 30, weight: .bold))
+                                    .foregroundStyle(ArcadeTheme.stampRed)
+                                Text("Out of lives")
+                                    .font(.system(size: 20, weight: .black, design: isLightTheme ? .serif : .rounded))
+                                    .foregroundStyle(ArcadeTheme.textPrimary)
+                                Text("Score \(session.localScore) — watching remaining players…")
+                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(ArcadeTheme.textSecondary)
                                     .multilineTextAlignment(.center)
                             }
                             .padding(.horizontal, 24)
                             .padding(.vertical, 20)
-                            .background(Color.black.opacity(0.76), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                    .stroke(Color.white.opacity(0.24), lineWidth: 1.4)
-                            )
+                            .consolePanel(cornerRadius: 22, fill: ArcadeTheme.surfaceRaised.opacity(0.95), borderColor: ArcadeTheme.stampRed.opacity(0.45))
                             .padding(24)
                         }
                     }
@@ -101,7 +98,7 @@ public struct BrainGameHostView: View {
 
             if case .readyLeadIn = session.phase {
                 GameCountdownOverlay(
-                    title: def.title,
+                    title: def.shortTitle,
                     subtitle: countdownSubtitle(for: session.gameId),
                     accentColor: accentColor,
                     countdownNumber: session.countdownNumber,
@@ -109,8 +106,8 @@ public struct BrainGameHostView: View {
                 )
             } else if session.showGoFlash {
                 GameCountdownOverlay(
-                    title: def.title,
-                    subtitle: "GO!",
+                    title: def.shortTitle,
+                    subtitle: "Go!",
                     accentColor: accentColor,
                     countdownNumber: 0,
                     isLightBackdrop: isLightTheme
@@ -211,19 +208,19 @@ public struct BrainGameHostView: View {
 
     private func countdownSubtitle(for id: MinigameID) -> String {
         switch id {
-        case .speedMatch: return "MATCH EACH CARD TO THE PREVIOUS ONE!"
-        case .memoryMatrix: return "REMEMBER THE GLOWING TILES! (3 LIVES • NO TIMER)"
-        case .lostInMigration: return "FOLLOW THE CENTER BIRD!"
-        case .colorMatch: return "TOP MEANING = BOTTOM INK COLOR?"
-        case .chalkboardChallenge: return "TAP THE GREATER EXPRESSION!"
-        case .ebbAndFlow: return "GREEN = POINT • ORANGE = MOVE"
-        case .lowToHigh: return "TAP 1 TO HIDE, THEN RECALL! (3 LIVES)"
-        case .headCount: return "COUNT WHO STAYS INSIDE! (3 LIVES)"
-        case .triangleMath: return "SOLVE DOWN TO THE BOTTOM TIP!"
-        case .connectMaze: return "LINK A → 1 → B → 2 → C → 3!"
-        case .numberCruncher: return "READ THE PROMPT & COUNT FAST!"
-        case .timeLapse: return "FIND THE ELAPSED CLOCK TIME!"
-        case .wanted, .timber, .mathletics: return "GET READY!"
+        case .speedMatch: return "Match each card to the one before it"
+        case .memoryMatrix: return "Remember the glowing tiles (3 lives)"
+        case .lostInMigration: return "Swipe the way the center bird faces"
+        case .colorMatch: return "Compare top word meaning to bottom ink"
+        case .chalkboardChallenge: return "Pick the greater expression"
+        case .ebbAndFlow: return "Green means pointing, orange means moving"
+        case .lowToHigh: return "Tap 1 to hide, then recall in order (3 lives)"
+        case .headCount: return "Count who stays inside (3 lives)"
+        case .triangleMath: return "Solve down to the bottom tip"
+        case .connectMaze: return "Link A, 1, B, 2, C, 3 in order"
+        case .numberCruncher: return "Read the prompt and count fast"
+        case .timeLapse: return "Find the elapsed time between clocks"
+        case .wanted, .timber, .mathletics: return "Get ready"
         }
     }
 
@@ -232,24 +229,33 @@ public struct BrainGameHostView: View {
             Color.black.opacity(0.68).ignoresSafeArea()
             VStack(spacing: 14) {
                 Image(systemName: "wifi.slash")
-                    .font(.system(size: 36, weight: .bold))
+                    .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(ArcadeTheme.gold)
                 Text(message)
-                    .font(.system(size: 18, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 17, weight: .heavy, design: .rounded))
+                    .foregroundStyle(ArcadeTheme.textPrimary)
                     .multilineTextAlignment(.center)
-                Button("Back to Home") {
+                Button {
                     session.leaveMatch()
                     onExit()
+                } label: {
+                    Text("Back to home")
+                        .font(.system(size: 15, weight: .black, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.inkOnGold)
+                        .padding(.horizontal, 26)
+                        .padding(.vertical, 12)
                 }
-                .font(.system(size: 15, weight: .black, design: .rounded))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 12)
-                .background(ArcadeTheme.gold, in: Capsule())
+                .buttonStyle(
+                    TactileKeycapStyle(
+                        fill: ArcadeTheme.goldButtonGradient,
+                        lipColor: ArcadeTheme.goldLip,
+                        cornerRadius: 15,
+                        lipHeight: 3.5
+                    )
+                )
             }
-            .padding(28)
-            .background(Color(red: 0.10, green: 0.14, blue: 0.22), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .padding(26)
+            .consolePanel(cornerRadius: 24, fill: ArcadeTheme.surfaceRaised)
         }
     }
 }

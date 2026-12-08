@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Vibrant Mario Party-style synchronized `3... 2... 1... GO!` countdown overlay
-/// shared across all 15 minigames. Always `allowsHitTesting(false)` so exit controls stay active.
+/// Refined arcade countdown medallion shared across all 15 minigames (`3, 2, 1, GO!`).
+/// Always `allowsHitTesting(false)` so top exit controls remain responsive during lead-in.
 public struct GameCountdownOverlay: View {
     public let title: String
     public let subtitle: String
@@ -9,6 +9,8 @@ public struct GameCountdownOverlay: View {
     /// `3`, `2`, `1` during the 3-second lead-in; `0` briefly for the `"GO!"` flash.
     public let countdownNumber: Int
     public let isLightBackdrop: Bool
+
+    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
 
     public init(
         title: String,
@@ -28,60 +30,106 @@ public struct GameCountdownOverlay: View {
         countdownNumber > 0 ? "\(countdownNumber)" : "GO!"
     }
 
-    private var badgeColors: [Color] {
+    private var badgeColors: (top: Color, bottom: Color, lip: Color) {
         switch countdownNumber {
         case 3:
-            return [Color(red: 1.0, green: 0.90, blue: 0.30), Color(red: 0.98, green: 0.56, blue: 0.10)]
+            return (Color(hex: 0xFFD95A), Color(hex: 0xF59F16), Color(hex: 0xAE6400))
         case 2:
-            return [Color(red: 1.0, green: 0.68, blue: 0.24), Color(red: 0.94, green: 0.30, blue: 0.16)]
+            return (Color(hex: 0xFF9F43), Color(hex: 0xEE5223), Color(hex: 0xA82E0C))
         case 1:
-            return [Color(red: 1.0, green: 0.42, blue: 0.34), Color(red: 0.86, green: 0.14, blue: 0.22)]
+            return (Color(hex: 0xFF6B6B), Color(hex: 0xD62839), Color(hex: 0x8F111E))
         default:
-            return [Color(red: 0.36, green: 0.96, blue: 0.46), Color(red: 0.08, green: 0.72, blue: 0.28)]
+            return (Color(hex: 0x56E88D), Color(hex: 0x17B257), Color(hex: 0x0B7034))
+        }
+    }
+
+    private var ringTrim: CGFloat {
+        switch countdownNumber {
+        case 3: return 0.33
+        case 2: return 0.66
+        case 1: return 0.92
+        default: return 1.0
         }
     }
 
     public var body: some View {
-        VStack(spacing: 10) {
-            Text(title.uppercased())
-                .font(.system(size: 13, weight: .black, design: .rounded))
-                .tracking(2.0)
-                .foregroundStyle(isLightBackdrop ? Color(red: 0.06, green: 0.38, blue: 0.82) : accentColor)
+        let colors = badgeColors
+
+        VStack(spacing: 14) {
+            Text(title)
+                .font(.system(size: 16, weight: .black, design: isLightBackdrop ? .serif : .rounded))
+                .foregroundStyle(isLightBackdrop ? ArcadeTheme.paperInk : ArcadeTheme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
 
             ZStack {
+                // Concentric progress dial ring
+                Circle()
+                    .stroke(
+                        (isLightBackdrop ? Color.black : Color.white).opacity(0.10),
+                        lineWidth: 5
+                    )
+                    .frame(width: 112, height: 112)
+
+                Circle()
+                    .trim(from: 0, to: ringTrim)
+                    .stroke(
+                        colors.top,
+                        style: StrokeStyle(lineWidth: 5, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: 112, height: 112)
+
+                // Physical 3D medallion cap
+                Circle()
+                    .fill(colors.lip)
+                    .frame(width: 92, height: 92)
+                    .offset(y: 4)
+
                 Circle()
                     .fill(
-                        LinearGradient(colors: badgeColors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                        LinearGradient(
+                            colors: [colors.top, colors.bottom],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     )
-                    .frame(width: 96, height: 96)
-                    .overlay(Circle().stroke(Color.white, lineWidth: 3.5))
-                    .shadow(color: badgeColors[1].opacity(0.55), radius: 14, y: 4)
+                    .frame(width: 92, height: 92)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(Color.white.opacity(0.65), lineWidth: 2)
+                    )
 
                 Text(badgeText)
-                    .font(.system(size: countdownNumber > 0 ? 54 : 36, weight: .black, design: .rounded))
+                    .font(.system(size: countdownNumber > 0 ? 48 : 32, weight: .black, design: .rounded))
                     .foregroundStyle(.white)
-                    .shadow(color: Color.black.opacity(0.42), radius: 2, y: 2)
+                    .shadow(color: Color.black.opacity(0.32), radius: 2, y: 2)
                     .id(badgeText)
-                    .transition(.scale(scale: 0.45).combined(with: .opacity))
+                    .transition(isUITestQuiesce ? .identity : .scale(scale: 0.55).combined(with: .opacity))
             }
-            .animation(.spring(response: 0.28, dampingFraction: 0.56), value: countdownNumber)
+            .animation(isUITestQuiesce ? nil : .spring(response: 0.26, dampingFraction: 0.62), value: countdownNumber)
 
             Text(subtitle)
-                .font(.system(size: 14, weight: .black, design: .rounded))
-                .foregroundStyle(isLightBackdrop ? Color(red: 0.08, green: 0.18, blue: 0.34) : .white.opacity(0.92))
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .foregroundStyle(isLightBackdrop ? ArcadeTheme.paperMuted : ArcadeTheme.textSecondary)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 30)
-        .padding(.vertical, 22)
+        .padding(.horizontal, 28)
+        .padding(.vertical, 24)
+        .frame(maxWidth: 280)
         .background(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(isLightBackdrop ? AnyShapeStyle(Color.white.opacity(0.94)) : AnyShapeStyle(.ultraThinMaterial.opacity(0.94)))
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(isLightBackdrop ? ArcadeTheme.paper.opacity(0.97) : ArcadeTheme.surfaceRaised.opacity(0.96))
+                .shadow(color: Color.black.opacity(0.36), radius: 24, y: 10)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .stroke(accentColor.opacity(0.75), lineWidth: 2.2)
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .strokeBorder(
+                    isLightBackdrop ? ArcadeTheme.paperShadow : accentColor.opacity(0.55),
+                    lineWidth: 1.5
+                )
         )
-        .shadow(color: Color.black.opacity(0.28), radius: 18, y: 6)
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("game.countdownOverlay")

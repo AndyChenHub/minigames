@@ -1,9 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// Minimal one-tap GitHub App Update sheet with live in-app `.ipa` download progress,
+/// Refined software-update sheet with live in-app `.ipa` download progress,
 /// native iOS OTA (`itms-services://`) support when signed, direct sideloader handoff,
-/// and automatic "Open In FlareStore / Signer" presentation once downloaded.
+/// and one-tap FlareStore / AltStore source feed copy.
 public struct UpdateSheetView: View {
     @ObservedObject var updater: GitHubUpdater
     @Environment(\.dismiss) private var dismiss
@@ -17,25 +17,25 @@ public struct UpdateSheetView: View {
     public var body: some View {
         NavigationStack {
             ZStack {
-                ArcadeTheme.backgroundGradient.ignoresSafeArea()
+                ConsoleBackdropView()
 
-                ScrollView {
-                    VStack(spacing: 18) {
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 16) {
                         statusAndActionCard
 
                         if let latest = updater.latestRelease {
                             VStack(alignment: .leading, spacing: 8) {
-                                Label("What's New in v\(latest.version)", systemImage: "sparkles")
-                                    .font(.system(size: 15, weight: .black, design: .rounded))
+                                Text("Release notes for v\(latest.version)")
+                                    .font(.system(size: 14, weight: .heavy, design: .rounded))
                                     .foregroundStyle(ArcadeTheme.gold)
                                 Text(latest.releaseNotes)
-                                    .font(.system(size: 14, weight: .regular, design: .rounded))
-                                    .foregroundStyle(.white.opacity(0.88))
+                                    .font(.system(size: 13.5, weight: .regular, design: .rounded))
+                                    .lineSpacing(3)
+                                    .foregroundStyle(ArcadeTheme.textPrimary.opacity(0.90))
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .padding(16)
-                            .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 20).stroke(ArcadeTheme.cardBorder, lineWidth: 1))
+                            .consolePanel(cornerRadius: 20, fill: ArcadeTheme.surfaceRaised)
                         }
 
                         repoSourceCard
@@ -43,12 +43,13 @@ public struct UpdateSheetView: View {
                     .padding(18)
                 }
             }
-            .navigationTitle("App Updates")
+            .navigationTitle("App updates")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                         .fontWeight(.bold)
+                        .foregroundStyle(ArcadeTheme.gold)
                         .accessibilityIdentifier("updater.doneButton")
                 }
             }
@@ -66,28 +67,37 @@ public struct UpdateSheetView: View {
     private var statusAndActionCard: some View {
         let isDownloadedReady = updater.downloadedIPAURL != nil
             && updater.downloadedVersion == updater.latestRelease?.version
+        let accent = updater.isUpdateAvailable ? ArcadeTheme.gold : ArcadeTheme.mint
 
         return VStack(spacing: 16) {
-            HStack(spacing: 12) {
+            HStack(spacing: 13) {
                 ZStack {
-                    Circle()
-                        .fill(updater.isUpdateAvailable ? ArcadeTheme.gold.opacity(0.22) : ArcadeTheme.mint.opacity(0.18))
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(accent.opacity(0.18))
                         .frame(width: 54, height: 54)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(accent.opacity(0.45), lineWidth: 1.2)
+                        )
                     Image(systemName: updater.isDownloading ? "arrow.down.circle" : (updater.isUpdateAvailable ? "arrow.down.circle.fill" : "checkmark.seal.fill"))
-                        .font(.system(size: 28, weight: .bold))
-                        .foregroundStyle(updater.isUpdateAvailable ? ArcadeTheme.gold : ArcadeTheme.mint)
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundStyle(accent)
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(updater.isDownloading ? "Downloading Update…" : (updater.isUpdateAvailable ? "Update Available!" : "Up to Date"))
-                        .font(.system(size: 20, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
-                    Text("Installed: v\(updater.installedVersion) (Build \(updater.installedBuild))")
-                        .font(.system(size: 13, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.72))
+                    Text(updater.isDownloading ? "Downloading update…" : (updater.isUpdateAvailable ? "Update available" : "Up to date"))
+                        .font(.system(size: 19, weight: .black, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.textPrimary)
+
+                    Text("Installed v\(updater.installedVersion) (build \(updater.installedBuild))")
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(ArcadeTheme.textSecondary)
+
                     if let latest = updater.latestRelease, updater.isUpdateAvailable {
-                        Text("New Version: v\(latest.version)")
-                            .font(.system(size: 13, weight: .black, design: .monospaced))
+                        Text("Latest v\(latest.version)")
+                            .font(.system(size: 12.5, weight: .heavy, design: .rounded))
+                            .monospacedDigit()
                             .foregroundStyle(ArcadeTheme.gold)
                     }
                 }
@@ -97,8 +107,10 @@ public struct UpdateSheetView: View {
             if let status = updater.statusMessage {
                 Text(status)
                     .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.84))
+                    .foregroundStyle(ArcadeTheme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(11)
+                    .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
             if updater.isDownloading {
@@ -108,12 +120,14 @@ public struct UpdateSheetView: View {
                             .tint(ArcadeTheme.gold)
                         HStack {
                             Text("\(Int((updater.downloadProgress * 100.0).rounded()))%")
-                                .font(.system(size: 12, weight: .black, design: .monospaced))
+                                .font(.system(size: 12, weight: .heavy, design: .rounded))
+                                .monospacedDigit()
                                 .foregroundStyle(ArcadeTheme.gold)
                             Spacer()
                             Text(updater.formattedDownloadBytes)
-                                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.72))
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(ArcadeTheme.textSecondary)
                         }
                     } else {
                         ProgressView()
@@ -126,13 +140,21 @@ public struct UpdateSheetView: View {
                     ArcadeFeedback.shared.playButtonTap()
                     updater.cancelDownload()
                 } label: {
-                    Text("Cancel Download")
-                        .font(.system(size: 15, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
+                    Text("Cancel download")
+                        .font(.system(size: 15, weight: .heavy, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.textPrimary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
-                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
+                .buttonStyle(
+                    TactileKeycapStyle(
+                        fill: ArcadeTheme.surfaceElevated,
+                        lipColor: Color(hex: 0x0C1526),
+                        cornerRadius: 15,
+                        lipHeight: 3,
+                        topRimOpacity: 0.16
+                    )
+                )
                 .accessibilityIdentifier("updater.actionButton")
             } else if updater.isUpdateAvailable, let latest = updater.latestRelease {
                 Button {
@@ -145,24 +167,31 @@ public struct UpdateSheetView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: isDownloadedReady ? "square.and.arrow.up.circle.fill" : "arrow.down.circle.fill")
-                            .font(.system(size: 18, weight: .black))
+                            .font(.system(size: 18, weight: .bold))
                         Text(isDownloadedReady
                              ? "Install v\(latest.version) in \(updater.detectedFileSignerName ?? "FlareStore")"
                              : "Update to v\(latest.version)")
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
-                    .font(.system(size: 17, weight: .black, design: .rounded))
-                    .foregroundStyle(.black)
+                    .font(.system(size: 16, weight: .black, design: .rounded))
+                    .foregroundStyle(ArcadeTheme.inkOnGold)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 15)
-                    .background(ArcadeTheme.goldButtonGradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
+                .buttonStyle(
+                    TactileKeycapStyle(
+                        fill: ArcadeTheme.goldButtonGradient,
+                        lipColor: ArcadeTheme.goldLip,
+                        cornerRadius: 16,
+                        lipHeight: 4
+                    )
+                )
                 .accessibilityIdentifier("updater.actionButton")
 
                 Text(updater.activeInstallMethodLabel)
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.58))
+                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(ArcadeTheme.textTertiary)
             } else {
                 Button {
                     ArcadeFeedback.shared.playButtonTap()
@@ -170,41 +199,45 @@ public struct UpdateSheetView: View {
                 } label: {
                     HStack(spacing: 8) {
                         if updater.isChecking {
-                            ProgressView().tint(.black)
+                            ProgressView().tint(ArcadeTheme.inkOnGold)
                         } else {
                             Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 14, weight: .black))
                         }
-                        Text(updater.isChecking ? "Checking..." : "Check for Updates")
+                        Text(updater.isChecking ? "Checking…" : "Check for updates")
                     }
                     .font(.system(size: 16, weight: .black, design: .rounded))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(ArcadeTheme.inkOnGold)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
-                    .background(ArcadeTheme.goldButtonGradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
+                .buttonStyle(
+                    TactileKeycapStyle(
+                        fill: ArcadeTheme.goldButtonGradient,
+                        lipColor: ArcadeTheme.goldLip,
+                        cornerRadius: 16,
+                        lipHeight: 4
+                    )
+                )
                 .disabled(updater.isChecking)
                 .accessibilityIdentifier("updater.actionButton")
             }
         }
         .padding(18)
-        .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22).stroke(ArcadeTheme.cardBorder, lineWidth: 1))
+        .consolePanel(cornerRadius: 22, fill: ArcadeTheme.surfaceRaised, borderColor: accent.opacity(0.32))
     }
 
-    // MARK: - FlareStore / AltStore / SideStore Repo Feed Copy Card
+    // MARK: - FlareStore / AltStore Source Feed Card
 
     private var repoSourceCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("FlareStore / AltStore Repo Feed", systemImage: "shippingbox.fill")
-                    .font(.system(size: 13, weight: .black, design: .rounded))
-                    .foregroundStyle(ArcadeTheme.sky)
-                Spacer()
-            }
+            Text("Store repo source")
+                .font(.system(size: 14, weight: .heavy, design: .rounded))
+                .foregroundStyle(ArcadeTheme.textPrimary)
 
-            Text("Add this source once in FlareStore → Sources to see every new GitHub build and install with one tap inside FlareStore.")
-                .font(.system(size: 12, weight: .medium, design: .rounded))
-                .foregroundStyle(.white.opacity(0.68))
+            Text("Add this feed once in FlareStore, AltStore, or SideStore to see new releases automatically.")
+                .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                .foregroundStyle(ArcadeTheme.textSecondary)
 
             Button {
                 ArcadeFeedback.shared.playButtonTap()
@@ -216,25 +249,28 @@ public struct UpdateSheetView: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: didCopyRepoURL ? "checkmark.circle.fill" : "doc.on.doc.fill")
+                    Image(systemName: didCopyRepoURL ? "checkmark.circle.fill" : "doc.on.doc")
                         .font(.system(size: 13, weight: .bold))
-                    Text(didCopyRepoURL ? "Repo URL Copied!" : "Copy Repo URL")
-                        .font(.system(size: 13, weight: .black, design: .rounded))
+                    Text(didCopyRepoURL ? "Copied to clipboard" : "Copy repo URL")
+                        .font(.system(size: 13.5, weight: .heavy, design: .rounded))
                     Spacer()
                     Text("source.json")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(ArcadeTheme.textTertiary)
                 }
-                .foregroundStyle(didCopyRepoURL ? ArcadeTheme.mint : .white)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+                .foregroundStyle(didCopyRepoURL ? ArcadeTheme.mint : ArcadeTheme.textPrimary)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 11)
+                .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(didCopyRepoURL ? ArcadeTheme.mint.opacity(0.55) : ArcadeTheme.cardBorder, lineWidth: 1)
+                )
             }
+            .buttonStyle(CartridgePressStyle(depth: 1.5))
             .accessibilityIdentifier("updater.copyRepoButton")
         }
         .padding(16)
-        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.09), lineWidth: 1))
+        .consolePanel(cornerRadius: 20, fill: Color(hex: 0x15233B))
     }
 }

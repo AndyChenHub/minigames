@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Main Minigames Hub with crystal-clear 3-way separation:
-/// 1. Create a Room (Host local Wi-Fi party & pick any minigame)
-/// 2. Join a Room (Scan nearby Wi-Fi rooms or enter 4-letter room code)
-/// 3. Play Solo (Instant solo arcade & brain training matches across all 15 minigames)
+/// Main Minigames hub styled as a tactile portable party console with three distinct material worlds:
+/// 1. Arcade classics (full-bleed illustrated cartridges with bespoke Canvas artwork)
+/// 2. Brain gym (matte jewel studio tiles with mini mechanic diagrams)
+/// 3. Brain Age (warm ruled stationery notebook cards with serif titles and red hanko stamps)
 public struct HomeView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var faceStore: FaceStore
@@ -31,10 +31,10 @@ public struct HomeView: View {
     public var body: some View {
         NavigationStack {
             ZStack {
-                ArcadeTheme.backgroundGradient.ignoresSafeArea()
+                ConsoleBackdropView()
 
-                ScrollView {
-                    VStack(spacing: 18) {
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 16) {
                         topHeaderBar
 
                         if updater.isUpdateAvailable, let latest = updater.latestRelease {
@@ -47,33 +47,34 @@ public struct HomeView: View {
 
                         CharacterPickerStrip(selected: $p2p.localCharacter)
 
-                        // SECTION 1 & 2: CLEAR MULTIPLAYER ROOM ACTIONS (CREATE A ROOM / JOIN A ROOM)
-                        multiplayerRoomHubSection
+                        multiplayerControlDeck
 
-                        // SECTION 3: CLEAR PLAY SOLO ARCADE SECTION
                         playSoloSectionHeader
+                            .padding(.top, 4)
 
-                        featuredWantedCard
+                        wantedCartridge
 
-                        customFacesQuickCard
+                        customFacesStrip
 
-                        featuredTimberCard
+                        timberCartridge
 
-                        featuredMathleticsCard
+                        mathleticsCartridge
 
                         lumositySectionHeader
+                            .padding(.top, 10)
 
-                        brainGameGrid(games: MinigameCatalog.lumosityGames, isBrainAgeStyle: false)
+                        brainGymGrid(games: MinigameCatalog.lumosityGames)
 
                         brainAgeSectionHeader
+                            .padding(.top, 10)
 
-                        brainGameGrid(games: MinigameCatalog.brainAgeGames, isBrainAgeStyle: true)
+                        brainAgeGrid(games: MinigameCatalog.brainAgeGames)
 
-                        architectureReadyCard
+                        colophonFooter
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 10)
-                    .padding(.bottom, 34)
+                    .padding(.bottom, 36)
                 }
             }
             .sheet(isPresented: $showFaceStudio) {
@@ -115,28 +116,26 @@ public struct HomeView: View {
         }
     }
 
-    // MARK: - Top Brand & Controls Bar
+    // MARK: - Top Brand & Utility Bar
 
     private var topHeaderBar: some View {
         HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("MINIGAMES")
-                    .font(.system(size: 26, weight: .black, design: .rounded))
-                    .tracking(1.0)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [.white, ArcadeTheme.gold],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                Text("Zero-Lag Local Party Arcade")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .foregroundStyle(.white.opacity(0.62))
+            HStack(spacing: 10) {
+                consoleMark
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Minigames")
+                        .font(.system(size: 25, weight: .black, design: .rounded))
+                        .tracking(-0.5)
+                        .foregroundStyle(ArcadeTheme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                    Text("Party & brain games")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("home.titleBlock")
@@ -149,37 +148,79 @@ public struct HomeView: View {
                 if soundOn { ArcadeFeedback.shared.playButtonTap() }
             } label: {
                 Image(systemName: soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(soundOn ? ArcadeTheme.textPrimary : ArcadeTheme.textTertiary)
                     .frame(width: 40, height: 40)
-                    .background(ArcadeTheme.cardSurface, in: Circle())
-                    .overlay(Circle().stroke(ArcadeTheme.cardBorder, lineWidth: 1))
+                    .background(ArcadeTheme.surfaceRaised, in: Circle())
+                    .overlay(Circle().strokeBorder(ArcadeTheme.cardBorder, lineWidth: 1.1))
             }
+            .buttonStyle(CartridgePressStyle(depth: 1.5))
+            .accessibilityLabel(soundOn ? "Mute sound" : "Unmute sound")
             .accessibilityIdentifier("home.soundButton")
 
             Button {
+                ArcadeFeedback.shared.playButtonTap()
                 showUpdater = true
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: updater.isUpdateAvailable ? "arrow.down.circle.fill" : "arrow.triangle.2.circlepath")
-                        .font(.system(size: 13, weight: .bold))
+                    if updater.isUpdateAvailable {
+                        Circle()
+                            .fill(ArcadeTheme.inkOnGold)
+                            .frame(width: 6, height: 6)
+                    } else {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 12, weight: .bold))
+                    }
                     Text("v\(updater.installedVersion)")
-                        .font(.system(size: 12, weight: .black, design: .monospaced))
+                        .font(.system(size: 12, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
                         .lineLimit(1)
                 }
                 .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(updater.isUpdateAvailable ? .black : .white)
+                .foregroundStyle(updater.isUpdateAvailable ? ArcadeTheme.inkOnGold : ArcadeTheme.textPrimary)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .frame(height: 40)
                 .background(
-                    updater.isUpdateAvailable ? AnyShapeStyle(ArcadeTheme.gold) : AnyShapeStyle(ArcadeTheme.cardSurface),
+                    updater.isUpdateAvailable
+                        ? AnyShapeStyle(ArcadeTheme.goldButtonGradient)
+                        : AnyShapeStyle(ArcadeTheme.surfaceRaised),
                     in: Capsule()
                 )
-                .overlay(Capsule().stroke(ArcadeTheme.cardBorder, lineWidth: 1))
+                .overlay(
+                    Capsule().strokeBorder(
+                        updater.isUpdateAvailable ? Color.white.opacity(0.35) : ArcadeTheme.cardBorder,
+                        lineWidth: 1.1
+                    )
+                )
             }
+            .buttonStyle(CartridgePressStyle(depth: 1.5))
+            .accessibilityLabel(updater.isUpdateAvailable ? "Update available, version \(updater.installedVersion)" : "App updates, version \(updater.installedVersion)")
             .accessibilityIdentifier("home.updateButton")
         }
     }
+
+    /// Signature 2×2 physical cartridge-pip emblem in the header.
+    private var consoleMark: some View {
+        VStack(spacing: 3) {
+            HStack(spacing: 3) {
+                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(ArcadeTheme.gold)
+                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(ArcadeTheme.coral)
+            }
+            HStack(spacing: 3) {
+                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(ArcadeTheme.mint)
+                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(ArcadeTheme.sky)
+            }
+        }
+        .frame(width: 28, height: 28)
+        .padding(5)
+        .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+        )
+    }
+
+    // MARK: - Conditional Status Banners
 
     private func updateAvailableBanner(version: String) -> some View {
         Button {
@@ -201,33 +242,45 @@ public struct HomeView: View {
         } label: {
             HStack(spacing: 12) {
                 if updater.isDownloading {
-                    ProgressView().tint(.black)
+                    ProgressView().tint(ArcadeTheme.inkOnGold)
                 } else {
                     Image(systemName: "arrow.down.circle.fill")
-                        .font(.system(size: 22, weight: .black))
-                        .foregroundStyle(.black)
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(ArcadeTheme.inkOnGold)
                 }
+
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(updater.isDownloading ? "Downloading v\(version)…" : "Update v\(version) Ready")
-                        .font(.system(size: 15, weight: .black, design: .rounded))
-                        .foregroundStyle(.black)
+                    Text(updater.isDownloading ? "Downloading v\(version)…" : "Version \(version) is ready")
+                        .font(.system(size: 14, weight: .heavy, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.inkOnGold)
                     Text(updater.isDownloading
-                         ? "\(Int((updater.downloadProgress * 100.0).rounded()))% • Tap to view"
-                         : "Tap to download & install")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundStyle(.black.opacity(0.75))
+                         ? "\(Int((updater.downloadProgress * 100.0).rounded()))% downloaded"
+                         : "Download and open installer")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.inkOnGold.opacity(0.76))
                 }
-                Spacer()
-                Text(updater.isDownloading ? "\(Int((updater.downloadProgress * 100.0).rounded()))%" : "UPDATE")
-                    .font(.system(size: 12, weight: .black, design: .rounded))
+
+                Spacer(minLength: 4)
+
+                Text(updater.isDownloading ? "\(Int((updater.downloadProgress * 100.0).rounded()))%" : "Update")
+                    .font(.system(size: 12, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(Color.black.opacity(0.85), in: Capsule())
+                    .background(ArcadeTheme.inkOnGold.opacity(0.86), in: Capsule())
             }
-            .padding(14)
-            .background(ArcadeTheme.goldButtonGradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
         }
+        .buttonStyle(
+            TactileKeycapStyle(
+                fill: ArcadeTheme.goldButtonGradient,
+                lipColor: ArcadeTheme.goldLip,
+                cornerRadius: 17,
+                lipHeight: 3.5
+            )
+        )
         .accessibilityIdentifier("home.updateNowBanner")
     }
 
@@ -237,456 +290,499 @@ public struct HomeView: View {
             appState.openActiveRoom()
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: "antenna.radiowaves.left.and.right")
-                    .font(.system(size: 20, weight: .black))
-                    .foregroundStyle(ArcadeTheme.mint)
+                Circle()
+                    .fill(ArcadeTheme.mint)
+                    .frame(width: 9, height: 9)
+                    .shadow(color: ArcadeTheme.mint.opacity(0.8), radius: 4)
+
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("ACTIVE ROOM \(p2p.roomCode)")
-                        .font(.system(size: 13, weight: .black, design: .monospaced))
-                        .foregroundStyle(ArcadeTheme.mint)
-                    Text("\(p2p.players.count) player\(p2p.players.count == 1 ? "" : "s") connected • Tap to return")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.85))
+                    Text("Room \(p2p.roomCode) is active")
+                        .font(.system(size: 14, weight: .heavy, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.textPrimary)
+                    Text("\(p2p.players.count) player\(p2p.players.count == 1 ? "" : "s") connected — tap to return")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.textSecondary)
                 }
+
                 Spacer()
+
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 14, weight: .black))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(ArcadeTheme.mint)
             }
-            .padding(14)
-            .background(ArcadeTheme.mint.opacity(0.14), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(ArcadeTheme.mint.opacity(0.55), lineWidth: 1.5))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(Color(hex: 0x13302B), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(ArcadeTheme.mint.opacity(0.55), lineWidth: 1.3)
+            )
         }
+        .buttonStyle(CartridgePressStyle(depth: 2))
         .accessibilityIdentifier("home.activeRoomBanner")
     }
 
-    // MARK: - Clear Multiplayer Separation: Create a Room & Join a Room
+    // MARK: - Side-by-Side Multiplayer Tactile Control Deck
 
-    private var multiplayerRoomHubSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("MULTIPLAYER ROOMS", systemImage: "person.2.wave.2.fill")
-                    .font(.system(size: 12, weight: .black, design: .rounded))
-                    .tracking(1.4)
-                    .foregroundStyle(ArcadeTheme.mint)
-                Spacer()
-                Text("2–8 PLAYERS")
-                    .font(.system(size: 10, weight: .black, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.65))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-            }
-
-            // 1. CREATE A ROOM (HOST)
+    private var multiplayerControlDeck: some View {
+        HStack(spacing: 12) {
             Button {
                 ArcadeFeedback.shared.playButtonTap()
                 appState.openCreateRoom()
             } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 26, weight: .black))
-                        .foregroundStyle(.black)
-                        .frame(width: 48, height: 48)
-                        .background(Color.white.opacity(0.35), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Create a Room")
-                            .font(.system(size: 18, weight: .black, design: .rounded))
-                            .foregroundStyle(.black)
-                            .lineLimit(1)
-                        Text("Host a 4-letter party room & choose any minigame")
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
-                            .foregroundStyle(.black.opacity(0.75))
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(ArcadeTheme.inkOnGold)
+                            .frame(width: 34, height: 34)
+                            .background(Color.white.opacity(0.32), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .black))
+                            .foregroundStyle(ArcadeTheme.inkOnGold.opacity(0.55))
                     }
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 15, weight: .black))
-                        .foregroundStyle(.black.opacity(0.70))
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Create a room")
+                            .font(.system(size: 15, weight: .black, design: .rounded))
+                            .foregroundStyle(ArcadeTheme.inkOnGold)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                        Text("Host for 2–8 players")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundStyle(ArcadeTheme.inkOnGold.opacity(0.72))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.80)
+                    }
                 }
-                .padding(14)
-                .background(ArcadeTheme.goldButtonGradient, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .padding(13)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .buttonStyle(
+                TactileKeycapStyle(
+                    fill: ArcadeTheme.goldButtonGradient,
+                    lipColor: ArcadeTheme.goldLip,
+                    cornerRadius: 19,
+                    lipHeight: 4,
+                    topRimOpacity: 0.45
+                )
+            )
             .accessibilityIdentifier("home.createRoomButton")
 
-            // 2. JOIN A ROOM (CLIENT)
             Button {
                 ArcadeFeedback.shared.playButtonTap()
                 appState.openJoinRoom()
             } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: "wifi")
-                        .font(.system(size: 22, weight: .black))
-                        .foregroundStyle(ArcadeTheme.sky)
-                        .frame(width: 48, height: 48)
-                        .background(ArcadeTheme.sky.opacity(0.18), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Join a Room")
-                            .font(.system(size: 18, weight: .black, design: .rounded))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text("Find nearby Wi-Fi rooms or enter a 4-letter code")
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.72))
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Image(systemName: "wifi")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(ArcadeTheme.sky)
+                            .frame(width: 34, height: 34)
+                            .background(ArcadeTheme.sky.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(ArcadeTheme.sky.opacity(0.80))
                     }
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(ArcadeTheme.sky)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Join a room")
+                            .font(.system(size: 15, weight: .black, design: .rounded))
+                            .foregroundStyle(ArcadeTheme.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                        Text("Nearby or room code")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(ArcadeTheme.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.80)
+                    }
                 }
-                .padding(14)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 20).stroke(ArcadeTheme.sky.opacity(0.45), lineWidth: 1.5))
+                .padding(13)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .buttonStyle(
+                TactileKeycapStyle(
+                    fill: LinearGradient(
+                        colors: [Color(hex: 0x243A5E), Color(hex: 0x1A2C4A)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lipColor: Color(hex: 0x0C1628),
+                    cornerRadius: 19,
+                    lipHeight: 4,
+                    topRimOpacity: 0.22
+                )
+            )
             .accessibilityIdentifier("home.joinRoomButton")
         }
-        .padding(16)
-        .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 26).stroke(ArcadeTheme.mint.opacity(0.28), lineWidth: 1))
     }
 
-    // MARK: - Clear Play Solo Section Header
+    // MARK: - Section 1: Arcade Classics (Illustrated Full-Bleed Cartridges)
 
     private var playSoloSectionHeader: some View {
-        HStack {
-            Label("PLAY SOLO", systemImage: "gamecontroller.fill")
-                .font(.system(size: 12, weight: .black, design: .rounded))
-                .tracking(1.4)
-                .foregroundStyle(ArcadeTheme.gold)
+        HStack(alignment: .firstTextBaseline) {
+            Text("Arcade classics")
+                .font(.system(size: 20, weight: .black, design: .rounded))
+                .tracking(-0.3)
+                .foregroundStyle(ArcadeTheme.textPrimary)
             Spacer()
-            Text("INSTANT 1-PLAYER")
-                .font(.system(size: 10, weight: .black, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.6))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Color.white.opacity(0.08), in: Capsule())
+            Text("Solo or party")
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(ArcadeTheme.textTertiary)
         }
-        .padding(.horizontal, 4)
-        .padding(.top, 4)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("home.playSoloHeader")
     }
 
-    // MARK: - Solo WANTED! Card
+    private var wantedCartridge: some View {
+        let best = appState.wantedViewModel.soloHighScore
+        let previewFaces = Array(faceStore.activeLocalDeck.prefix(5))
 
-    private var featuredWantedCard: some View {
-        VStack(spacing: 14) {
+        return VStack(spacing: 0) {
+            // Illustrated Key Art Cover
             ZStack {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.98, green: 0.74, blue: 0.22),
-                        Color(red: 0.88, green: 0.44, blue: 0.14)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
+                WantedCartridgeArt()
 
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     HStack {
-                        Text("★ MINIGAME #1 ★")
-                            .font(.system(size: 11, weight: .black, design: .rounded))
-                            .tracking(1.6)
-                            .foregroundStyle(Color(red: 0.20, green: 0.08, blue: 0.02))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.35), in: Capsule())
+                        Text("WANTED!")
+                            .font(.system(size: 28, weight: .black, design: .rounded))
+                            .tracking(0.8)
+                            .foregroundStyle(Color(hex: 0x261103))
+                            .shadow(color: Color.white.opacity(0.32), radius: 0, y: 1)
                         Spacer()
-                        Label("SOLO", systemImage: "person.fill")
-                            .font(.system(size: 11, weight: .black, design: .rounded))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.black.opacity(0.35), in: Capsule())
+                        cartridgeTag("Timed", textColor: Color(hex: 0x2B1404), bg: Color.white.opacity(0.36))
                     }
 
-                    Text("WANTED!")
-                        .font(.system(size: 34, weight: .black, design: .rounded))
-                        .tracking(2)
-                        .foregroundStyle(Color(red: 0.14, green: 0.05, blue: 0.01))
-
+                    // Staggered live face lineup with featured center spotlight frame
                     HStack(spacing: 8) {
-                        ForEach(Array(faceStore.activeLocalDeck.prefix(5))) { face in
+                        ForEach(Array(previewFaces.enumerated()), id: \.element.id) { idx, face in
+                            let isCenter = (idx == previewFaces.count / 2)
+                            let size: CGFloat = isCenter ? 52 : 41
                             Image(uiImage: faceStore.image(for: face))
                                 .resizable()
                                 .interpolation(.high)
                                 .scaledToFit()
-                                .frame(width: 44, height: 44)
-                                .padding(3)
-                                .background(Color.black.opacity(0.88), in: Circle())
-                                .overlay(Circle().stroke(Color(red: 0.24, green: 0.10, blue: 0.02), lineWidth: 2))
-                                .shadow(color: .black.opacity(0.30), radius: 4, y: 2)
+                                .frame(width: size, height: size)
+                                .padding(isCenter ? 4 : 3)
+                                .background(Color(hex: 0x160C04), in: Circle())
+                                .overlay(
+                                    Circle().stroke(
+                                        isCenter ? Color.white : Color(hex: 0x3D1C04),
+                                        lineWidth: isCenter ? 2.6 : 1.8
+                                    )
+                                )
+                                .shadow(color: Color.black.opacity(isCenter ? 0.38 : 0.24), radius: isCenter ? 7 : 3, y: 3)
+                                .offset(y: isCenter ? -3 : (idx % 2 == 0 ? 3 : 0))
                         }
                     }
-
-                    Text("Spot the wanted face in cluttered stationary piles & calm lanes. Fastest tap wins!")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color(red: 0.16, green: 0.07, blue: 0.01).opacity(0.88))
-                        .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-
-            Button {
+            .frame(height: 138)
+            .clipped()
+            .contentShape(Rectangle())
+            .onTapGesture {
                 ArcadeFeedback.shared.playButtonTap()
                 appState.launchSoloWanted()
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "play.fill")
-                    Text("Play Solo — Wanted!")
+            }
+
+            // Integrated Matte Footer Bar
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Spot the target face")
+                        .font(.system(size: 14, weight: .heavy, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.textPrimary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                    Spacer()
-                    if appState.wantedViewModel.soloHighScore > 0 {
-                        Text("HI \(appState.wantedViewModel.soloHighScore)")
-                            .font(.system(size: 12, weight: .black, design: .monospaced))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.black.opacity(0.22), in: Capsule())
+                    if best > 0 {
+                        Text("Best score \(best)")
+                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(ArcadeTheme.gold)
+                            .lineLimit(1)
+                    } else {
+                        Text("Scan cluttered crowds and moving lanes")
+                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(ArcadeTheme.textSecondary)
+                            .lineLimit(1)
                     }
                 }
-                .font(.system(size: 16, weight: .black, design: .rounded))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
-                .background(ArcadeTheme.goldButtonGradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                Spacer(minLength: 4)
+
+                Button {
+                    ArcadeFeedback.shared.playButtonTap()
+                    appState.launchSoloWanted()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 11, weight: .black))
+                        Text("Play")
+                            .font(.system(size: 14, weight: .black, design: .rounded))
+                    }
+                    .foregroundStyle(ArcadeTheme.inkOnGold)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                }
+                .buttonStyle(
+                    TactileKeycapStyle(
+                        fill: ArcadeTheme.goldButtonGradient,
+                        lipColor: ArcadeTheme.goldLip,
+                        cornerRadius: 12,
+                        lipHeight: 3
+                    )
+                )
+                .accessibilityLabel("Play Wanted solo")
+                .accessibilityIdentifier("home.soloButton")
             }
-            .accessibilityIdentifier("home.soloButton")
+            .padding(.horizontal, 15)
+            .padding(.vertical, 12)
+            .background(ArcadeTheme.surfaceRaised)
         }
-        .padding(16)
-        .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 26).stroke(ArcadeTheme.cardBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color(hex: 0x09101F))
+                .offset(y: 4)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.16), lineWidth: 1.1)
+        )
+        .padding(.bottom, 4)
     }
 
-    // MARK: - Custom Face Studio Quick Entry
+    /// Compact inline utility strip attached visually under Wanted! for adding friends' photos.
+    private var customFacesStrip: some View {
+        let customCount = faceStore.customFaces.filter(\.isEnabled).count
+        let miniFaces = Array(faceStore.activeLocalDeck.prefix(3))
 
-    private var customFacesQuickCard: some View {
-        Button {
+        return Button {
             ArcadeFeedback.shared.playButtonTap()
             showFaceStudio = true
         } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(ArcadeTheme.coral.opacity(0.20))
-                        .frame(width: 50, height: 50)
-                    Image(systemName: "face.smiling.inverse")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundStyle(ArcadeTheme.coral)
+            HStack(spacing: 11) {
+                HStack(spacing: -10) {
+                    ForEach(miniFaces) { face in
+                        Image(uiImage: faceStore.image(for: face))
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                            .frame(width: 28, height: 28)
+                            .padding(2)
+                            .background(ArcadeTheme.surfaceWell, in: Circle())
+                            .overlay(Circle().stroke(ArcadeTheme.surfaceRaised, lineWidth: 2))
+                    }
                 }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Custom Faces Studio")
-                        .font(.system(size: 16, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
-                    let customCount = faceStore.customFaces.filter(\.isEnabled).count
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Custom faces")
+                        .font(.system(size: 13.5, weight: .heavy, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.textPrimary)
                     Text(
                         customCount >= 2
-                            ? "\(customCount) auto-cropped faces active in Wanted!"
-                            : "Upload photos — Vision auto-crops & matches face sizes"
+                            ? "\(customCount) custom faces active in Wanted!"
+                            : "Add photos of friends or pets to Wanted!"
                     )
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .multilineTextAlignment(.leading)
+                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(ArcadeTheme.textSecondary)
+                    .lineLimit(1)
                 }
 
-                Spacer()
+                Spacer(minLength: 4)
 
-                Image(systemName: "plus.circle.fill")
-                    .font(.system(size: 24))
-                    .foregroundStyle(ArcadeTheme.gold)
+                Text(customCount >= 2 ? "Edit" : "Add")
+                    .font(.system(size: 12, weight: .heavy, design: .rounded))
+                    .foregroundStyle(ArcadeTheme.coral)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(ArcadeTheme.coral.opacity(0.16), in: Capsule())
             }
-            .padding(14)
-            .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(ArcadeTheme.coral.opacity(0.35), lineWidth: 1.5))
+            .padding(.horizontal, 13)
+            .padding(.vertical, 10)
+            .consolePanel(cornerRadius: 16, fill: Color(hex: 0x16243D), borderColor: ArcadeTheme.coral.opacity(0.28))
         }
+        .buttonStyle(CartridgePressStyle(depth: 1.5))
         .accessibilityIdentifier("home.faceStudioButton")
     }
 
-    // MARK: - Solo TIMBER! Card
-
-    private var featuredTimberCard: some View {
-        soloGameCard(
-            badge: "★ MINIGAME #2 ★",
-            title: "TIMBER!",
-            emojiLead: "🪓",
-            emojiTrail: "🌲",
-            summary: "Chop an endless tree with a branch at every chop! Tap the safe side opposite each branch or take a 0.5s bonk penalty!",
-            gradient: [Color(red: 0.16, green: 0.72, blue: 0.44), Color(red: 0.08, green: 0.36, blue: 0.24)],
-            accentColor: ArcadeTheme.mint,
-            soloTitle: "Play Solo — Timber!",
-            soloBadge: appState.timberViewModel.soloBestChops > 0 ? "BEST \(appState.timberViewModel.soloBestChops)" : nil,
-            soloId: "home.timberSoloButton",
-            onSolo: { appState.launchSoloTimber() }
+    private var timberCartridge: some View {
+        let best = appState.timberViewModel.soloBestChops
+        return arcadeCartridge(
+            title: "Timber!",
+            ruleTag: "30s",
+            tagline: "Chop around every branch",
+            detail: best > 0 ? "Best \(best) chops" : "Tap left or right opposite each limb",
+            detailColor: best > 0 ? ArcadeTheme.mint : ArcadeTheme.textSecondary,
+            buttonFill: LinearGradient(
+                colors: [Color(hex: 0x4CE892), Color(hex: 0x20B866)],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            buttonLip: ArcadeTheme.mintLip,
+            buttonId: "home.timberSoloButton",
+            accessibilityLabel: "Play Timber solo",
+            onPlay: { appState.launchSoloTimber() },
+            artwork: { TimberCartridgeArt() }
         )
     }
 
-    // MARK: - Solo MATHLETICS Card
-
-    private var featuredMathleticsCard: some View {
-        soloGameCard(
-            badge: "★ MINIGAME #3 ★",
-            title: "MATHLETICS",
-            emojiLead: "🧮",
-            emojiTrail: "⏱️",
-            summary: "Solve rapid-fire arithmetic like 2+23 and 4×10 on the 0ms number pad in 60 seconds!",
-            gradient: [Color(red: 0.22, green: 0.72, blue: 1.00), Color(red: 0.06, green: 0.42, blue: 0.86)],
-            accentColor: Color(red: 0.36, green: 0.84, blue: 1.00),
-            soloTitle: "Play Solo — Mathletics",
-            soloBadge: appState.mathleticsViewModel.soloBestScore > 0 ? "BEST \(appState.mathleticsViewModel.soloBestScore)" : nil,
-            soloId: "home.mathleticsSoloButton",
-            onSolo: { appState.launchSoloMathletics() }
+    private var mathleticsCartridge: some View {
+        let best = appState.mathleticsViewModel.soloBestScore
+        return arcadeCartridge(
+            title: "Mathletics",
+            ruleTag: "60s",
+            tagline: "Mental math race",
+            detail: best > 0 ? "Best \(best) solved" : "Quick arithmetic on a touch keypad",
+            detailColor: best > 0 ? ArcadeTheme.sky : ArcadeTheme.textSecondary,
+            buttonFill: ArcadeTheme.skyButtonGradient,
+            buttonLip: ArcadeTheme.skyLip,
+            buttonId: "home.mathleticsSoloButton",
+            accessibilityLabel: "Play Mathletics solo",
+            onPlay: { appState.launchSoloMathletics() },
+            artwork: { MathleticsCartridgeArt() }
         )
     }
 
-    // MARK: - Shared Solo Minigame Card Template
-
-    private func soloGameCard(
-        badge: String,
+    private func arcadeCartridge<Artwork: View>(
         title: String,
-        emojiLead: String,
-        emojiTrail: String,
-        summary: String,
-        gradient: [Color],
-        accentColor: Color,
-        soloTitle: String,
-        soloBadge: String?,
-        soloId: String,
-        onSolo: @escaping () -> Void
+        ruleTag: String,
+        tagline: String,
+        detail: String,
+        detailColor: Color,
+        buttonFill: LinearGradient,
+        buttonLip: Color,
+        buttonId: String,
+        accessibilityLabel: String,
+        onPlay: @escaping () -> Void,
+        @ViewBuilder artwork: () -> Artwork
     ) -> some View {
-        VStack(spacing: 14) {
-            ZStack {
-                LinearGradient(colors: gradient, startPoint: .topLeading, endPoint: .bottomTrailing)
+        VStack(spacing: 0) {
+            ZStack(alignment: .leading) {
+                artwork()
 
-                VStack(spacing: 9) {
-                    HStack {
-                        Text(badge)
-                            .font(.system(size: 11, weight: .black, design: .rounded))
-                            .tracking(1.6)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.black.opacity(0.32), in: Capsule())
-                        Spacer()
-                        Label("SOLO", systemImage: "person.fill")
-                            .font(.system(size: 11, weight: .black, design: .rounded))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.black.opacity(0.32), in: Capsule())
-                    }
-
-                    HStack(spacing: 8) {
-                        Text(emojiLead)
-                            .font(.system(size: 26))
-                        Text(title)
-                            .font(.system(size: 26, weight: .black, design: .rounded))
-                            .tracking(1.2)
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text(emojiTrail)
-                            .font(.system(size: 26))
-                    }
-
-                    Text(summary)
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .multilineTextAlignment(.center)
-                }
-                .padding(16)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-
-            Button {
-                ArcadeFeedback.shared.playButtonTap()
-                onSolo()
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "play.fill")
-                    Text(soloTitle)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
+                VStack(alignment: .leading, spacing: 6) {
+                    cartridgeTag(ruleTag, textColor: .white, bg: Color.black.opacity(0.30))
                     Spacer()
-                    if let soloBadge {
-                        Text(soloBadge)
-                            .font(.system(size: 12, weight: .black, design: .monospaced))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.black.opacity(0.22), in: Capsule())
-                    }
+                    Text(title)
+                        .font(.system(size: 27, weight: .black, design: .rounded))
+                        .tracking(-0.4)
+                        .foregroundStyle(.white)
+                        .shadow(color: Color.black.opacity(0.28), radius: 4, y: 2)
                 }
-                .font(.system(size: 16, weight: .black, design: .rounded))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 14)
-                .background(
-                    LinearGradient(colors: [.white.opacity(0.94), accentColor], startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                )
             }
-            .accessibilityIdentifier(soloId)
+            .frame(height: 108)
+            .clipped()
+            .contentShape(Rectangle())
+            .onTapGesture {
+                ArcadeFeedback.shared.playButtonTap()
+                onPlay()
+            }
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tagline)
+                        .font(.system(size: 14, weight: .heavy, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.textPrimary)
+                        .lineLimit(1)
+                    Text(detail)
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(detailColor)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    ArcadeFeedback.shared.playButtonTap()
+                    onPlay()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 11, weight: .black))
+                        Text("Play")
+                            .font(.system(size: 14, weight: .black, design: .rounded))
+                    }
+                    .foregroundStyle(Color(hex: 0x041A12))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                }
+                .buttonStyle(
+                    TactileKeycapStyle(
+                        fill: buttonFill,
+                        lipColor: buttonLip,
+                        cornerRadius: 12,
+                        lipHeight: 3
+                    )
+                )
+                .accessibilityLabel(accessibilityLabel)
+                .accessibilityIdentifier(buttonId)
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 12)
+            .background(ArcadeTheme.surfaceRaised)
         }
-        .padding(16)
-        .background(ArcadeTheme.cardSurface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 26).stroke(accentColor.opacity(0.28), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color(hex: 0x09101F))
+                .offset(y: 4)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1.1)
+        )
+        .padding(.bottom, 4)
     }
 
-    // MARK: - Lumosity Brain Gym & DS Brain Age Sections
+    private func cartridgeTag(_ text: String, textColor: Color, bg: Color) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .heavy, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(textColor)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(bg, in: Capsule())
+    }
+
+    // MARK: - Section 2: Brain Gym (Matte Jewel Studio Tiles)
 
     private var lumositySectionHeader: some View {
-        HStack {
-            Label("LUMOSITY BRAIN GYM", systemImage: "brain.head.profile")
-                .font(.system(size: 12, weight: .black, design: .rounded))
-                .tracking(1.3)
-                .foregroundStyle(Color(hex: 0x2DD4BF))
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Brain gym")
+                    .font(.system(size: 20, weight: .black, design: .rounded))
+                    .tracking(-0.3)
+                    .foregroundStyle(ArcadeTheme.textPrimary)
+                Text("Speed, memory, and focus")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(ArcadeTheme.textSecondary)
+            }
             Spacer()
-            Text("6 GAMES")
-                .font(.system(size: 10, weight: .black, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.62))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Color.white.opacity(0.08), in: Capsule())
+            Text("6 games")
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(Color(hex: 0x5EEAD4))
         }
-        .padding(.horizontal, 4)
-        .padding(.top, 6)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("home.lumosityHeader")
     }
 
-    private var brainAgeSectionHeader: some View {
-        HStack {
-            Label("DS BRAIN AGE CLASSICS", systemImage: "book.closed.fill")
-                .font(.system(size: 12, weight: .black, design: .rounded))
-                .tracking(1.3)
-                .foregroundStyle(Color(hex: 0xF59E0B))
-            Spacer()
-            Text("AGE 20–80")
-                .font(.system(size: 10, weight: .black, design: .monospaced))
-                .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.68))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Color(red: 0.84, green: 0.16, blue: 0.16).opacity(0.28), in: Capsule())
-        }
-        .padding(.horizontal, 4)
-        .padding(.top, 6)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("home.brainAgeHeader")
-    }
-
-    private func brainGameGrid(games: [MinigameDefinition], isBrainAgeStyle: Bool) -> some View {
+    private func brainGymGrid(games: [MinigameDefinition]) -> some View {
         let pairIndices = stride(from: 0, to: games.count, by: 2).map { $0 }
         return VStack(spacing: 12) {
             ForEach(pairIndices, id: \.self) { startIdx in
                 HStack(spacing: 12) {
-                    compactBrainCard(def: games[startIdx], isBrainAgeStyle: isBrainAgeStyle)
+                    brainGymTile(def: games[startIdx])
                     if startIdx + 1 < games.count {
-                        compactBrainCard(def: games[startIdx + 1], isBrainAgeStyle: isBrainAgeStyle)
+                        brainGymTile(def: games[startIdx + 1])
                     } else {
                         Color.clear.frame(maxWidth: .infinity)
                     }
@@ -695,143 +791,657 @@ public struct HomeView: View {
         }
     }
 
-    private func compactBrainCard(def: MinigameDefinition, isBrainAgeStyle: Bool) -> some View {
+    private func brainGymTile(def: MinigameDefinition) -> some View {
         let primary = Color(hex: def.primaryHex)
         let secondary = Color(hex: def.secondaryHex)
         let bestScore = brainSession.bestScore(for: def.id)
+
+        return Button {
+            ArcadeFeedback.shared.playButtonTap()
+            appState.launchSoloBrainGame(def.id)
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                BrainGymWatermark(gameId: def.id, tint: primary)
+                    .frame(width: 78, height: 78)
+                    .padding(.top, 20)
+                    .padding(.trailing, 4)
+                    .allowsHitTesting(false)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .center) {
+                        Image(systemName: def.systemImage)
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(primary.opacity(0.28), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(primary.opacity(0.65), lineWidth: 1)
+                            )
+
+                        Spacer(minLength: 4)
+
+                        rulePill(for: def.id, isPaper: false)
+                    }
+
+                    Spacer(minLength: 10)
+
+                    Text(displayTitle(for: def))
+                        .font(.system(size: 15.5, weight: .black, design: .rounded))
+                        .tracking(-0.2)
+                        .foregroundStyle(ArcadeTheme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.76)
+
+                    Text(conciseSubtitle(for: def.id))
+                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.textSecondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .padding(.top, 2)
+
+                    Spacer(minLength: 8)
+
+                    HStack(spacing: 4) {
+                        if bestScore > 0 {
+                            Text("Best \(bestScore)")
+                                .font(.system(size: 11, weight: .heavy, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(primary)
+                        } else {
+                            Text(skillLabel(for: def.id))
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(primary.opacity(0.92))
+                        }
+
+                        Spacer()
+
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 9, weight: .black))
+                            .foregroundStyle(ArcadeTheme.inkColor(onHex: def.primaryHex))
+                            .frame(width: 24, height: 24)
+                            .background(primary, in: Circle())
+                    }
+                }
+                .padding(13)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 150)
+            .background(
+                ZStack {
+                    Color(hex: 0x14223B)
+                    LinearGradient(
+                        colors: [secondary.opacity(0.36), Color.clear],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                }
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: 19, style: .continuous)
+                    .fill(Color(hex: 0x09101F))
+                    .offset(y: 3)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 19, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [primary.opacity(0.50), Color.white.opacity(0.08)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 1.1
+                    )
+            )
+            .padding(.bottom, 3)
+        }
+        .buttonStyle(CartridgePressStyle(depth: 3))
+        .accessibilityLabel("Play \(displayTitle(for: def)), \(def.id.usesLives ? "3 lives, no timer" : "timed")")
+        .accessibilityIdentifier("home.\(def.id.rawValue)SoloButton")
+    }
+
+    // MARK: - Section 3: DS Brain Age (Ruled Stationery Notebook Cards)
+
+    private var brainAgeSectionHeader: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Brain Age")
+                    .font(.system(size: 22, weight: .bold, design: .serif))
+                    .foregroundStyle(ArcadeTheme.paper)
+                Text("Classic notebook training drills")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(ArcadeTheme.textSecondary)
+            }
+            Spacer()
+            Text("Rated 20–80")
+                .font(.system(size: 11, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Color(hex: 0xFFCCC7))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(ArcadeTheme.stampRed.opacity(0.32), in: Capsule())
+                .overlay(Capsule().strokeBorder(ArcadeTheme.stampRed.opacity(0.55), lineWidth: 1))
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("home.brainAgeHeader")
+    }
+
+    private func brainAgeGrid(games: [MinigameDefinition]) -> some View {
+        let pairIndices = stride(from: 0, to: games.count, by: 2).map { $0 }
+        return VStack(spacing: 12) {
+            ForEach(pairIndices, id: \.self) { startIdx in
+                HStack(spacing: 12) {
+                    brainAgeNotebookCard(def: games[startIdx])
+                    if startIdx + 1 < games.count {
+                        brainAgeNotebookCard(def: games[startIdx + 1])
+                    } else {
+                        Color.clear.frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+    }
+
+    private func brainAgeNotebookCard(def: MinigameDefinition) -> some View {
+        let primary = Color(hex: def.primaryHex)
+        let secondary = Color(hex: def.secondaryHex)
         let bestAge = brainSession.bestBrainAge(for: def.id)
 
         return Button {
             ArcadeFeedback.shared.playButtonTap()
             appState.launchSoloBrainGame(def.id)
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: def.systemImage)
-                        .font(.system(size: 14, weight: .black))
-                        .foregroundStyle(isBrainAgeStyle ? .white : .black)
-                        .frame(width: 28, height: 28)
-                        .background(primary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            ZStack {
+                NotebookCardBackground()
 
-                    Spacer(minLength: 2)
-
-                    Text(def.skillTag)
-                        .font(.system(size: 8.5, weight: .black, design: .rounded))
-                        .tracking(0.6)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .foregroundStyle(isBrainAgeStyle ? secondary : primary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(
-                            (isBrainAgeStyle ? primary.opacity(0.16) : Color.white.opacity(0.10)),
-                            in: Capsule()
-                        )
-                }
-
-                Text(def.title)
-                    .font(.system(size: 14, weight: .black, design: .rounded))
-                    .foregroundStyle(isBrainAgeStyle ? Color(red: 0.14, green: 0.14, blue: 0.18) : .white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-
-                Text(def.subtitle)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(isBrainAgeStyle ? Color(red: 0.30, green: 0.30, blue: 0.35) : .white.opacity(0.76))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-
-                Spacer(minLength: 2)
-
-                HStack(spacing: 6) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 10, weight: .black))
-                    Text("PLAY")
-                        .font(.system(size: 11, weight: .black, design: .rounded))
-                    Spacer(minLength: 2)
-                    if isBrainAgeStyle, let age = bestAge {
-                        Text("AGE \(age)")
-                            .font(.system(size: 9.5, weight: .black, design: .monospaced))
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .top) {
+                        Image(systemName: def.systemImage)
+                            .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color(red: 0.84, green: 0.16, blue: 0.16), in: Capsule())
-                    } else if bestScore > 0 {
-                        Text("\(bestScore)")
-                            .font(.system(size: 9.5, weight: .black, design: .monospaced))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.black.opacity(0.22), in: Capsule())
-                    } else if def.id.usesLives {
-                        HStack(spacing: 2) {
-                            Image(systemName: "heart.fill")
-                                .font(.system(size: 8.5, weight: .black))
-                            Text("\(def.id.defaultLivesCount)")
-                                .font(.system(size: 9.5, weight: .black, design: .monospaced))
+                            .frame(width: 28, height: 28)
+                            .background(secondary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                        Spacer(minLength: 4)
+
+                        if let age = bestAge {
+                            // Miniature authentic red circular hanko stamp
+                            VStack(spacing: -2) {
+                                Text("AGE")
+                                    .font(.system(size: 6, weight: .black, design: .rounded))
+                                Text("\(age)")
+                                    .font(.system(size: 12, weight: .black, design: .rounded))
+                                    .monospacedDigit()
+                            }
+                            .foregroundStyle(ArcadeTheme.stampRed)
+                            .frame(width: 32, height: 32)
+                            .overlay(Circle().stroke(ArcadeTheme.stampRed, lineWidth: 1.8))
+                            .rotationEffect(.degrees(-8))
+                        } else {
+                            rulePill(for: def.id, isPaper: true)
                         }
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Color.black.opacity(0.18), in: Capsule())
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Text(displayTitle(for: def))
+                        .font(.system(size: 16, weight: .bold, design: .serif))
+                        .foregroundStyle(ArcadeTheme.paperInk)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.76)
+
+                    Text(conciseSubtitle(for: def.id))
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.paperMuted)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .padding(.top, 2)
+
+                    Spacer(minLength: 8)
+
+                    HStack(spacing: 4) {
+                        Text(skillLabel(for: def.id))
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundStyle(secondary)
+
+                        Spacer()
+
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 9, weight: .black))
+                            .foregroundStyle(.white)
+                            .frame(width: 24, height: 24)
+                            .background(secondary, in: Circle())
                     }
                 }
-                .foregroundStyle(isBrainAgeStyle ? .white : .black)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(
-                    LinearGradient(
-                        colors: isBrainAgeStyle ? [primary, secondary] : [.white.opacity(0.92), primary],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                )
+                .padding(.leading, 18)
+                .padding(.trailing, 12)
+                .padding(.vertical, 12)
             }
-            .padding(12)
             .frame(maxWidth: .infinity)
-            .frame(height: 152)
+            .frame(height: 148)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .background(
-                isBrainAgeStyle
-                    ? AnyShapeStyle(Color(red: 0.97, green: 0.95, blue: 0.89))
-                    : AnyShapeStyle(
-                        LinearGradient(
-                            colors: [secondary.opacity(0.46), Color(red: 0.08, green: 0.09, blue: 0.16)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    ),
-                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(ArcadeTheme.paperShadow)
+                    .offset(y: 3)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(primary.opacity(isBrainAgeStyle ? 0.55 : 0.42), lineWidth: 1.4)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.black.opacity(0.10), lineWidth: 1)
             )
+            .padding(.bottom, 3)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CartridgePressStyle(depth: 3))
+        .accessibilityLabel("Play \(displayTitle(for: def)), \(def.id.usesLives ? "3 lives, no timer" : "timed")")
         .accessibilityIdentifier("home.\(def.id.rawValue)SoloButton")
     }
 
-    // MARK: - Footer Info Card
-
-    private var architectureReadyCard: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "square.grid.2x2.fill")
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(ArcadeTheme.sky)
-                .frame(width: 42, height: 42)
-                .background(ArcadeTheme.sky.opacity(0.16), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("15 Minigames • Host-Synced P2P")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                Text("3 arcade games, 6 Lumosity-style games, and 6 DS Brain Age classics — solo or local Wi-Fi.")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.6))
+    @ViewBuilder
+    private func rulePill(for id: MinigameID, isPaper: Bool) -> some View {
+        if id.usesLives {
+            HStack(spacing: 2.5) {
+                Image(systemName: "heart.fill")
+                    .font(.system(size: 8.5, weight: .bold))
+                Text("\(id.defaultLivesCount)")
+                    .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
             }
-            Spacer()
+            .foregroundStyle(isPaper ? ArcadeTheme.stampRed : Color(hex: 0xFF8FA3))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(
+                (isPaper ? ArcadeTheme.stampRed.opacity(0.11) : Color(hex: 0xFF4D6D, alpha: 0.18)),
+                in: Capsule()
+            )
+        } else {
+            Text("60s")
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(isPaper ? ArcadeTheme.paperMuted : ArcadeTheme.textSecondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(
+                    (isPaper ? Color.black.opacity(0.06) : Color.white.opacity(0.08)),
+                    in: Capsule()
+                )
         }
-        .padding(14)
-        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
+    }
+
+    // MARK: - Quiet Colophon
+
+    private var colophonFooter: some View {
+        Text("15 games for solo and local Wi-Fi play")
+            .font(.system(size: 12, weight: .medium, design: .rounded))
+            .foregroundStyle(ArcadeTheme.textTertiary)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.top, 12)
+    }
+
+    // MARK: - Display Copy Helpers (Clean Sentence / Title Case)
+
+    private func displayTitle(for def: MinigameDefinition) -> String {
+        switch def.id {
+        case .speedMatch: return "Speed Match"
+        case .memoryMatrix: return "Memory Matrix"
+        case .lostInMigration: return "Lost in Migration"
+        case .colorMatch: return "Color Match"
+        case .chalkboardChallenge: return "Chalkboard"
+        case .ebbAndFlow: return "Ebb & Flow"
+        case .lowToHigh: return "Low to High"
+        case .headCount: return "Head Count"
+        case .triangleMath: return "Triangle Math"
+        case .connectMaze: return "Connect Maze"
+        case .numberCruncher: return "Number Cruncher"
+        case .timeLapse: return "Time Lapse"
+        default: return def.shortTitle
+        }
+    }
+
+    private func conciseSubtitle(for id: MinigameID) -> String {
+        switch id {
+        case .speedMatch: return "Match each card to the last"
+        case .memoryMatrix: return "Recall the glowing tile grid"
+        case .lostInMigration: return "Swipe the center bird's path"
+        case .colorMatch: return "Word meaning vs ink color"
+        case .chalkboardChallenge: return "Pick the greater equation"
+        case .ebbAndFlow: return "Swipe leaf direction or drift"
+        case .lowToHigh: return "Tap 1 to hide, recall in order"
+        case .headCount: return "Track who stays inside"
+        case .triangleMath: return "Solve down to the tip"
+        case .connectMaze: return "Link A, 1, B, 2 in order"
+        case .numberCruncher: return "Count moving digits fast"
+        case .timeLapse: return "Find elapsed clock time"
+        default: return ""
+        }
+    }
+
+    private func skillLabel(for id: MinigameID) -> String {
+        switch id {
+        case .speedMatch: return "Speed"
+        case .memoryMatrix: return "Memory"
+        case .lostInMigration: return "Attention"
+        case .colorMatch: return "Flexibility"
+        case .chalkboardChallenge: return "Logic"
+        case .ebbAndFlow: return "Switching"
+        case .lowToHigh: return "Memory"
+        case .headCount: return "Tracking"
+        case .triangleMath: return "Arithmetic"
+        case .connectMaze: return "Agility"
+        case .numberCruncher: return "Attention"
+        case .timeLapse: return "Time"
+        default: return "Arcade"
+        }
+    }
+}
+
+// MARK: - Bespoke Vector Cartridge Artwork
+
+/// Warm spotlight sunburst cover art for the Wanted! cartridge.
+private struct WantedCartridgeArt: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(hex: 0xFFCC42), Color(hex: 0xE87A18)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            Canvas { context, size in
+                let center = CGPoint(x: size.width * 0.5, y: size.height * 0.66)
+                let radius = max(size.width, size.height) * 0.95
+                let rays = 14
+                for i in 0..<rays {
+                    let a0 = (Double(i) / Double(rays)) * .pi * 2.0
+                    let a1 = a0 + (.pi / Double(rays)) * 0.65
+                    var wedge = Path()
+                    wedge.move(to: center)
+                    wedge.addLine(to: CGPoint(x: center.x + CGFloat(cos(a0)) * radius, y: center.y + CGFloat(sin(a0)) * radius))
+                    wedge.addLine(to: CGPoint(x: center.x + CGFloat(cos(a1)) * radius, y: center.y + CGFloat(sin(a1)) * radius))
+                    wedge.closeSubpath()
+                    context.fill(wedge, with: .color(Color.white.opacity(0.11)))
+                }
+
+                // Subtle spotlight ring framing the center wanted face
+                let glowR: CGFloat = 52
+                let glowRect = CGRect(x: center.x - glowR, y: center.y - glowR, width: glowR * 2, height: glowR * 2)
+                context.stroke(
+                    Path(ellipseIn: glowRect),
+                    with: .color(Color(hex: 0x3D1C04, alpha: 0.14)),
+                    style: StrokeStyle(lineWidth: 2, dash: [6, 5])
+                )
+            }
+        }
+    }
+}
+
+/// Layered pine hills, segmented wood trunk, branches, and wood-chips for Timber!
+private struct TimberCartridgeArt: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(hex: 0x1A6B4A), Color(hex: 0x0B2E21)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            Canvas { context, size in
+                // Distant forest ridge
+                var hill = Path()
+                hill.move(to: CGPoint(x: 0, y: size.height))
+                hill.addLine(to: CGPoint(x: 0, y: size.height * 0.68))
+                hill.addQuadCurve(
+                    to: CGPoint(x: size.width * 0.55, y: size.height * 0.62),
+                    control: CGPoint(x: size.width * 0.25, y: size.height * 0.42)
+                )
+                hill.addQuadCurve(
+                    to: CGPoint(x: size.width, y: size.height * 0.54),
+                    control: CGPoint(x: size.width * 0.80, y: size.height * 0.38)
+                )
+                hill.addLine(to: CGPoint(x: size.width, y: size.height))
+                hill.closeSubpath()
+                context.fill(hill, with: .color(Color(hex: 0x082218, alpha: 0.48)))
+
+                // Background pine silhouettes
+                let trees: [(x: CGFloat, h: CGFloat, alpha: Double)] = [
+                    (0.52, 54, 0.28),
+                    (0.62, 68, 0.34),
+                    (0.91, 58, 0.28)
+                ]
+                for t in trees {
+                    let tx = size.width * t.x
+                    var pine = Path()
+                    pine.move(to: CGPoint(x: tx, y: size.height - t.h))
+                    pine.addLine(to: CGPoint(x: tx - t.h * 0.34, y: size.height))
+                    pine.addLine(to: CGPoint(x: tx + t.h * 0.34, y: size.height))
+                    pine.closeSubpath()
+                    context.fill(pine, with: .color(Color(hex: 0x061A12, alpha: t.alpha)))
+                }
+
+                // Bold stylized cedar trunk on the right
+                let trunkW: CGFloat = 34
+                let trunkX = size.width * 0.77 - trunkW * 0.5
+                let trunkRect = CGRect(x: trunkX, y: -4, width: trunkW, height: size.height + 8)
+                context.fill(Path(trunkRect), with: .color(Color(hex: 0x7A4726)))
+                context.fill(
+                    Path(CGRect(x: trunkX + trunkW * 0.60, y: -4, width: trunkW * 0.40, height: size.height + 8)),
+                    with: .color(Color(hex: 0x5A3219))
+                )
+
+                // Alternating leafy branches
+                let leftBranch = CGRect(x: trunkX - 42, y: size.height * 0.24, width: 44, height: 11)
+                context.fill(Path(roundedRect: leftBranch, cornerRadius: 5), with: .color(Color(hex: 0x6E3E20)))
+                context.fill(
+                    Path(ellipseIn: CGRect(x: trunkX - 58, y: size.height * 0.13, width: 42, height: 22)),
+                    with: .color(Color(hex: 0x2FD17C))
+                )
+
+                let rightBranch = CGRect(x: trunkX + trunkW - 2, y: size.height * 0.60, width: 40, height: 11)
+                context.fill(Path(roundedRect: rightBranch, cornerRadius: 5), with: .color(Color(hex: 0x5A3219)))
+                context.fill(
+                    Path(ellipseIn: CGRect(x: trunkX + trunkW + 14, y: size.height * 0.49, width: 40, height: 21)),
+                    with: .color(Color(hex: 0x26B56A))
+                )
+
+                // Crisp wood-chip shards flying left from a fresh chop
+                let chips: [(x: CGFloat, y: CGFloat, s: CGFloat)] = [
+                    (trunkX - 18, size.height * 0.72, 9),
+                    (trunkX - 36, size.height * 0.64, 7),
+                    (trunkX - 28, size.height * 0.84, 6)
+                ]
+                for c in chips {
+                    var tri = Path()
+                    tri.move(to: CGPoint(x: c.x, y: c.y))
+                    tri.addLine(to: CGPoint(x: c.x - c.s, y: c.y + c.s * 0.4))
+                    tri.addLine(to: CGPoint(x: c.x - c.s * 0.2, y: c.y + c.s))
+                    tri.closeSubpath()
+                    context.fill(tri, with: .color(Color(hex: 0xF5C97B, alpha: 0.85)))
+                }
+            }
+        }
+    }
+}
+
+/// Sleek race track stripes and tilted equation tiles for Mathletics.
+private struct MathleticsCartridgeArt: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(hex: 0x1D7BE0), Color(hex: 0x0B387A)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            Canvas { context, size in
+                // Diagonal racing track lanes
+                for i in 0..<4 {
+                    let y = size.height * CGFloat(0.20 + Double(i) * 0.22)
+                    var lane = Path()
+                    lane.move(to: CGPoint(x: 0, y: y + 12))
+                    lane.addLine(to: CGPoint(x: size.width, y: y - 16))
+                    context.stroke(
+                        lane,
+                        with: .color(Color.white.opacity(i % 2 == 0 ? 0.14 : 0.08)),
+                        style: StrokeStyle(lineWidth: 2, dash: i % 2 == 0 ? [] : [8, 8])
+                    )
+                }
+
+                // Soft right-side highlight glow
+                let cx = size.width * 0.78
+                let cy = size.height * 0.50
+                let glow = GraphicsContext.Shading.radialGradient(
+                    Gradient(colors: [Color(hex: 0x7FD4FF, alpha: 0.26), Color.clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: 6,
+                    endRadius: 96
+                )
+                context.fill(Path(CGRect(origin: .zero, size: size)), with: glow)
+            }
+
+            HStack {
+                Spacer()
+                ZStack {
+                    equationCard("2 + 23", angle: -8, offsetX: -38, offsetY: -18, opacity: 0.72)
+                    equationCard("4 × 10", angle: 5, offsetX: -6, offsetY: 16, opacity: 0.92)
+                    equationCard("= 40", angle: -3, offsetX: 30, offsetY: -10, opacity: 0.62)
+                }
+                .padding(.trailing, 24)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func equationCard(_ text: String, angle: Double, offsetX: CGFloat, offsetY: CGFloat, opacity: Double) -> some View {
+        Text(text)
+            .font(.system(size: 14, weight: .black, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(.white.opacity(opacity))
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
+            )
+            .rotationEffect(.degrees(angle))
+            .offset(x: offsetX, y: offsetY)
+    }
+}
+
+/// Subtle mechanic-inspired geometric vector watermark inside each Brain Gym tile.
+private struct BrainGymWatermark: View {
+    let gameId: MinigameID
+    let tint: Color
+
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width
+            let h = size.height
+            let stroke = GraphicsContext.Shading.color(tint.opacity(0.24))
+            let fill = GraphicsContext.Shading.color(tint.opacity(0.16))
+
+            switch gameId {
+            case .speedMatch:
+                let back = CGRect(x: w * 0.16, y: h * 0.18, width: w * 0.44, height: h * 0.56)
+                let front = CGRect(x: w * 0.36, y: h * 0.28, width: w * 0.44, height: h * 0.56)
+                context.stroke(Path(roundedRect: back, cornerRadius: 7), with: stroke, lineWidth: 2)
+                context.fill(Path(roundedRect: front, cornerRadius: 7), with: fill)
+                context.stroke(Path(roundedRect: front, cornerRadius: 7), with: stroke, lineWidth: 2)
+
+            case .memoryMatrix:
+                let lit: Set<Int> = [0, 2, 4, 7]
+                let gap: CGFloat = 4
+                let cell = (min(w, h) * 0.72 - gap * 2) / 3.0
+                let ox = w * 0.18
+                let oy = h * 0.16
+                for r in 0..<3 {
+                    for c in 0..<3 {
+                        let rect = CGRect(x: ox + CGFloat(c) * (cell + gap), y: oy + CGFloat(r) * (cell + gap), width: cell, height: cell)
+                        let path = Path(roundedRect: rect, cornerRadius: 3.5)
+                        if lit.contains(r * 3 + c) {
+                            context.fill(path, with: stroke)
+                        } else {
+                            context.stroke(path, with: fill, lineWidth: 1.4)
+                        }
+                    }
+                }
+
+            case .lostInMigration:
+                let pts: [(CGFloat, CGFloat, Bool)] = [
+                    (0.50, 0.50, true),
+                    (0.26, 0.30, false),
+                    (0.74, 0.30, false),
+                    (0.26, 0.70, false),
+                    (0.74, 0.70, false)
+                ]
+                for (nx, ny, flip) in pts {
+                    var chev = Path()
+                    let px = w * nx
+                    let py = h * ny
+                    let dir: CGFloat = flip ? -1 : 1
+                    chev.move(to: CGPoint(x: px - 6 * dir, y: py - 7))
+                    chev.addLine(to: CGPoint(x: px + 6 * dir, y: py))
+                    chev.addLine(to: CGPoint(x: px - 6 * dir, y: py + 7))
+                    context.stroke(
+                        chev,
+                        with: flip ? GraphicsContext.Shading.color(tint.opacity(0.36)) : stroke,
+                        style: StrokeStyle(lineWidth: flip ? 2.6 : 1.8, lineCap: .round, lineJoin: .round)
+                    )
+                }
+
+            case .colorMatch:
+                let top = CGRect(x: w * 0.18, y: h * 0.22, width: w * 0.64, height: h * 0.22)
+                let bot = CGRect(x: w * 0.18, y: h * 0.56, width: w * 0.64, height: h * 0.22)
+                context.stroke(Path(roundedRect: top, cornerRadius: 6), with: stroke, lineWidth: 2)
+                context.fill(Path(roundedRect: bot, cornerRadius: 6), with: fill)
+                context.stroke(Path(roundedRect: bot, cornerRadius: 6), with: stroke, lineWidth: 2)
+
+            case .chalkboardChallenge:
+                let left = CGRect(x: w * 0.14, y: h * 0.28, width: w * 0.28, height: h * 0.44)
+                let right = CGRect(x: w * 0.58, y: h * 0.22, width: w * 0.28, height: h * 0.50)
+                context.fill(Path(roundedRect: left, cornerRadius: 5), with: fill)
+                context.stroke(Path(roundedRect: right, cornerRadius: 5), with: stroke, lineWidth: 2)
+
+            case .ebbAndFlow:
+                for i in 0..<2 {
+                    var leaf = Path()
+                    let cx = w * (i == 0 ? 0.42 : 0.64)
+                    let cy = h * (i == 0 ? 0.36 : 0.64)
+                    leaf.move(to: CGPoint(x: cx + 16, y: cy))
+                    leaf.addQuadCurve(to: CGPoint(x: cx - 14, y: cy), control: CGPoint(x: cx, y: cy - 11))
+                    leaf.addQuadCurve(to: CGPoint(x: cx + 16, y: cy), control: CGPoint(x: cx, y: cy + 11))
+                    leaf.closeSubpath()
+                    context.fill(leaf, with: fill)
+                    context.stroke(leaf, with: stroke, lineWidth: 1.5)
+                }
+
+            default:
+                break
+            }
+        }
+    }
+}
+
+/// Authentic warm ruled stationery backdrop for DS Brain Age workbook cards.
+private struct NotebookCardBackground: View {
+    var body: some View {
+        ZStack {
+            ArcadeTheme.paper
+            Canvas { context, size in
+                let step: CGFloat = 19
+                var y: CGFloat = 22
+                while y < size.height {
+                    var line = Path()
+                    line.move(to: CGPoint(x: 0, y: y))
+                    line.addLine(to: CGPoint(x: size.width, y: y))
+                    context.stroke(line, with: .color(ArcadeTheme.paperRule), lineWidth: 0.9)
+                    y += step
+                }
+                var margin = Path()
+                margin.move(to: CGPoint(x: 11, y: 0))
+                margin.addLine(to: CGPoint(x: 11, y: size.height))
+                context.stroke(margin, with: .color(ArcadeTheme.paperMargin), lineWidth: 1.1)
+            }
+        }
     }
 }

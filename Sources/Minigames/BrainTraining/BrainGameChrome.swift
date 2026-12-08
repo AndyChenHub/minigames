@@ -83,43 +83,44 @@ struct BrainTopHUD: View {
     private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
 
     private var textColor: Color {
-        isLightTheme ? Color(red: 0.14, green: 0.14, blue: 0.18) : .white
+        isLightTheme ? ArcadeTheme.paperInk : ArcadeTheme.textPrimary
     }
 
     private var pillBackground: Color {
-        isLightTheme ? Color.black.opacity(0.07) : Color.white.opacity(0.14)
+        isLightTheme ? Color.white.opacity(0.84) : Color.black.opacity(0.28)
     }
 
     private var pillBorder: Color {
-        isLightTheme ? Color.black.opacity(0.14) : Color.white.opacity(0.22)
+        isLightTheme ? Color.black.opacity(0.12) : Color.white.opacity(0.16)
     }
 
     var body: some View {
         let secs = max(0, Int(ceil(session.remainingSeconds)))
         let isUrgent = secs <= 10 && session.phase == .playing
+        let formattedSkill = session.definition.skillTag.capitalized
 
         HStack(spacing: 8) {
             Button(action: onRequestExit) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .black))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(textColor)
                     .frame(width: 34, height: 34)
                     .background(pillBackground, in: Circle())
-                    .overlay(Circle().stroke(pillBorder, lineWidth: 1))
+                    .overlay(Circle().strokeBorder(pillBorder, lineWidth: 1.1))
             }
+            .accessibilityLabel("Exit game")
             .accessibilityIdentifier("brain.exitButton")
             .layoutPriority(2)
 
             VStack(alignment: .leading, spacing: 0) {
-                Text(session.definition.shortTitle.uppercased())
-                    .font(.system(size: 13, weight: .black, design: .rounded))
+                Text(session.definition.shortTitle)
+                    .font(.system(size: 14.5, weight: isLightTheme ? .bold : .black, design: isLightTheme ? .serif : .rounded))
                     .foregroundStyle(textColor)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-                Text(session.config.difficulty >= 2 ? "\(session.definition.skillTag) • HARD" : session.definition.skillTag)
-                    .font(.system(size: 9, weight: .black, design: .rounded))
-                    .tracking(1.0)
-                    .foregroundStyle(accentColor)
+                    .minimumScaleFactor(0.74)
+                Text(session.config.difficulty >= 2 ? "\(formattedSkill), Hard" : formattedSkill)
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .foregroundStyle(isLightTheme ? Color(hex: session.definition.secondaryHex) : accentColor)
                     .lineLimit(1)
             }
             .accessibilityElement(children: .combine)
@@ -127,25 +128,27 @@ struct BrainTopHUD: View {
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 if session.localStreak >= 3 {
                     Text("\(session.streakMultiplier)×")
-                        .font(.system(size: 10, weight: .black, design: .monospaced))
-                        .foregroundStyle(.black)
+                        .font(.system(size: 10, weight: .black, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(ArcadeTheme.inkOnGold)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(ArcadeTheme.gold, in: Capsule())
                 }
                 Text("\(session.localScore)")
-                    .font(.system(size: 14, weight: .black, design: .monospaced))
+                    .font(.system(size: 14.5, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(textColor)
                     .lineLimit(1)
             }
             .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 11)
             .padding(.vertical, 6)
             .background(pillBackground, in: Capsule())
-            .overlay(Capsule().stroke(pillBorder, lineWidth: 1))
+            .overlay(Capsule().strokeBorder(pillBorder, lineWidth: 1.1))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("brain.scoreBadge")
             .layoutPriority(1)
@@ -239,7 +242,7 @@ struct BrainMultiplayerStrip: View {
                                     .lineLimit(1)
                                 Text("\(player.score)")
                                     .font(.system(size: 10, weight: .black, design: .monospaced))
-                                    .foregroundStyle(accentColor)
+                                    .foregroundStyle(isLightTheme ? Color(hex: session.definition.secondaryHex) : accentColor)
                                 if session.usesLives {
                                     let left = max(0, session.maxLives - player.wrongCount)
                                     Text(left > 0 ? "♥\(left)" : "OUT")
@@ -519,13 +522,26 @@ struct BrainCompactNumberPad: View {
             onTouchDown: action
         ) { pressed in
             Text(title)
-                .font(.system(size: 18, weight: .black, design: .rounded))
+                .font(.system(size: 18, weight: .heavy, design: .rounded))
+                .monospacedDigit()
                 .foregroundStyle(fg)
                 .frame(maxWidth: .infinity)
-                .frame(height: 40)
-                .background(bg.opacity(pressed ? 0.72 : 1.0), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(border, lineWidth: 1.4))
-                .shadow(color: Color.black.opacity(pressed ? 0.04 : 0.12), radius: 2, y: pressed ? 0 : 1.5)
+                .frame(height: 39)
+                .background(
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(Color.black.opacity(0.22))
+                            .offset(y: pressed ? 0 : 2.5)
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(bg.opacity(pressed ? 0.88 : 1.0))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .strokeBorder(border, lineWidth: 1.1)
+                            )
+                    }
+                )
+                .offset(y: pressed ? 2.5 : 0)
+                .padding(.bottom, 2.5)
         }
     }
 }
@@ -583,19 +599,23 @@ public struct BrainResultsView: View {
     }
 
     private var primaryText: Color {
-        isLightTheme ? Color(red: 0.14, green: 0.14, blue: 0.18) : .white
+        isLightTheme ? ArcadeTheme.paperInk : ArcadeTheme.textPrimary
     }
 
     private var secondaryText: Color {
-        isLightTheme ? Color(red: 0.32, green: 0.34, blue: 0.40) : .white.opacity(0.72)
+        isLightTheme ? ArcadeTheme.paperMuted : ArcadeTheme.textSecondary
     }
 
     private var cardBg: Color {
-        isLightTheme ? Color.white.opacity(0.88) : Color.white.opacity(0.10)
+        isLightTheme ? Color.white.opacity(0.92) : Color.black.opacity(0.26)
     }
 
     private var cardStroke: Color {
-        isLightTheme ? Color.black.opacity(0.12) : Color.white.opacity(0.18)
+        isLightTheme ? Color.black.opacity(0.11) : Color.white.opacity(0.14)
+    }
+
+    private var lipColor: Color {
+        Color(hex: session.definition.secondaryHex)
     }
 
     public var body: some View {
@@ -604,109 +624,131 @@ public struct BrainResultsView: View {
         let isBrainAgeGame = session.definition.category == .brainAge
         let computedAge = session.localBrainAge
 
-        ScrollView {
-            VStack(spacing: 16) {
-                VStack(spacing: 8) {
-                    Text(session.definition.title)
-                        .font(.system(size: 13, weight: .black, design: .rounded))
-                        .tracking(2.0)
-                        .foregroundStyle(accentColor)
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 18) {
+                VStack(spacing: 10) {
+                    Text(session.definition.shortTitle)
+                        .font(.system(size: isBrainAgeGame ? 20 : 16, weight: isBrainAgeGame ? .bold : .heavy, design: isBrainAgeGame ? .serif : .rounded))
+                        .foregroundStyle(isBrainAgeGame ? ArcadeTheme.paperInk : accentColor)
 
                     if isBrainAgeGame {
-                        // Classic DS red ink circular Brain Age stamp!
+                        // Authentic DS red ink circular hanko stamp
                         ZStack {
                             Circle()
                                 .fill(Color.white)
+                                .frame(width: 122, height: 122)
+                                .shadow(color: Color.black.opacity(0.11), radius: 10, y: 4)
+                            Circle()
+                                .stroke(ArcadeTheme.stampRed, lineWidth: 4.5)
                                 .frame(width: 112, height: 112)
-                                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 3)
                             Circle()
-                                .stroke(Color(red: 0.84, green: 0.16, blue: 0.16), lineWidth: 4.5)
-                                .frame(width: 104, height: 104)
-                            Circle()
-                                .stroke(Color(red: 0.84, green: 0.16, blue: 0.16).opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                                .frame(width: 92, height: 92)
-                            VStack(spacing: 0) {
+                                .stroke(ArcadeTheme.stampRed.opacity(0.45), style: StrokeStyle(lineWidth: 1.4, dash: [4, 3]))
+                                .frame(width: 100, height: 100)
+                            VStack(spacing: -1) {
                                 Text("BRAIN AGE")
-                                    .font(.system(size: 9, weight: .black, design: .rounded))
-                                    .tracking(1.0)
-                                    .foregroundStyle(Color(red: 0.84, green: 0.16, blue: 0.16))
+                                    .font(.system(size: 8.5, weight: .black, design: .rounded))
+                                    .tracking(1.1)
+                                    .foregroundStyle(ArcadeTheme.stampRed)
                                 Text("\(computedAge)")
-                                    .font(.system(size: 40, weight: .black, design: .rounded))
-                                    .foregroundStyle(Color(red: 0.84, green: 0.16, blue: 0.16))
+                                    .font(.system(size: 44, weight: .black, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(ArcadeTheme.stampRed)
                                 Text("YEARS")
-                                    .font(.system(size: 8, weight: .black, design: .rounded))
-                                    .foregroundStyle(Color(red: 0.84, green: 0.16, blue: 0.16).opacity(0.85))
+                                    .font(.system(size: 8, weight: .bold, design: .rounded))
+                                    .tracking(0.8)
+                                    .foregroundStyle(ArcadeTheme.stampRed.opacity(0.82))
                             }
                         }
                         .rotationEffect(.degrees(-5))
+                        .padding(.vertical, 2)
 
                         Text(BrainAgeCalculator.comment(for: computedAge))
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
                             .foregroundStyle(secondaryText)
                             .multilineTextAlignment(.center)
                     } else if let winner {
-                        Image(uiImage: CharacterPortraitCache.portrait(for: winner.character))
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 72, height: 72)
-                            .padding(5)
-                            .background(winner.character.primaryColor.opacity(0.24), in: Circle())
-                            .overlay(Circle().stroke(ArcadeTheme.gold, lineWidth: 3))
+                        ZStack {
+                            Circle()
+                                .fill(
+                                    RadialGradient(
+                                        colors: [accentColor.opacity(0.35), Color.clear],
+                                        center: .center,
+                                        startRadius: 10,
+                                        endRadius: 68
+                                    )
+                                )
+                                .frame(width: 132, height: 132)
 
-                        Text(session.mode == .solo ? "\(winner.score) PTS" : "\(winner.displayName) WINS!")
-                            .font(.system(size: 30, weight: .black, design: .rounded))
+                            Image(uiImage: CharacterPortraitCache.portrait(for: winner.character))
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 78, height: 78)
+                                .padding(6)
+                                .background(winner.character.primaryColor.opacity(0.24), in: Circle())
+                                .overlay(Circle().stroke(ArcadeTheme.gold, lineWidth: 3))
+                        }
+                        .padding(.vertical, -10)
+
+                        Text(session.mode == .solo ? "\(winner.score) points" : "\(winner.displayName) wins!")
+                            .font(.system(size: 32, weight: .black, design: .rounded))
+                            .tracking(-0.5)
+                            .monospacedDigit()
                             .foregroundStyle(primaryText)
                     }
 
                     HStack(spacing: 8) {
                         let best = session.bestScore(for: session.gameId)
                         if best > 0 {
-                            Text("BEST \(best) PTS")
-                                .font(.system(size: 11, weight: .black, design: .monospaced))
-                                .foregroundStyle(accentColor)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
+                            Text("Best \(best)")
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(isLightTheme ? lipColor : accentColor)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5)
                                 .background(cardBg, in: Capsule())
-                                .overlay(Capsule().stroke(cardStroke, lineWidth: 1))
+                                .overlay(Capsule().strokeBorder(cardStroke, lineWidth: 1))
                         }
                         if isBrainAgeGame, let bestAge = session.bestBrainAge(for: session.gameId) {
-                            Text("YOUNGEST: \(bestAge) YRS")
-                                .font(.system(size: 11, weight: .black, design: .monospaced))
-                                .foregroundStyle(Color(red: 0.84, green: 0.16, blue: 0.16))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
+                            Text("Youngest \(bestAge) yrs")
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(ArcadeTheme.stampRed)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5)
                                 .background(cardBg, in: Capsule())
-                                .overlay(Capsule().stroke(Color(red: 0.84, green: 0.16, blue: 0.16).opacity(0.35), lineWidth: 1))
+                                .overlay(Capsule().strokeBorder(ArcadeTheme.stampRed.opacity(0.32), lineWidth: 1))
                         }
                     }
                 }
-                .padding(.top, 14)
+                .padding(.top, 16)
 
-                // Quick stat cards
+                // Unified 4-column metric bar with hairline dividers
                 let totalAttempts = session.localCorrect + session.localWrong
                 let acc = totalAttempts > 0 ? Int((Double(session.localCorrect) / Double(totalAttempts) * 100.0).rounded()) : 100
-                HStack(spacing: 8) {
-                    statTile(title: "SCORE", value: "\(session.localScore)", color: accentColor)
-                    statTile(title: "CORRECT", value: "\(session.localCorrect)", color: Color(red: 0.12, green: 0.68, blue: 0.36))
-                    statTile(title: "ACCURACY", value: "\(acc)%", color: Color(red: 0.22, green: 0.56, blue: 0.96))
-                    statTile(title: "STREAK", value: "\(session.localBestStreak)", color: Color(red: 0.92, green: 0.52, blue: 0.08))
+                HStack(spacing: 0) {
+                    statColumn(title: "Score", value: "\(session.localScore)", color: isLightTheme ? lipColor : accentColor)
+                    metricDivider
+                    statColumn(title: "Correct", value: "\(session.localCorrect)", color: Color(hex: 0x1FB364))
+                    metricDivider
+                    statColumn(title: "Accuracy", value: "\(acc)%", color: Color(hex: 0x3A86F5))
+                    metricDivider
+                    statColumn(title: "Streak", value: "\(session.localBestStreak)", color: Color(hex: 0xEA8A18))
                 }
+                .padding(.vertical, 13)
+                .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(cardStroke, lineWidth: 1))
 
                 // Ranked standings (shown for all joined players)
                 if ranked.count > 1 {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("FINAL STANDINGS")
-                            .font(.system(size: 11, weight: .black, design: .rounded))
-                            .tracking(1.4)
+                    VStack(alignment: .leading, spacing: 9) {
+                        Text("Final standings")
+                            .font(.system(size: 13.5, weight: .heavy, design: .rounded))
                             .foregroundStyle(secondaryText)
 
                         ForEach(Array(ranked.enumerated()), id: \.element.playerId) { idx, player in
                             let isMe = player.playerId == session.localPlayerId
                             HStack(spacing: 10) {
-                                Text("#\(idx + 1)")
-                                    .font(.system(size: 15, weight: .black, design: .monospaced))
-                                    .foregroundStyle(idx == 0 ? ArcadeTheme.gold : secondaryText)
-                                    .frame(width: 28, alignment: .leading)
+                                rankMedal(rank: idx + 1)
 
                                 Image(uiImage: CharacterPortraitCache.portrait(for: player.character))
                                     .resizable()
@@ -715,34 +757,34 @@ public struct BrainResultsView: View {
                                     .background(player.character.primaryColor.opacity(0.22), in: Circle())
 
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(isMe ? "\(player.displayName) (You)" : player.displayName)
-                                        .font(.system(size: 14, weight: .black, design: .rounded))
+                                    Text(isMe ? "\(player.displayName) (you)" : player.displayName)
+                                        .font(.system(size: 14, weight: .heavy, design: .rounded))
                                         .foregroundStyle(primaryText)
                                         .lineLimit(1)
-                                    Text("\(player.correctCount) right • \(player.accuracyPercent)% acc")
-                                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                                    Text("\(player.correctCount) right, \(player.accuracyPercent)% accuracy")
+                                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                        .monospacedDigit()
                                         .foregroundStyle(secondaryText)
                                 }
 
                                 Spacer()
 
                                 Text("\(player.score)")
-                                    .font(.system(size: 17, weight: .black, design: .monospaced))
+                                    .font(.system(size: 16, weight: .black, design: .rounded))
+                                    .monospacedDigit()
                                     .foregroundStyle(.white)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(accentColor, in: Capsule())
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 5)
+                                    .background(idx == 0 ? lipColor : lipColor.opacity(0.84), in: Capsule())
                             }
                             .padding(10)
                             .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(isMe ? accentColor : cardStroke, lineWidth: isMe ? 2 : 1)
+                                    .strokeBorder(isMe ? accentColor : cardStroke, lineWidth: isMe ? 1.8 : 1)
                             )
                         }
                     }
-                    .padding(12)
-                    .background(cardBg.opacity(0.65), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
 
                 if session.mode == .solo {
@@ -758,9 +800,10 @@ public struct BrainResultsView: View {
                         .pickerStyle(.segmented)
                         .frame(width: 170)
                     }
-                    .padding(12)
-                    .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(cardStroke, lineWidth: 1))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .background(cardBg, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(cardStroke, lineWidth: 1))
                 }
 
                 VStack(spacing: 10) {
@@ -770,34 +813,47 @@ public struct BrainResultsView: View {
                             onPlayAgain(selectedDifficulty)
                         } label: {
                             let retryLabel = session.usesLives
-                                ? "Play Again (\(session.maxLives) Lives)"
-                                : "Play Again (\(Int(session.config.durationSeconds))s)"
+                                ? "Play again (\(session.maxLives) lives)"
+                                : "Play again (\(Int(session.config.durationSeconds))s)"
+                            let buttonFg: Color = isLightTheme
+                                ? .white
+                                : ArcadeTheme.inkColor(onHex: session.definition.primaryHex)
                             Label(retryLabel, systemImage: "arrow.clockwise")
-                                .font(.system(size: 17, weight: .black, design: .rounded))
-                                .foregroundStyle(.white)
+                                .font(.system(size: 16.5, weight: .black, design: .rounded))
+                                .foregroundStyle(buttonFg)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 15)
-                                .background(accentColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
+                        .buttonStyle(
+                            TactileKeycapStyle(
+                                fill: isLightTheme ? lipColor : accentColor,
+                                lipColor: isLightTheme ? Color(hex: 0x1A1E28) : lipColor,
+                                cornerRadius: 16,
+                                lipHeight: 4,
+                                topRimOpacity: isLightTheme ? 0.25 : 0.35
+                            )
+                        )
                         .accessibilityIdentifier("brain.playAgainButton")
                     } else {
-                        Text("Waiting for host to start a rematch...")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                        Text("Waiting for host to start a rematch…")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
                             .foregroundStyle(secondaryText)
+                            .padding(.vertical, 6)
                     }
 
                     Button {
                         ArcadeFeedback.shared.playButtonTap()
                         onExit()
                     } label: {
-                        Text(session.mode == .solo ? "Back to Home" : "Back to Room")
-                            .font(.system(size: 15, weight: .black, design: .rounded))
+                        Text(session.mode == .solo ? "Back to home" : "Back to room")
+                            .font(.system(size: 15, weight: .heavy, design: .rounded))
                             .foregroundStyle(primaryText)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
                             .background(cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(cardStroke, lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(cardStroke, lineWidth: 1))
                     }
+                    .buttonStyle(CartridgePressStyle(depth: 1.5))
                     .accessibilityIdentifier("brain.backButton")
                 }
             }
@@ -805,22 +861,42 @@ public struct BrainResultsView: View {
         }
     }
 
-    private func statTile(title: String, value: String, color: Color) -> some View {
+    private var metricDivider: some View {
+        Rectangle()
+            .fill(cardStroke)
+            .frame(width: 1, height: 30)
+    }
+
+    private func statColumn(title: String, value: String, color: Color) -> some View {
         VStack(spacing: 3) {
-            Text(title)
-                .font(.system(size: 9, weight: .black, design: .rounded))
-                .tracking(0.8)
-                .foregroundStyle(secondaryText)
-                .lineLimit(1)
             Text(value)
-                .font(.system(size: 17, weight: .black, design: .monospaced))
+                .font(.system(size: 19, weight: .black, design: .rounded))
+                .monospacedDigit()
                 .foregroundStyle(color)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.72)
+            Text(title)
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(secondaryText)
+                .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(cardBg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(cardStroke, lineWidth: 1))
+    }
+
+    private func rankMedal(rank: Int) -> some View {
+        let medalColor: Color = {
+            switch rank {
+            case 1: return ArcadeTheme.gold
+            case 2: return Color(hex: 0xC9D1DC)
+            case 3: return Color(hex: 0xD98B4E)
+            default: return Color.clear
+            }
+        }()
+        return Text("\(rank)")
+            .font(.system(size: 13, weight: .black, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(rank <= 3 ? Color(hex: 0x1A1305) : secondaryText)
+            .frame(width: 26, height: 26)
+            .background(medalColor, in: Circle())
     }
 }
