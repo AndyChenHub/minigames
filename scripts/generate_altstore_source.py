@@ -123,12 +123,72 @@ def build_versions_list(
     return versions
 
 
+def build_ota_manifest_plist(
+    ipa_url: str,
+    icon_url: str,
+    bundle_id: str,
+    version: str,
+    title: str = APP_NAME,
+) -> str:
+    esc_ipa = html.escape(ipa_url, quote=True)
+    esc_icon = html.escape(icon_url, quote=True)
+    esc_bundle = html.escape(bundle_id, quote=True)
+    esc_ver = html.escape(version, quote=True)
+    esc_title = html.escape(title, quote=True)
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>items</key>
+  <array>
+    <dict>
+      <key>assets</key>
+      <array>
+        <dict>
+          <key>kind</key>
+          <string>software-package</string>
+          <key>url</key>
+          <string>{esc_ipa}</string>
+        </dict>
+        <dict>
+          <key>kind</key>
+          <string>display-image</string>
+          <key>url</key>
+          <string>{esc_icon}</string>
+        </dict>
+        <dict>
+          <key>kind</key>
+          <string>full-size-image</string>
+          <key>url</key>
+          <string>{esc_icon}</string>
+        </dict>
+      </array>
+      <key>metadata</key>
+      <dict>
+        <key>bundle-identifier</key>
+        <string>{esc_bundle}</string>
+        <key>bundle-version</key>
+        <string>{esc_ver}</string>
+        <key>kind</key>
+        <string>software</string>
+        <key>title</key>
+        <string>{esc_title}</string>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>
+"""
+
+
 def build_source_json(
     repo: str,
     pages_url: str,
     source_url: str,
     icon_url: str,
     versions: list[dict[str, Any]],
+    bundle_id: str = BUNDLE_ID,
+    ota_manifest_url: str | None = None,
 ) -> dict[str, Any]:
     owner, name = repo.split("/", 1)
 
@@ -143,50 +203,55 @@ def build_source_json(
     }
 
     versioned_icon_url = f"{icon_url}?v={latest['version']}"
+    normalized_versions = [dict(v) for v in (versions if versions else [latest])]
+    if ota_manifest_url and normalized_versions:
+        normalized_versions[0]["otaManifestURL"] = ota_manifest_url
+
+    app_entry: dict[str, Any] = {
+        "name": APP_NAME,
+        "bundleIdentifier": bundle_id,
+        "developerName": DEVELOPER_NAME,
+        "subtitle": "15 Party & Brain Training Minigames",
+        "localizedDescription": (
+            "Local zero-latency multiplayer party & brain-training minigames built natively for iOS with Mario, Luigi, Peach & Yoshi!\n\n"
+            "• ARCADE CLASSICS — WANTED! (custom face cropping), TIMBER! (endless tree chop), and MATHLETICS (60s live math race).\n"
+            "• LUMOSITY BRAIN GYM — Speed Match, Memory Matrix, Lost in Migration, Color Match, Chalkboard Challenge, and Ebb & Flow.\n"
+            "• DS BRAIN AGE CLASSICS — Low to High, Head Count, Triangle Math, Connect Maze, Number Cruncher, and Time Lapse with 20–80 Brain Age stamps!\n"
+            "• Direct P2P Wi-Fi / Bluetooth Multiplayer — Synchronized monotonic clocks, shared deterministic seeds & race-free scoring."
+        ),
+        "iconURL": versioned_icon_url,
+        "tintColor": TINT_COLOR,
+        "category": "games",
+        "version": latest["version"],
+        "versionDate": latest["date"],
+        "versionDescription": latest["localizedDescription"],
+        "downloadURL": latest["downloadURL"],
+        "size": latest["size"],
+        "versions": normalized_versions,
+        "appPermissions": {
+            "entitlements": [],
+            "privacy": {
+                "NSLocalNetworkUsageDescription": "Connect directly with nearby friends over local Wi-Fi for instant multiplayer.",
+                "NSPhotoLibraryUsageDescription": "Choose photos so Minigames can automatically crop and normalize faces for Wanted!",
+                "NSCameraUsageDescription": "Take a photo to add your face directly into Wanted!"
+            },
+        },
+    }
+    if ota_manifest_url:
+        app_entry["otaManifestURL"] = ota_manifest_url
 
     return {
         "name": f"{APP_NAME} (GitHub Releases)",
         "identifier": f"com.{owner.lower()}.{name.lower()}.source",
         "subtitle": "Zero-latency P2P iOS party minigames with Wanted! custom face cropping",
-        "description": "Official automated release feed for Minigames. Add this source once in SideStore or AltStore to receive updates straight from GitHub.",
+        "description": "Official automated release feed for Minigames. Add this source once in FlareStore, SideStore, or AltStore to receive updates straight from GitHub.",
         "iconURL": versioned_icon_url,
         "headerURL": versioned_icon_url,
         "website": f"https://github.com/{repo}",
         "tintColor": TINT_COLOR,
         "sourceURL": source_url,
-        "featuredApps": [BUNDLE_ID],
-        "apps": [
-            {
-                "name": APP_NAME,
-                "bundleIdentifier": BUNDLE_ID,
-                "developerName": DEVELOPER_NAME,
-                "subtitle": "15 Party & Brain Training Minigames",
-                "localizedDescription": (
-                    "Local zero-latency multiplayer party & brain-training minigames built natively for iOS with Mario, Luigi, Peach & Yoshi!\n\n"
-                    "• ARCADE CLASSICS — WANTED! (custom face cropping), TIMBER! (endless tree chop), and MATHLETICS (60s live math race).\n"
-                    "• LUMOSITY BRAIN GYM — Speed Match, Memory Matrix, Lost in Migration, Color Match, Chalkboard Challenge, and Ebb & Flow.\n"
-                    "• DS BRAIN AGE CLASSICS — Low to High, Head Count, Triangle Math, Connect Maze, Number Cruncher, and Time Lapse with 20–80 Brain Age stamps!\n"
-                    "• Direct P2P Wi-Fi / Bluetooth Multiplayer — Synchronized monotonic clocks, shared deterministic seeds & race-free scoring."
-                ),
-                "iconURL": versioned_icon_url,
-                "tintColor": TINT_COLOR,
-                "category": "games",
-                "version": latest["version"],
-                "versionDate": latest["date"],
-                "versionDescription": latest["localizedDescription"],
-                "downloadURL": latest["downloadURL"],
-                "size": latest["size"],
-                "versions": versions if versions else [latest],
-                "appPermissions": {
-                    "entitlements": [],
-                    "privacy": {
-                        "NSLocalNetworkUsageDescription": "Connect directly with nearby friends over local Wi-Fi for instant multiplayer.",
-                        "NSPhotoLibraryUsageDescription": "Choose photos so Minigames can automatically crop and normalize faces for Wanted!",
-                        "NSCameraUsageDescription": "Take a photo to add your face directly into Wanted!"
-                    },
-                },
-            }
-        ],
+        "featuredApps": [bundle_id],
+        "apps": [app_entry],
         "news": [
             {
                 "title": f"{APP_NAME} v{latest['version']} Live",
@@ -194,7 +259,7 @@ def build_source_json(
                 "caption": "Auto-built and deployed straight from GitHub Actions.",
                 "date": latest["date"],
                 "tintColor": TINT_COLOR,
-                "appID": BUNDLE_ID,
+                "appID": bundle_id,
                 "notify": True,
             }
         ],
@@ -214,6 +279,22 @@ def render_portal_html(repo: str, source_json_url: str, source_data: dict[str, A
     altstore_link = f"altstore://source?url={encoded_source}"
     trollstore_link = f"apple-magnifier://install?url={encoded_ipa}"
     releases_link = f"https://github.com/{repo}/releases"
+
+    ota_manifest_url = app.get("otaManifestURL")
+    ota_button_html = ""
+    if ota_manifest_url:
+        encoded_manifest = urllib.parse.quote(str(ota_manifest_url), safe="")
+        itms_link = f"itms-services://?action=download-manifest&url={encoded_manifest}"
+        ota_button_html = f"""
+      <a class="btn btn-primary" href="{itms_link}">
+        <div>
+          Direct iOS Install (OTA)
+          <small>Signed build • Downloads &amp; installs right onto your Home Screen</small>
+        </div>
+        <span class="pill">INSTALL</span>
+      </a>
+"""
+    sidestore_btn_class = "btn btn-secondary" if ota_manifest_url else "btn btn-primary"
 
     size_bytes = int(app.get("size") or 0)
     size_label = f"{size_bytes / (1024 * 1024):.1f} MB" if size_bytes > 0 else "GitHub Release .IPA"
@@ -380,8 +461,8 @@ def render_portal_html(repo: str, source_json_url: str, source_data: dict[str, A
 
     <section class="card">
       <div class="section-label">1-Tap Install &amp; GitHub Auto-Updates</div>
-
-      <a class="btn btn-primary" href="{sidestore_link}">
+{ota_button_html}
+      <a class="{sidestore_btn_class}" href="{sidestore_link}">
         <div>
           Add to SideStore
           <small>Recommended • Wireless auto-updates straight from GitHub</small>
@@ -457,6 +538,9 @@ def main() -> None:
     parser.add_argument("--ipa-url", default=None, help="Direct download URL of newly published .ipa")
     parser.add_argument("--ipa-size", type=int, default=0, help="Size in bytes of newly published .ipa")
     parser.add_argument("--notes", default="Automated iOS build from GitHub Actions.", help="Fallback release notes")
+    parser.add_argument("--bundle-id", default=BUNDLE_ID, help="Bundle identifier matching the built .ipa")
+    parser.add_argument("--signed", action="store_true", help="Emit manifest.plist and otaManifestURL for signed OTA installs")
+    parser.add_argument("--ota-manifest-url", default="", help="Public HTTPS URL where manifest.plist will be hosted")
     parser.add_argument("--offline", action="store_true", help="Skip GitHub API query (for local bootstrap/testing)")
     args = parser.parse_args()
 
@@ -465,6 +549,7 @@ def main() -> None:
     raw_base = f"https://raw.githubusercontent.com/{args.repo}/main/docs"
     source_url = f"{raw_base}/source.json"
     icon_url = f"{raw_base}/icon.png"
+    ota_manifest_url = (args.ota_manifest_url or f"{raw_base}/manifest.plist") if args.signed else None
 
     releases: list[dict[str, Any]] = []
     if not args.offline:
@@ -486,6 +571,8 @@ def main() -> None:
         source_url=source_url,
         icon_url=icon_url,
         versions=versions,
+        bundle_id=args.bundle_id,
+        ota_manifest_url=ota_manifest_url,
     )
     portal_html = render_portal_html(repo=args.repo, source_json_url=source_url, source_data=source_data)
 
@@ -499,9 +586,23 @@ def main() -> None:
     if src_icon.exists() and src_icon.resolve() != dst_icon.resolve():
         shutil.copy2(src_icon, dst_icon)
 
+    manifest_path = out_dir / "manifest.plist"
+    if args.signed:
+        latest_app = source_data["apps"][0]
+        manifest_xml = build_ota_manifest_plist(
+            ipa_url=str(latest_app["downloadURL"]),
+            icon_url=str(latest_app["iconURL"]),
+            bundle_id=args.bundle_id,
+            version=str(latest_app["version"]),
+            title=APP_NAME,
+        )
+        manifest_path.write_text(manifest_xml, encoding="utf-8")
+    elif manifest_path.exists():
+        manifest_path.unlink()
+
     (out_dir / "source.json").write_text(json.dumps(source_data, indent=2) + "\n", encoding="utf-8")
     (out_dir / "index.html").write_text(portal_html, encoding="utf-8")
-    print(f"Wrote {out_dir / 'source.json'} and {out_dir / 'index.html'} ({len(versions)} release version(s)).")
+    print(f"Wrote {out_dir / 'source.json'} and {out_dir / 'index.html'} ({len(versions)} release version(s), signed={args.signed}).")
 
 
 if __name__ == "__main__":

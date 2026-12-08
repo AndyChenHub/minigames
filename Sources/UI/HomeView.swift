@@ -184,22 +184,41 @@ public struct HomeView: View {
     private func updateAvailableBanner(version: String) -> some View {
         Button {
             ArcadeFeedback.shared.playButtonTap()
-            updater.performOneTapUpdate()
+            if updater.usesInAppDownloadFlow {
+                let alreadyCached = updater.downloadedIPAURL != nil && updater.downloadedVersion == updater.latestRelease?.version
+                showUpdater = true
+                if alreadyCached {
+                    Task {
+                        try? await Task.sleep(nanoseconds: 350_000_000)
+                        updater.openDownloadedIPAInInstaller()
+                    }
+                } else if !updater.isDownloading {
+                    updater.performOneTapUpdate()
+                }
+            } else {
+                updater.performOneTapUpdate()
+            }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: "arrow.down.circle.fill")
-                    .font(.system(size: 22, weight: .black))
-                    .foregroundStyle(.black)
+                if updater.isDownloading {
+                    ProgressView().tint(.black)
+                } else {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 22, weight: .black))
+                        .foregroundStyle(.black)
+                }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Update v\(version) Ready")
+                    Text(updater.isDownloading ? "Downloading v\(version)…" : "Update v\(version) Ready")
                         .font(.system(size: 15, weight: .black, design: .rounded))
                         .foregroundStyle(.black)
-                    Text("Tap to update now")
+                    Text(updater.isDownloading
+                         ? "\(Int((updater.downloadProgress * 100.0).rounded()))% • Tap to view"
+                         : "Tap to download & install")
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(.black.opacity(0.75))
                 }
                 Spacer()
-                Text("UPDATE")
+                Text(updater.isDownloading ? "\(Int((updater.downloadProgress * 100.0).rounded()))%" : "UPDATE")
                     .font(.system(size: 12, weight: .black, design: .rounded))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)

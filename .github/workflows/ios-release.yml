@@ -212,9 +212,13 @@ jobs:
           path: build/TestResults-*.xcresult
           retention-days: 14
 
-      - name: Build Unsigned Release .APP & Package .IPA
+      - name: Build Release .APP, Optionally Sign (OTA), & Package .IPA
         id: ipa
         shell: bash
+        env:
+          IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          IOS_MOBILEPROVISION_BASE64: ${{ secrets.IOS_MOBILEPROVISION_BASE64 }}
         run: |
           set -euo pipefail
           VERSION="${{ steps.meta.outputs.version }}"
@@ -240,6 +244,79 @@ jobs:
           APP_PATH="build/ReleaseDerivedData/Build/Products/Release-iphoneos/Minigames.app"
           test -d "$APP_PATH"
 
+          IS_SIGNED="false"
+          EFFECTIVE_BUNDLE_ID="com.andychenhub.minigames"
+
+          if [ -n "${IOS_P12_BASE64:-}" ] && [ -n "${IOS_MOBILEPROVISION_BASE64:-}" ]; then
+            echo "Signing certificate secrets detected — signing .APP for native iOS OTA updates!"
+            KEYCHAIN_PATH="$RUNNER_TEMP/minigames-signing.keychain-db"
+            P12_PATH="$RUNNER_TEMP/signing-cert.p12"
+            PROV_PATH="$RUNNER_TEMP/signing.mobileprovision"
+            PROV_PLIST="$RUNNER_TEMP/profile.plist"
+            ENT_PLIST="$RUNNER_TEMP/entitlements.plist"
+            KC_PASS="$(uuidgen)"
+
+            cleanup_signing() {
+              security delete-keychain "$KEYCHAIN_PATH" >/dev/null 2>&1 || true
+              rm -f "$P12_PATH" "$PROV_PATH" "$PROV_PLIST" "$ENT_PLIST"
+            }
+            trap cleanup_signing EXIT
+
+            python3 - "$P12_PATH" "$PROV_PATH" <<'PY'
+          import base64, os, pathlib, sys
+          pathlib.Path(sys.argv[1]).write_bytes(base64.b64decode(os.environ["IOS_P12_BASE64"]))
+          pathlib.Path(sys.argv[2]).write_bytes(base64.b64decode(os.environ["IOS_MOBILEPROVISION_BASE64"]))
+          PY
+
+            security create-keychain -p "$KC_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KC_PASS" "$KEYCHAIN_PATH"
+            security import "$P12_PATH" -P "${IOS_P12_PASSWORD:-}" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN_PATH" >/dev/null
+
+            CERT_SHA1="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk '/1\)/{print $2; exit}')"
+            if [ -z "$CERT_SHA1" ]; then
+              echo "::error title=Signing Error::No valid codesigning identity found in IOS_P12_BASE64"
+              exit 1
+            fi
+
+            security cms -D -i "$PROV_PATH" > "$PROV_PLIST"
+            EFFECTIVE_BUNDLE_ID="$(python3 - "$PROV_PLIST" "$ENT_PLIST" <<'PY'
+          import pathlib, plistlib, sys
+          prof = plistlib.loads(pathlib.Path(sys.argv[1]).read_bytes())
+          ent = dict(prof.get("Entitlements", {}))
+          app_id = str(ent.get("application-identifier", ""))
+          prefixes = prof.get("ApplicationIdentifierPrefix") or []
+          team_prefix = str(prefixes[0]) if prefixes else (app_id.split(".", 1)[0] if "." in app_id else "")
+          bundle_id = "com.andychenhub.minigames"
+          if app_id.endswith(".*") and team_prefix:
+              ent["application-identifier"] = f"{team_prefix}.{bundle_id}"
+          elif "." in app_id:
+              bundle_id = app_id.split(".", 1)[1]
+          kag = ent.get("keychain-access-groups")
+          if isinstance(kag, list) and team_prefix:
+              ent["keychain-access-groups"] = [
+                  f"{team_prefix}.{bundle_id}" if str(g).endswith(".*") else g
+                  for g in kag
+              ]
+          pathlib.Path(sys.argv[2]).write_bytes(plistlib.dumps(ent))
+          print(bundle_id)
+          PY
+          )"
+
+            if [ "$EFFECTIVE_BUNDLE_ID" != "com.andychenhub.minigames" ]; then
+              /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $EFFECTIVE_BUNDLE_ID" "$APP_PATH/Info.plist"
+            fi
+            cp "$PROV_PATH" "$APP_PATH/embedded.mobileprovision"
+            /usr/bin/codesign --force --sign "$CERT_SHA1" --keychain "$KEYCHAIN_PATH" --entitlements "$ENT_PLIST" --generate-entitlement-der --timestamp=none "$APP_PATH"
+            /usr/bin/codesign --verify --deep --strict "$APP_PATH"
+            IS_SIGNED="true"
+            echo "Signed Minigames.app with bundle ID: $EFFECTIVE_BUNDLE_ID"
+          else
+            echo "No signing secrets configured — packaging unsigned .IPA (in-app download & FlareStore/SideStore handoff)."
+          fi
+
           rm -rf build/ipa
           mkdir -p build/ipa/Payload
           cp -R "$APP_PATH" build/ipa/Payload/
@@ -252,7 +329,9 @@ jobs:
           echo "ipa_name=${IPA_NAME}" >> "$GITHUB_OUTPUT"
           echo "ipa_path=build/${IPA_NAME}" >> "$GITHUB_OUTPUT"
           echo "ipa_size=${IPA_SIZE}" >> "$GITHUB_OUTPUT"
-          echo "Built ${IPA_NAME} (${IPA_SIZE} bytes)"
+          echo "is_signed=${IS_SIGNED}" >> "$GITHUB_OUTPUT"
+          echo "bundle_id=${EFFECTIVE_BUNDLE_ID}" >> "$GITHUB_OUTPUT"
+          echo "Built ${IPA_NAME} (${IPA_SIZE} bytes, signed=${IS_SIGNED})"
 
       - name: Upload .IPA Build Artifact
         uses: actions/upload-artifact@v4
@@ -262,64 +341,6 @@ jobs:
             ${{ steps.ipa.outputs.ipa_path }}
             build/Minigames-latest.ipa
           retention-days: 30
-
-      - name: Generate AltStore / SideStore Source Feed & Portal
-        if: steps.meta.outputs.should_release == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          TAG="v${{ steps.meta.outputs.version }}"
-          IPA_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${{ steps.ipa.outputs.ipa_name }}"
-
-          python3 scripts/generate_altstore_source.py \
-            --repo "${{ github.repository }}" \
-            --output-dir docs \
-            --version "${{ steps.meta.outputs.version }}" \
-            --build "${{ steps.meta.outputs.build }}" \
-            --ipa-url "$IPA_URL" \
-            --ipa-size "${{ steps.ipa.outputs.ipa_size }}" \
-            --notes "${{ steps.meta.outputs.notes }}"
-
-      - name: Publish GitHub Release (.IPA + source.json)
-        if: steps.meta.outputs.should_release == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          TAG="v${{ steps.meta.outputs.version }}"
-          IPA_PATH="${{ steps.ipa.outputs.ipa_path }}"
-
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$IPA_PATH" "build/Minigames-latest.ipa" "docs/source.json" --clobber
-          else
-            gh release create "$TAG" \
-              "$IPA_PATH" \
-              "build/Minigames-latest.ipa" \
-              "docs/source.json" \
-              --title "Minigames ${TAG}" \
-              --notes "${{ steps.meta.outputs.notes }}"
-          fi
-
-      - name: Update docs/source.json on main for instant SideStore/AltStore updates
-        if: steps.meta.outputs.should_release == 'true' && github.ref_name == 'main'
-        run: |
-          set -euo pipefail
-          git checkout -- project.yml
-          cp docs/source.json /tmp/source.json
-          cp docs/index.html /tmp/index.html
-          git checkout -- docs/source.json docs/index.html
-          git fetch origin main
-          git reset --hard origin/main
-          cp /tmp/source.json docs/source.json
-          cp /tmp/index.html docs/index.html
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/source.json docs/index.html
-          if ! git diff --cached --quiet; then
-            git commit -m "chore: update AltStore/SideStore source.json for v${{ steps.meta.outputs.version }} [skip ci]"
-            git push origin HEAD:main
-          fi
 
       - name: Check if GitHub Pages is enabled
         id: pages_check
@@ -331,7 +352,93 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::GitHub Pages is not enabled yet (optional). SideStore/AltStore auto-updates already work immediately via https://raw.githubusercontent.com/${{ github.repository }}/main/docs/source.json"
+            echo "::notice::GitHub Pages is not enabled yet (optional). FlareStore/SideStore/AltStore auto-updates work via https://raw.githubusercontent.com/${{ github.repository }}/main/docs/source.json"
+          fi
+
+      - name: Generate AltStore / SideStore / FlareStore Source Feed, OTA Manifest & Portal
+        if: steps.meta.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="v${{ steps.meta.outputs.version }}"
+          IPA_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${{ steps.ipa.outputs.ipa_name }}"
+          OWNER="$(echo "${{ github.repository }}" | cut -d/ -f1 | tr '[:upper:]' '[:lower:]')"
+          REPO_NAME="$(echo "${{ github.repository }}" | cut -d/ -f2)"
+
+          EXTRA_ARGS=(--bundle-id "${{ steps.ipa.outputs.bundle_id }}")
+          if [ "${{ steps.ipa.outputs.is_signed }}" = "true" ]; then
+            if [ "${{ steps.pages_check.outputs.enabled }}" = "true" ]; then
+              MANIFEST_URL="https://${OWNER}.github.io/${REPO_NAME}/manifest.plist"
+            else
+              MANIFEST_URL="https://raw.githubusercontent.com/${{ github.repository }}/main/docs/manifest.plist"
+            fi
+            EXTRA_ARGS+=(--signed --ota-manifest-url "$MANIFEST_URL")
+          fi
+
+          python3 scripts/generate_altstore_source.py \
+            --repo "${{ github.repository }}" \
+            --output-dir docs \
+            --version "${{ steps.meta.outputs.version }}" \
+            --build "${{ steps.meta.outputs.build }}" \
+            --ipa-url "$IPA_URL" \
+            --ipa-size "${{ steps.ipa.outputs.ipa_size }}" \
+            --notes "${{ steps.meta.outputs.notes }}" \
+            "${EXTRA_ARGS[@]}"
+
+      - name: Publish GitHub Release (.IPA + source.json)
+        if: steps.meta.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="v${{ steps.meta.outputs.version }}"
+          IPA_PATH="${{ steps.ipa.outputs.ipa_path }}"
+          ASSETS=("$IPA_PATH" "build/Minigames-latest.ipa" "docs/source.json")
+          if [ -f "docs/manifest.plist" ]; then
+            ASSETS+=("docs/manifest.plist")
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$TAG" \
+              "${ASSETS[@]}" \
+              --title "Minigames ${TAG}" \
+              --notes "${{ steps.meta.outputs.notes }}"
+          fi
+
+      - name: Update docs/source.json on main for instant FlareStore/SideStore/AltStore updates
+        if: steps.meta.outputs.should_release == 'true' && github.ref_name == 'main'
+        run: |
+          set -euo pipefail
+          git checkout -- project.yml
+          cp docs/source.json /tmp/source.json
+          cp docs/index.html /tmp/index.html
+          HAS_MANIFEST="false"
+          if [ -f "docs/manifest.plist" ]; then
+            cp docs/manifest.plist /tmp/manifest.plist
+            HAS_MANIFEST="true"
+          fi
+          git checkout -- docs/source.json docs/index.html
+          rm -f docs/manifest.plist
+          git fetch origin main
+          git reset --hard origin/main
+          cp /tmp/source.json docs/source.json
+          cp /tmp/index.html docs/index.html
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ "$HAS_MANIFEST" = "true" ]; then
+            cp /tmp/manifest.plist docs/manifest.plist
+            git add docs/source.json docs/index.html docs/manifest.plist
+          else
+            git rm -f --ignore-unmatch docs/manifest.plist >/dev/null 2>&1 || true
+            rm -f docs/manifest.plist
+            git add docs/source.json docs/index.html
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update AltStore/SideStore source.json for v${{ steps.meta.outputs.version }} [skip ci]"
+            git push origin HEAD:main
           fi
 
       - name: Upload GitHub Pages Artifact

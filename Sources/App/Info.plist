@@ -27,6 +27,11 @@
 		<string>sidestore</string>
 		<string>altstore</string>
 		<string>altstore-classic</string>
+		<string>livecontainer</string>
+		<string>feather</string>
+		<string>flarestore</string>
+		<string>esign</string>
+		<string>ksign</string>
 	</array>
 	<key>MinigamesGitHubRepo</key>
 	<string>AndyChenHub/minigames</string>
