@@ -1,0 +1,308 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-08T09:00:00Z",
+  "title": "Design System: Minigames",
+  "seededFrom": {
+    "world": "pop-culture-shelf-vertical-video-feed-surface",
+    "seed": "seed:54b84a7e0edff747"
+  },
+  "extensions": {
+    "colorMeta": {
+      "stage-white": {
+        "role": "primary",
+        "displayName": "Stage White",
+        "canonical": "#F5F6F8",
+        "tonalRamp": ["oklch(20% 0.004 260)", "oklch(32% 0.004 260)", "oklch(45% 0.004 260)", "oklch(58% 0.004 260)", "oklch(71% 0.004 260)", "oklch(83% 0.004 260)", "oklch(92% 0.004 260)", "oklch(97% 0.003 260)"]
+      },
+      "stage-ink": {
+        "role": "primary",
+        "displayName": "Stage Ink",
+        "canonical": "#0A0A0C",
+        "tonalRamp": ["oklch(14% 0.005 265)", "oklch(22% 0.005 265)", "oklch(34% 0.005 265)", "oklch(46% 0.005 265)", "oklch(60% 0.004 265)", "oklch(74% 0.003 265)", "oklch(86% 0.002 265)", "oklch(95% 0.002 265)"]
+      },
+      "stage-amber": {
+        "role": "primary",
+        "displayName": "Stage Amber",
+        "canonical": "#F59E0B",
+        "tonalRamp": ["oklch(24% 0.06 70)", "oklch(35% 0.10 70)", "oklch(48% 0.14 70)", "oklch(60% 0.16 70)", "oklch(72% 0.17 70)", "oklch(81% 0.15 74)", "oklch(89% 0.10 78)", "oklch(96% 0.04 82)"]
+      },
+      "stage-ember": {
+        "role": "primary",
+        "displayName": "Stage Ember",
+        "canonical": "#C2410C",
+        "tonalRamp": ["oklch(20% 0.07 40)", "oklch(30% 0.11 40)", "oklch(42% 0.15 40)", "oklch(53% 0.17 40)", "oklch(63% 0.16 42)", "oklch(74% 0.12 44)", "oklch(86% 0.07 46)", "oklch(95% 0.03 48)"]
+      },
+      "mario-wash": {
+        "role": "primary",
+        "displayName": "Mario Wash",
+        "canonical": "#D97706",
+        "tonalRamp": ["oklch(22% 0.06 60)", "oklch(33% 0.10 60)", "oklch(45% 0.13 60)", "oklch(57% 0.15 60)", "oklch(68% 0.15 62)", "oklch(79% 0.12 66)", "oklch(88% 0.07 70)", "oklch(95% 0.03 74)"]
+      },
+      "accent-gold": {
+        "role": "secondary",
+        "displayName": "Accent Gold",
+        "canonical": "#FFBE2E",
+        "tonalRamp": ["oklch(25% 0.06 80)", "oklch(38% 0.10 80)", "oklch(52% 0.13 80)", "oklch(65% 0.15 80)", "oklch(77% 0.16 80)", "oklch(84% 0.14 82)", "oklch(91% 0.09 85)", "oklch(97% 0.04 88)"]
+      },
+      "accent-sky": {
+        "role": "secondary",
+        "displayName": "Accent Sky",
+        "canonical": "#3EA8FF",
+        "tonalRamp": ["oklch(22% 0.07 245)", "oklch(34% 0.11 245)", "oklch(46% 0.14 245)", "oklch(58% 0.15 245)", "oklch(70% 0.14 242)", "oklch(80% 0.10 238)", "oklch(89% 0.06 235)", "oklch(96% 0.02 232)"]
+      },
+      "accent-mint": {
+        "role": "secondary",
+        "displayName": "Accent Mint",
+        "canonical": "#2ED47A",
+        "tonalRamp": ["oklch(22% 0.06 155)", "oklch(34% 0.10 155)", "oklch(46% 0.13 155)", "oklch(59% 0.15 155)", "oklch(72% 0.15 155)", "oklch(82% 0.11 154)", "oklch(90% 0.06 152)", "oklch(96% 0.02 150)"]
+      },
+      "accent-coral": {
+        "role": "secondary",
+        "displayName": "Accent Coral",
+        "canonical": "#FF5252",
+        "tonalRamp": ["oklch(22% 0.08 25)", "oklch(33% 0.13 25)", "oklch(45% 0.17 25)", "oklch(57% 0.19 25)", "oklch(66% 0.18 25)", "oklch(77% 0.13 25)", "oklch(88% 0.07 24)", "oklch(96% 0.03 24)"]
+      },
+      "stamp-vermilion": {
+        "role": "tertiary",
+        "displayName": "Stamp Vermilion",
+        "canonical": "#BE2626",
+        "tonalRamp": ["oklch(20% 0.08 26)", "oklch(30% 0.12 26)", "oklch(41% 0.16 26)", "oklch(51% 0.18 26)", "oklch(62% 0.15 26)", "oklch(74% 0.10 25)", "oklch(86% 0.05 24)", "oklch(95% 0.02 24)"]
+      },
+      "low-to-high-ochre": {
+        "role": "tertiary",
+        "displayName": "Low to High Ochre",
+        "canonical": "#92400E",
+        "tonalRamp": ["oklch(19% 0.06 54)", "oklch(29% 0.09 54)", "oklch(40% 0.11 54)", "oklch(50% 0.12 56)", "oklch(62% 0.11 58)", "oklch(75% 0.08 62)", "oklch(87% 0.05 66)", "oklch(95% 0.02 70)"]
+      },
+      "void-obsidian": {
+        "role": "neutral",
+        "displayName": "Void Obsidian",
+        "canonical": "#0A0A0A",
+        "tonalRamp": ["oklch(14% 0 0)", "oklch(22% 0 0)", "oklch(33% 0 0)", "oklch(45% 0 0)", "oklch(58% 0 0)", "oklch(72% 0 0)", "oklch(85% 0 0)", "oklch(95% 0 0)"]
+      },
+      "ink-surface": {
+        "role": "neutral",
+        "displayName": "Ink Surface",
+        "canonical": "#121316",
+        "tonalRamp": ["oklch(18% 0.005 260)", "oklch(26% 0.005 260)", "oklch(37% 0.005 260)", "oklch(49% 0.005 260)", "oklch(62% 0.004 260)", "oklch(75% 0.003 260)", "oklch(87% 0.002 260)", "oklch(95% 0.002 260)"]
+      },
+      "surface-raised": {
+        "role": "neutral",
+        "displayName": "Surface Raised",
+        "canonical": "#1B1D22",
+        "tonalRamp": ["oklch(16% 0.008 260)", "oklch(23% 0.008 260)", "oklch(34% 0.008 260)", "oklch(47% 0.007 260)", "oklch(60% 0.006 260)", "oklch(73% 0.004 260)", "oklch(85% 0.003 260)", "oklch(95% 0.002 260)"]
+      },
+      "surface-elevated": {
+        "role": "neutral",
+        "displayName": "Surface Elevated",
+        "canonical": "#252830",
+        "tonalRamp": ["oklch(18% 0.012 260)", "oklch(28% 0.012 260)", "oklch(39% 0.011 260)", "oklch(51% 0.009 260)", "oklch(63% 0.007 260)", "oklch(76% 0.005 260)", "oklch(87% 0.003 260)", "oklch(96% 0.002 260)"]
+      },
+      "surface-well": {
+        "role": "neutral",
+        "displayName": "Surface Well",
+        "canonical": "#0F1013",
+        "tonalRamp": ["oklch(16% 0.006 260)", "oklch(24% 0.006 260)", "oklch(35% 0.005 260)", "oklch(48% 0.005 260)", "oklch(61% 0.004 260)", "oklch(74% 0.003 260)", "oklch(86% 0.002 260)", "oklch(95% 0.001 260)"]
+      },
+      "slate-surface": {
+        "role": "neutral",
+        "displayName": "Slate Surface",
+        "canonical": "#1E2026",
+        "tonalRamp": ["oklch(17% 0.010 260)", "oklch(25% 0.010 260)", "oklch(36% 0.009 260)", "oklch(49% 0.008 260)", "oklch(62% 0.006 260)", "oklch(75% 0.004 260)", "oklch(86% 0.003 260)", "oklch(95% 0.002 260)"]
+      },
+      "mist-glow": {
+        "role": "neutral",
+        "displayName": "Mist Glow",
+        "canonical": "#2A2F39",
+        "tonalRamp": ["oklch(19% 0.016 258)", "oklch(30% 0.018 258)", "oklch(41% 0.017 258)", "oklch(53% 0.014 258)", "oklch(65% 0.011 258)", "oklch(77% 0.008 258)", "oklch(88% 0.004 258)", "oklch(96% 0.002 258)"]
+      },
+      "fog-steel": {
+        "role": "neutral",
+        "displayName": "Fog Steel",
+        "canonical": "#5A6472",
+        "tonalRamp": ["oklch(21% 0.020 254)", "oklch(31% 0.022 254)", "oklch(42% 0.024 254)", "oklch(50% 0.023 254)", "oklch(62% 0.018 254)", "oklch(75% 0.012 254)", "oklch(87% 0.007 254)", "oklch(96% 0.003 254)"]
+      },
+      "dusk-muted": {
+        "role": "neutral",
+        "displayName": "Dusk Muted",
+        "canonical": "#8B857E",
+        "tonalRamp": ["oklch(20% 0.010 70)", "oklch(31% 0.012 70)", "oklch(43% 0.014 70)", "oklch(54% 0.014 70)", "oklch(62% 0.013 70)", "oklch(74% 0.010 70)", "oklch(86% 0.006 70)", "oklch(95% 0.003 70)"]
+      },
+      "text-secondary": {
+        "role": "neutral",
+        "displayName": "Text Secondary",
+        "canonical": "#C2BCB4",
+        "tonalRamp": ["oklch(22% 0.009 75)", "oklch(33% 0.011 75)", "oklch(46% 0.012 75)", "oklch(58% 0.013 75)", "oklch(70% 0.013 75)", "oklch(80% 0.012 75)", "oklch(89% 0.008 75)", "oklch(96% 0.004 75)"]
+      },
+      "sand-parchment": {
+        "role": "neutral",
+        "displayName": "Sand Parchment",
+        "canonical": "#C7B9A6",
+        "tonalRamp": ["oklch(22% 0.018 75)", "oklch(33% 0.022 75)", "oklch(45% 0.025 75)", "oklch(58% 0.027 75)", "oklch(70% 0.028 75)", "oklch(79% 0.026 75)", "oklch(89% 0.016 76)", "oklch(96% 0.008 78)"]
+      },
+      "paper-archival": {
+        "role": "neutral",
+        "displayName": "Paper Archival",
+        "canonical": "#F3EDE0",
+        "tonalRamp": ["oklch(24% 0.014 86)", "oklch(36% 0.017 86)", "oklch(48% 0.019 86)", "oklch(61% 0.020 86)", "oklch(74% 0.020 86)", "oklch(84% 0.019 86)", "oklch(92% 0.017 86)", "oklch(97% 0.009 86)"]
+      },
+      "paper-ink": {
+        "role": "neutral",
+        "displayName": "Paper Ink",
+        "canonical": "#16181D",
+        "tonalRamp": ["oklch(20% 0.009 262)", "oklch(28% 0.009 262)", "oklch(39% 0.008 262)", "oklch(51% 0.007 262)", "oklch(64% 0.005 262)", "oklch(76% 0.004 262)", "oklch(87% 0.003 262)", "oklch(95% 0.002 262)"]
+      },
+      "paper-muted": {
+        "role": "neutral",
+        "displayName": "Paper Muted",
+        "canonical": "#52514E",
+        "tonalRamp": ["oklch(20% 0.005 85)", "oklch(31% 0.006 85)", "oklch(43% 0.006 85)", "oklch(55% 0.006 85)", "oklch(67% 0.005 85)", "oklch(78% 0.004 85)", "oklch(88% 0.003 85)", "oklch(96% 0.002 85)"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display Hero", "purpose": "Opening two-line condensed party statement (39pt standard / 32pt compact, @ScaledMetric)." },
+      "brand": { "displayName": "Brand Wordmark", "purpose": "Top-left MINIGAMES wordmark inside heroTopBar." },
+      "poster-title": { "displayName": "Poster Title", "purpose": "Full-bleed Arcade spotlight card titles (WANTED!, TIMBER!, MATHLETICS)." },
+      "section-heading": { "displayName": "Section Heading", "purpose": "Below-fold Brain gym header and condensed card titles (17pt inside tiles)." },
+      "serif-heading": { "displayName": "Serif Notebook Heading", "purpose": "DS Brain Age section header (25pt) and archival card titles (16pt)." },
+      "body": { "displayName": "Body Copy", "purpose": "Single-line hero subcopy and concise two-line game descriptions." },
+      "label": { "displayName": "Monoline Rail & Rule Label", "purpose": "Right-rail captions, monospaced rule capsules, and metadata (>=11pt floor)." }
+    },
+    "shadows": [
+      { "name": "hero-portrait-float", "value": "0 12px 20px rgba(0, 0, 0, 0.46)", "purpose": "Lifts active spotlight character portrait above orbiting friends." },
+      { "name": "panel-lift", "value": "0 6px 14px rgba(0, 0, 0, 0.32)", "purpose": "Ambient elevation on consolePanel modal sheets." },
+      { "name": "button-primary-rest", "value": "0 6px 12px rgba(0, 0, 0, 0.34)", "purpose": "Resting elevation on solid Stage White CTAs." },
+      { "name": "button-primary-press", "value": "0 2px 4px rgba(0, 0, 0, 0.18)", "purpose": "Compressed elevation during button press." },
+      { "name": "tile-soft-lift", "value": "0 5px 10px rgba(0, 0, 0, 0.32)", "purpose": "Subtle elevation separating Brain Gym and Brain Age cards from void ground." },
+      { "name": "rail-glyph-halo", "value": "0 2px 5px rgba(0, 0, 0, 0.65)", "purpose": "Tight shadow reinforcing floating pure-white rail glyph legibility." }
+    ],
+    "motion": [
+      { "name": "press-ease", "value": "140ms ease-out (scale 0.976–0.982)", "purpose": "Tactile press response on StageActionButtonStyle, TactileKeycapStyle, and CartridgePressStyle." },
+      { "name": "spotlight-spring", "value": "spring(response: 0.34, dampingFraction: 0.74)", "purpose": "Swaps selected character into the center spotlight bubble on chip tap." },
+      { "name": "atmosphere-crossfade", "value": "420ms ease-out", "purpose": "Shifts full-bleed ambient hero glow toward active character palette." },
+      { "name": "constellation-drift", "value": "30fps TimelineView sine loop (paused on -UITEST_QUIESCE / Reduce Motion)", "purpose": "Gentle 3.5–5pt vertical bob on orbiting portraits and 4 ambient bokeh motes." }
+    ],
+    "breakpoints": [
+      { "name": "compact-phone", "value": "375x667px (safeHeight < 690pt — iPhone SE)" },
+      { "name": "standard-phone", "value": "393x852px (safeHeight >= 690pt — iPhone 16 Pro)" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Stage Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Solid pure-white thumb-zone CTA for Create a room and primary modal actions.",
+      "html": "<button class=\"ds-btn-primary\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 14 14\" fill=\"none\" aria-hidden=\"true\"><path d=\"M7 2v10M2 7h10\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"/></svg><span>Create a room</span></button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 52px; padding: 0 22px; background: #F5F6F8; color: #0A0A0C; border: 1px solid rgba(255,255,255,0.60); border-radius: 13px; font-family: -apple-system, system-ui, sans-serif; font-size: 15.5px; font-weight: 700; box-shadow: 0 6px 12px rgba(0,0,0,0.34); cursor: pointer; transition: transform 0.14s ease-out, opacity 0.14s ease-out, box-shadow 0.14s ease-out; } .ds-btn-primary:hover { opacity: 0.94; } .ds-btn-primary:active { transform: scale(0.98); opacity: 0.88; box-shadow: 0 2px 4px rgba(0,0,0,0.18); } .ds-btn-primary:focus-visible { outline: 2px solid #F59E0B; outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Bordered Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Dark translucent 1px white-bordered companion action for Join room.",
+      "html": "<button class=\"ds-btn-secondary\"><svg width=\"15\" height=\"14\" viewBox=\"0 0 16 14\" fill=\"none\" aria-hidden=\"true\"><path d=\"M2 5.2a9 9 0 0 1 12 0M4.8 8a5.2 5.2 0 0 1 6.4 0M8 11.2h.01\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"/></svg><span>Join room</span></button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 52px; padding: 0 20px; background: rgba(22,24,29,0.72); color: #F5F6F8; border: 1.1px solid rgba(255,255,255,0.36); border-radius: 13px; font-family: -apple-system, system-ui, sans-serif; font-size: 15.5px; font-weight: 600; box-shadow: 0 6px 12px rgba(0,0,0,0.24); cursor: pointer; transition: transform 0.14s ease-out, border-color 0.14s ease-out, background 0.14s ease-out; } .ds-btn-secondary:hover { border-color: rgba(255,255,255,0.52); } .ds-btn-secondary:active { transform: scale(0.98); background: rgba(22,24,29,0.92); border-color: rgba(255,255,255,0.65); } .ds-btn-secondary:focus-visible { outline: 2px solid #F5F6F8; outline-offset: 2px; }"
+    },
+    {
+      "name": "Character Selector Chips",
+      "kind": "chip",
+      "refersTo": "chip-character-selected",
+      "description": "Four equal-width 44pt fighter pills that spring the active character into the hero spotlight.",
+      "html": "<div class=\"ds-chip-row\"><button class=\"ds-chip ds-chip-active\"><span class=\"ds-chip-dot\" style=\"background:#EF4444\"></span>Mario</button><button class=\"ds-chip\"><span class=\"ds-chip-dot\" style=\"background:#22C55E\"></span>Luigi</button><button class=\"ds-chip\"><span class=\"ds-chip-dot\" style=\"background:#EC4899\"></span>Peach</button><button class=\"ds-chip\"><span class=\"ds-chip-dot\" style=\"background:#84CC16\"></span>Yoshi</button></div>",
+      "css": ".ds-chip-row { display: flex; gap: 7px; background: #0A0A0A; padding: 10px; border-radius: 14px; } .ds-chip { display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: 1; height: 44px; padding: 0 8px; border-radius: 9999px; background: rgba(255,255,255,0.11); color: #F5F6F8; border: 1px solid rgba(255,255,255,0.24); font-family: -apple-system, system-ui, sans-serif; font-size: 11.5px; font-weight: 600; cursor: pointer; transition: background 0.2s, color 0.2s, transform 0.14s; } .ds-chip:hover { background: rgba(255,255,255,0.18); } .ds-chip:active { transform: scale(0.97); } .ds-chip:focus-visible { outline: 2px solid #F59E0B; outline-offset: 2px; } .ds-chip-active { background: #F5F6F8; color: #0A0A0C; border-color: #FFFFFF; font-weight: 700; } .ds-chip-dot { width: 18px; height: 18px; border-radius: 50%; border: 1.2px solid rgba(255,255,255,0.45); }"
+    },
+    {
+      "name": "Floating Right Action Rail",
+      "kind": "nav",
+      "refersTo": "label",
+      "description": "Unboxed pure-white monoline SF Symbol rail floating over a smooth trailing dark scrim.",
+      "html": "<div class=\"ds-rail\"><button class=\"ds-rail-btn\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" aria-hidden=\"true\"><path d=\"M11 5 6 9H3v6h3l5 4V5Zm4.5 3.5a5 5 0 0 1 0 7\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span>Sound</span></button><button class=\"ds-rail-btn\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"9\" stroke=\"currentColor\" stroke-width=\"1.8\"/><path d=\"M8.5 14.2a4.2 4.2 0 0 0 7 0\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"/></svg><span>4 faces</span></button><button class=\"ds-rail-btn\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"9\" stroke=\"currentColor\" stroke-width=\"1.8\"/><path d=\"M12 8v8m0 0-3-3m3 3 3-3\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span>v1.0.38</span></button></div>",
+      "css": ".ds-rail { display: inline-flex; flex-direction: column; gap: 14px; padding: 14px 10px 14px 28px; border-radius: 16px; background: linear-gradient(90deg, #B83B0E 0%, rgba(18,12,8,0.72) 100%); } .ds-rail-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 56px; height: 52px; background: transparent; border: none; color: #F5F6F8; font-family: -apple-system, system-ui, sans-serif; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; text-shadow: 0 1px 4px rgba(0,0,0,0.8); filter: drop-shadow(0 2px 5px rgba(0,0,0,0.65)); cursor: pointer; transition: transform 0.14s ease-out, opacity 0.14s ease-out; } .ds-rail-btn:hover { opacity: 0.9; } .ds-rail-btn:active { transform: scale(0.96); } .ds-rail-btn:focus-visible { outline: 2px solid #F5F6F8; border-radius: 10px; }"
+    },
+    {
+      "name": "Brain Gym Obsidian Tile",
+      "kind": "card",
+      "refersTo": "card-brain-gym",
+      "description": "Two-column radial jewel obsidian tile with rule capsule and geometric watermark.",
+      "html": "<button class=\"ds-tile-gym\"><div class=\"ds-tile-top\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><rect x=\"2\" y=\"2\" width=\"5\" height=\"5\" rx=\"1\" fill=\"currentColor\"/><rect x=\"9\" y=\"2\" width=\"5\" height=\"5\" rx=\"1\" stroke=\"currentColor\" stroke-width=\"1.4\"/><rect x=\"2\" y=\"9\" width=\"5\" height=\"5\" rx=\"1\" stroke=\"currentColor\" stroke-width=\"1.4\"/><rect x=\"9\" y=\"9\" width=\"5\" height=\"5\" rx=\"1\" fill=\"currentColor\"/></svg><span class=\"ds-tag-lives\">&#9829; 3</span></div><div class=\"ds-tile-title\">Memory Matrix</div><div class=\"ds-tile-sub\">Recall the glowing tile grid</div><div class=\"ds-tile-foot\"><span>Memory</span><span>&#8599;</span></div></button>",
+      "css": ".ds-tile-gym { display: flex; flex-direction: column; text-align: left; width: 176px; height: 152px; padding: 13px; border-radius: 17px; background: radial-gradient(circle at 85% 14%, rgba(62,168,255,0.34), rgba(14,116,144,0.16) 48%, transparent 75%), #121316; border: 1px solid rgba(255,255,255,0.13); box-shadow: 0 5px 10px rgba(0,0,0,0.32); color: #F5F6F8; font-family: -apple-system, system-ui, sans-serif; cursor: pointer; transition: transform 0.14s ease-out, opacity 0.14s ease-out; } .ds-tile-gym:hover { border-color: rgba(255,255,255,0.28); } .ds-tile-gym:active { transform: scale(0.976); opacity: 0.9; } .ds-tile-gym:focus-visible { outline: 2px solid #3EA8FF; outline-offset: 2px; } .ds-tile-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: auto; } .ds-tag-lives { font-size: 11px; font-weight: 700; color: #FF8FA3; background: rgba(255,77,109,0.20); padding: 3px 7px; border-radius: 9999px; font-variant-numeric: tabular-nums; } .ds-tile-title { font-size: 17px; font-weight: 900; font-stretch: condensed; letter-spacing: -0.01em; } .ds-tile-sub { font-size: 11.5px; color: #C2BCB4; margin-top: 2px; } .ds-tile-foot { display: flex; justify-content: space-between; align-items: center; margin-top: auto; font-size: 11px; color: #C7B9A6; }"
+    },
+    {
+      "name": "Brain Age Notebook Card",
+      "kind": "card",
+      "refersTo": "card-brain-age",
+      "description": "Warm archival ruled paper card with New York serif title and optional vermilion hanko stamp.",
+      "html": "<button class=\"ds-tile-paper\"><div class=\"ds-paper-top\"><span class=\"ds-paper-icon\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 14 14\" fill=\"none\" aria-hidden=\"true\"><path d=\"M3 11 11 3m0 0H5m6 0v6\" stroke=\"#fff\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></span><span class=\"ds-hanko\"><span>AGE</span><strong>24</strong></span></div><div class=\"ds-paper-title\">Low to High</div><div class=\"ds-paper-sub\">Tap 1 to hide, recall in order</div><div class=\"ds-paper-foot\"><span>Memory</span><span class=\"ds-paper-play\">&#9654;</span></div></button>",
+      "css": ".ds-tile-paper { position: relative; display: flex; flex-direction: column; text-align: left; width: 176px; height: 150px; padding: 12px 12px 12px 18px; border-radius: 16px; background: linear-gradient(90deg, transparent 10px, rgba(206,74,66,0.22) 10px, rgba(206,74,66,0.22) 11px, transparent 11px), repeating-linear-gradient(180deg, transparent 0 18px, rgba(98,125,158,0.18) 18px 19px), #F3EDE0; border: 1px solid rgba(199,185,166,0.65); box-shadow: 0 5px 10px rgba(0,0,0,0.28); color: #16181D; cursor: pointer; transition: transform 0.14s ease-out; } .ds-tile-paper:hover { border-color: #C7B9A6; } .ds-tile-paper:active { transform: scale(0.976); } .ds-tile-paper:focus-visible { outline: 2px solid #BE2626; outline-offset: 2px; } .ds-paper-top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: auto; } .ds-paper-icon { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; background: #92400E; } .ds-hanko { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; border: 1.7px solid #BE2626; color: #BE2626; transform: rotate(-8deg); font-family: -apple-system, system-ui, sans-serif; line-height: 1; } .ds-hanko span { font-size: 7.5px; font-weight: 900; } .ds-hanko strong { font-size: 12px; font-weight: 900; font-variant-numeric: tabular-nums; } .ds-paper-title { font-family: Georgia, serif; font-size: 16px; font-weight: 700; color: #16181D; } .ds-paper-sub { font-family: -apple-system, system-ui, sans-serif; font-size: 11.5px; color: #52514E; margin-top: 2px; } .ds-paper-foot { display: flex; justify-content: space-between; align-items: center; margin-top: auto; font-family: -apple-system, system-ui, sans-serif; font-size: 11px; font-weight: 600; color: #92400E; } .ds-paper-play { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: #92400E; color: #fff; font-size: 9px; }"
+    },
+    {
+      "name": "Room Code Text Field",
+      "kind": "input",
+      "refersTo": "row-inline-hairline",
+      "description": "Recessed obsidian monospaced field for 4-letter local multiplayer room codes.",
+      "html": "<input class=\"ds-code-input\" type=\"text\" maxlength=\"4\" placeholder=\"4-letter code\" value=\"ABCD\" aria-label=\"Room code\" />",
+      "css": ".ds-code-input { width: 170px; padding: 12px 14px; border-radius: 13px; background: #0F1013; color: #F5F6F8; border: 1px solid rgba(255,255,255,0.14); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 17px; font-weight: 900; letter-spacing: 0.12em; text-transform: uppercase; transition: border-color 0.14s ease-out; } .ds-code-input::placeholder { color: #8B857E; font-weight: 600; letter-spacing: 0.04em; text-transform: none; } .ds-code-input:focus-visible { outline: none; border-color: #3EA8FF; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Full-Bleed Party Stage",
+    "overview": "Minigames replaces the utility dashboard convention of stacked dark-navy cards with an edge-to-edge vertical spotlight stage built for friends sharing a room on their own iPhones. The opening screen behaves like a live vertical media feed: warm character-reactive light fills the entire viewport up behind the status bar and Dynamic Island, soft deterministic film grain warms the gradient field, an unboxed pure-white vertical icon rail floats along the trailing edge, and high-contrast thumb-zone room actions sit anchored over a smooth multi-stop dark scrim.\n\nScrolling transitions without hard chrome breaks into three visually distinct game registers held together by the obsidian void ground (#0A0A0A). Arcade Classics (Wanted!, Timber!, Mathletics) read as full-bleed theatrical posters with crisp white Play pills; Lumosity-style Brain Gym titles sit in a two-column grid of radial-washed obsidian tiles with bespoke geometric Canvas watermarks; and DS Brain Age classics break contrast intentionally onto warm ruled archival paper (#F3EDE0) with serif titles and vermilion hanko rating stamps (#BE2626).\n\nConfirmed rejections: the retired v1.0.37 cobalt-blue console tabletop shell, hard 3D offset keycap lips (offset(y: 3)/lipColor blocks), Rising-Sun / conic starburst ray motifs, uppercase eyebrow kickers above headings, gradient text fills, nested card stacks, and emoji glyphs standing in for icons.",
+    "keyCharacteristics": [
+      "Edge-to-edge obsidian void ground with warm sunlit amber-to-ember hero glow that cross-fades toward the active fighter (Mario, Luigi, Peach, Yoshi).",
+      "Pure-white solid primary action surfaces paired with 1px white-bordered dark translucent secondary actions.",
+      "Condensed heavy SF Pro display headings contrasted against regular warm off-white body copy and New York serif notebook titles for Brain Age.",
+      "Static rasterized Canvas micro-grain (StageFilmGrainOverlay) and smooth multi-stop vertical + trailing-edge scrims instead of opaque box overlays.",
+      "Strictly zero-bot local Wi-Fi identity surfaced in plain language across the top bar and hero headline."
+    ],
+    "rules": [
+      {
+        "name": "The Pure-White Primary Rule",
+        "body": "Reserve solid Stage White (#F5F6F8) strictly for the single dominant action in a group (Create a room, active character chip, poster Play pill, primary sheet action). Supporting actions stay hairline-bordered over dark translucent ground so hierarchy reads at arm's length across a dim room.",
+        "section": "colors"
+      },
+      {
+        "name": "The Scrim Before Chrome Rule",
+        "body": "When floating pure-white glyphs or captions over bright character washes, darken the underlying atmosphere with a smooth multi-stop vertical or trailing-edge scrim (56%–58% edge stop fading to clear) rather than wrapping every control in an opaque box. Every foreground label over a wash must clear WCAG AA (4.5:1).",
+        "section": "colors"
+      },
+      {
+        "name": "The Archival Paper Split Rule",
+        "body": "Reserve Paper Archival (#F3EDE0) and Stamp Vermilion (#BE2626) exclusively for the DS Brain Age collection and countdown/result backdrops matching those drills. Keep Arcade Classics and Brain Gym grounded in dark obsidian surfaces so the three collections separate visually at scroll speed.",
+        "section": "colors"
+      },
+      {
+        "name": "The Zero-Eyebrow Rule",
+        "body": "Never stack small uppercase kicker or eyebrow labels above headings. Let condensed display titles and a single calm line of supporting body copy carry context directly.",
+        "section": "typography"
+      },
+      {
+        "name": "The Eleven-Point Floor Rule",
+        "body": "All readable UI labels (rail captions, rule capsules, chips, metadata) start at 11pt or larger with minimumScaleFactor >= 0.82 (only decorative accessibilityHidden stamp micro-glyphs like the AGE mark inside the 34x34pt circular hanko ring sit smaller).",
+        "section": "typography"
+      },
+      {
+        "name": "The Soft-Shadow Only Rule",
+        "body": "Hard unblurred offset fills (offset(y: 3) lip rectangles beneath buttons or cards) are forbidden. Legacy TactileKeycapStyle retains its initializer signature for compatibility across untouched minigames but renders solely as a soft blurred shadow plus hairline stroke.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep Create a room, Join room, all 4 character chips, heroTopBar, right rail actions, and the Solo games cue inside the initial un-scrolled viewport at both 375x667 (iPhone SE) and 393x852 (iPhone 16 Pro) with zero overlapping frames.",
+      "Do bleed the hero gradient behind the top safe area using .scrollClipDisabled() paired with a matching top overscroll wash so no flat #0A0A0A bar appears behind the Dynamic Island.",
+      "Do wrap each tappable poster card in a single Button (CartridgePressStyle) so VoiceOver exposes one clean action and press feedback covers the whole card.",
+      "Do gate every TimelineView, spring transition, and ambient glow cross-fade on isUITestQuiesce || reduceMotion, and rasterize static procedural grain via .drawingGroup().",
+      "Do preserve warm off-white text (#F5F6F8, #C2BCB4, #8B857E) over dark surfaces and verify >= 4.5:1 WCAG AA contrast for every accent ink placed on #F3EDE0 archival paper (>= 5.15:1 shipped).",
+      "Do maintain exact downward-only scroll order and every existing accessibilityIdentifier required by MinigamesUITests."
+    ],
+    "donts": [
+      "Don't add uppercase eyebrow/kicker labels above headlines, gradient text fills, or one-sided decorative accent bars on cards.",
+      "Don't use hard unblurred 3D offset shadows or solid lip rectangles (offset(y: 3)) behind buttons or cards.",
+      "Don't draw Rising-Sun or conic starburst ray wedges behind characters or posters; use layered radial spotlights, hairline orbital rings, and soft bokeh motes instead.",
+      "Don't use emoji characters or generic AI-cliché glyphs (sparkles) as UI icons; choose literal monoline SF Symbols (gamecontroller.fill, wifi, face.smiling, speaker.wave.2).",
+      "Don't nest interactive Button elements inside an outer .onTapGesture container.",
+      "Don't drop readable UI text below 11pt or ship interactive touch targets shorter than 44pt.",
+      "Don't copy direction-contract notes, seed identifiers, or design-brief headings into Swift comments or player-facing strings."
+    ]
+  }
+}

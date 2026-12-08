@@ -1,47 +1,60 @@
 import SwiftUI
 
-/// Published handheld-console design tokens shared across all screens and games.
-/// Preserves legacy `ArcadeTheme` static colors while introducing tactile tabletop surfaces,
-/// 3D keycap extrusion lips, notebook stationery tokens, and reusable press styles.
+/// Visual design tokens for the obsidian full-bleed vertical party-stage system.
+/// Preserves existing `ArcadeTheme` static members so all 15 games and shared sheets stay unified.
 public enum ArcadeTheme {
-    // MARK: - Core Base Palette (Cobalt Tabletop & Raised Surfaces)
-    public static let bgTop = Color(hex: 0x132038)
-    public static let bgBottom = Color(hex: 0x0B1324)
-    public static let surfaceRaised = Color(hex: 0x1C2C49)
-    public static let surfaceElevated = Color(hex: 0x233558)
-    public static let surfaceWell = Color(hex: 0x0E182C)
-    public static let cardSurface = Color(hex: 0x1A2944)
-    public static let cardBorder = Color.white.opacity(0.11)
-    public static let topHighlight = Color.white.opacity(0.16)
+    // MARK: - Core Neutral & Material Palette
+    public static let void = Color(hex: 0x0A0A0A)
+    public static let ink = Color(hex: 0x121316)
+    public static let slate = Color(hex: 0x1E2026)
+    public static let mist = Color(hex: 0x2A2F39)
+    public static let fog = Color(hex: 0x5A6472)
+    public static let dusk = Color(hex: 0x8B857E)
+    public static let sand = Color(hex: 0xC7B9A6)
 
-    // MARK: - Signal & Keycap Accents
-    public static let gold = Color(hex: 0xFFC233)
-    public static let goldTop = Color(hex: 0xFFD452)
-    public static let goldLip = Color(hex: 0xB86D04)
-    public static let inkOnGold = Color(hex: 0x1D1302)
+    // Mapped surface roles shared across sheets & HUD
+    public static let bgTop = Color(hex: 0x121316)
+    public static let bgBottom = Color(hex: 0x0A0A0A)
+    public static let surfaceRaised = Color(hex: 0x1B1D22)
+    public static let surfaceElevated = Color(hex: 0x252830)
+    public static let surfaceWell = Color(hex: 0x0F1013)
+    public static let cardSurface = Color(hex: 0x181A1F)
+    public static let cardBorder = Color.white.opacity(0.14)
+    public static let topHighlight = Color.white.opacity(0.22)
+
+    // MARK: - Stage Glow & Semantic Accents
+    public static let stageWhite = Color(hex: 0xF5F6F8)
+    public static let stageInk = Color(hex: 0x0A0A0C)
+    public static let stageAmber = Color(hex: 0xF59E0B)
+    public static let stageEmber = Color(hex: 0xC2410C)
+
+    public static let gold = Color(hex: 0xFFBE2E)
+    public static let goldTop = Color(hex: 0xFFD25A)
+    public static let goldLip = Color(hex: 0xB87306)
+    public static let inkOnGold = Color(hex: 0x140E02)
 
     public static let sky = Color(hex: 0x3EA8FF)
-    public static let skyLip = Color(hex: 0x1562AD)
+    public static let skyLip = Color(hex: 0x185EA8)
 
-    public static let coral = Color(hex: 0xFF5D47)
-    public static let coralLip = Color(hex: 0xB32818)
+    public static let coral = Color(hex: 0xFF5252)
+    public static let coralLip = Color(hex: 0xA82424)
 
     public static let mint = Color(hex: 0x2ED47A)
-    public static let mintLip = Color(hex: 0x138045)
+    public static let mintLip = Color(hex: 0x137D43)
 
-    // MARK: - DS Brain Age Ruled Stationery Tokens
-    public static let paper = Color(hex: 0xF7F2E4)
-    public static let paperShadow = Color(hex: 0xCFC5A9)
-    public static let paperRule = Color(hex: 0x628EC4, alpha: 0.22)
-    public static let paperMargin = Color(hex: 0xDF5C52, alpha: 0.26)
-    public static let paperInk = Color(hex: 0x1E232E)
-    public static let paperMuted = Color(hex: 0x525866)
-    public static let stampRed = Color(hex: 0xCE2E2E)
+    // MARK: - Brain Age Warm Archival Sand-Paper Tokens
+    public static let paper = Color(hex: 0xF3EDE0)
+    public static let paperShadow = Color(hex: 0xC7B9A6)
+    public static let paperRule = Color(hex: 0x627D9E, alpha: 0.18)
+    public static let paperMargin = Color(hex: 0xCE4A42, alpha: 0.22)
+    public static let paperInk = Color(hex: 0x16181D)
+    public static let paperMuted = Color(hex: 0x52514E)
+    public static let stampRed = Color(hex: 0xBE2626)
 
-    // MARK: - Shared Text Hierarchy
-    public static let textPrimary = Color(hex: 0xF5F7FB)
-    public static let textSecondary = Color(hex: 0xA4B4CF)
-    public static let textTertiary = Color(hex: 0x6E81A3)
+    // MARK: - Text Hierarchy (Tinted Warm Off-White, Never Cold Flat Gray)
+    public static let textPrimary = Color(hex: 0xF5F6F8)
+    public static let textSecondary = Color(hex: 0xC2BCB4)
+    public static let textTertiary = Color(hex: 0x8B857E)
 
     // MARK: - Gradients
     public static var backgroundGradient: LinearGradient {
@@ -54,7 +67,7 @@ public enum ArcadeTheme {
 
     public static var goldButtonGradient: LinearGradient {
         LinearGradient(
-            colors: [goldTop, Color(hex: 0xF59F16)],
+            colors: [stageWhite, Color(hex: 0xEAECEF)],
             startPoint: .top,
             endPoint: .bottom
         )
@@ -68,7 +81,7 @@ public enum ArcadeTheme {
         )
     }
 
-    /// Relative sRGB luminance check (`< 0.30` prefers crisp white ink; bright accents prefer deep console ink).
+    /// Relative sRGB luminance check (`< 0.30` prefers white ink; brighter fills use deep void ink).
     public static func prefersLightInk(onHex hex: UInt32) -> Bool {
         func linearize(_ channel: Double) -> Double {
             channel <= 0.03928 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
@@ -80,58 +93,156 @@ public enum ArcadeTheme {
         return luminance < 0.30
     }
 
-    /// High-contrast foreground ink (`white` or deep slate `#0B1324`) paired with a hex accent fill.
+    /// High-contrast foreground ink (`white` or deep void `#0A0A0C`) paired with a hex fill.
     public static func inkColor(onHex hex: UInt32) -> Color {
-        prefersLightInk(onHex: hex) ? .white : Color(hex: 0x0B1324)
+        prefersLightInk(onHex: hex) ? .white : stageInk
     }
 }
 
-// MARK: - Matte Tabletop Console Backdrop
+// MARK: - Obsidian Stage Backdrop & Deterministic Film Grain
 
-/// Rich cobalt tabletop surface with a soft overhead spotlight and micro dot-matrix pattern.
-/// Static vector drawing keeps rendering crisp and zero-CPU during idle frames.
+/// Low-glare theater obsidian surface with a whisper of warm top glow and static film grain.
 public struct ConsoleBackdropView: View {
     public init() {}
 
     public var body: some View {
         ZStack {
-            ArcadeTheme.backgroundGradient
+            ArcadeTheme.void
 
             RadialGradient(
                 colors: [
-                    Color(hex: 0x264170, alpha: 0.48),
-                    Color(hex: 0x162744, alpha: 0.14),
+                    Color(hex: 0x2A2F39, alpha: 0.42),
+                    Color(hex: 0x121316, alpha: 0.16),
                     Color.clear
                 ],
-                center: UnitPoint(x: 0.5, y: 0.04),
-                startRadius: 20,
-                endRadius: 420
+                center: UnitPoint(x: 0.5, y: 0.0),
+                startRadius: 16,
+                endRadius: 380
             )
 
-            Canvas { context, size in
-                let step: CGFloat = 24
-                let dotR: CGFloat = 0.85
-                let dotColor = Color.white.opacity(0.045)
-                var y: CGFloat = step * 0.5
-                while y < size.height {
-                    var x: CGFloat = step * 0.5
-                    while x < size.width {
-                        let rect = CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2)
-                        context.fill(Path(ellipseIn: rect), with: .color(dotColor))
-                        x += step
-                    }
-                    y += step
-                }
-            }
-            .allowsHitTesting(false)
+            StageFilmGrainOverlay(opacity: 0.032)
         }
         .ignoresSafeArea()
     }
 }
 
-// MARK: - Tactile Physical Button Styles
+/// Static deterministic micro-grain `Canvas` lending tactile photographic warmth to dark surfaces.
+public struct StageFilmGrainOverlay: View {
+    public var opacity: Double = 0.042
 
-/// Physical 3D console keycap button that depresses cleanly into its solid underside lip.
+    public init(opacity: Double = 0.042) {
+        self.opacity = opacity
+    }
+
+    public var body: some View {
+        Canvas { context, size in
+            let cols = max(1, Int(size.width / 11))
+            let rows = max(1, Int(size.height / 11))
+            let maxPoints = min(cols * rows, 2400)
+            var state: UInt64 = 0x517C_C1B7_2722_0A95
+            let lightColor = Color.white.opacity(opacity)
+            let darkColor = Color.black.opacity(opacity * 1.1)
+
+            for _ in 0..<maxPoints {
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                let nx = Double((state >> 33) & 0xFFFF) / 65535.0
+                let ny = Double((state >> 17) & 0xFFFF) / 65535.0
+                let isLight = ((state >> 16) & 1) == 0
+                let dot: CGFloat = ((state >> 15) & 1) == 0 ? 1.0 : 1.35
+                let rect = CGRect(
+                    x: CGFloat(nx) * size.width,
+                    y: CGFloat(ny) * size.height,
+                    width: dot,
+                    height: dot
+                )
+                context.fill(Path(rect), with: .color(isLight ? lightColor : darkColor))
+            }
+        }
+        .drawingGroup()
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Refined Stage Button & Panel Styles
+
+/// Primary solid-white or hairline-bordered secondary button style matching the full-bleed stage grammar.
+public struct StageActionButtonStyle: ButtonStyle {
+    public enum Variant: Sendable, Equatable {
+        case primaryWhite
+        case secondaryBordered
+        case tintedAccent(Color)
+    }
+
+    public let variant: Variant
+    public let cornerRadius: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
+
+    public init(variant: Variant, cornerRadius: CGFloat = 13) {
+        self.variant = variant
+        self.cornerRadius = cornerRadius
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        let disableAnim = isUITestQuiesce || reduceMotion
+
+        configuration.label
+            .background(backgroundShape(pressed: pressed))
+            .overlay(borderShape(pressed: pressed))
+            .shadow(
+                color: shadowColor(pressed: pressed),
+                radius: pressed ? 4 : 12,
+                y: pressed ? 2 : 6
+            )
+            .scaleEffect(pressed ? 0.98 : 1.0)
+            .animation(disableAnim ? nil : .easeOut(duration: 0.14), value: pressed)
+    }
+
+    @ViewBuilder
+    private func backgroundShape(pressed: Bool) -> some View {
+        switch variant {
+        case .primaryWhite:
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(ArcadeTheme.stageWhite.opacity(pressed ? 0.88 : 1.0))
+        case .secondaryBordered:
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(Color(hex: 0x16181D, alpha: pressed ? 0.92 : 0.72))
+        case .tintedAccent(let color):
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(color.opacity(pressed ? 0.86 : 1.0))
+        }
+    }
+
+    @ViewBuilder
+    private func borderShape(pressed: Bool) -> some View {
+        switch variant {
+        case .primaryWhite:
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.60), lineWidth: 1)
+        case .secondaryBordered:
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Color.white.opacity(pressed ? 0.65 : 0.36), lineWidth: 1.1)
+        case .tintedAccent:
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.24), lineWidth: 1)
+        }
+    }
+
+    private func shadowColor(pressed: Bool) -> Color {
+        switch variant {
+        case .primaryWhite:
+            return Color.black.opacity(pressed ? 0.18 : 0.34)
+        case .secondaryBordered:
+            return Color.black.opacity(pressed ? 0.12 : 0.24)
+        case .tintedAccent:
+            return Color.black.opacity(pressed ? 0.16 : 0.30)
+        }
+    }
+}
+
+/// Clean soft-elevated press button preserving existing `TactileKeycapStyle` call sites across sheets & results.
 public struct TactileKeycapStyle<Fill: ShapeStyle>: ButtonStyle {
     public let fill: Fill
     public let lipColor: Color
@@ -139,14 +250,15 @@ public struct TactileKeycapStyle<Fill: ShapeStyle>: ButtonStyle {
     public let lipHeight: CGFloat
     public let topRimOpacity: Double
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
 
     public init(
         fill: Fill,
         lipColor: Color,
-        cornerRadius: CGFloat = 15,
-        lipHeight: CGFloat = 4,
-        topRimOpacity: Double = 0.34
+        cornerRadius: CGFloat = 13,
+        lipHeight: CGFloat = 0,
+        topRimOpacity: Double = 0.28
     ) {
         self.fill = fill
         self.lipColor = lipColor
@@ -157,52 +269,48 @@ public struct TactileKeycapStyle<Fill: ShapeStyle>: ButtonStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
+        let disableAnim = isUITestQuiesce || reduceMotion
+
         configuration.label
             .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(lipColor)
-                        .offset(y: pressed ? 0 : lipHeight)
-
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(fill)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                                .strokeBorder(
-                                    LinearGradient(
-                                        colors: [Color.white.opacity(topRimOpacity), Color.black.opacity(0.08)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    ),
-                                    lineWidth: 1.2
-                                )
-                        )
-                }
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(fill)
+                    .opacity(pressed ? 0.88 : 1.0)
+                    .shadow(
+                        color: Color.black.opacity(pressed ? 0.16 : 0.32),
+                        radius: pressed ? 4 : 10,
+                        y: pressed ? 2 : 5
+                    )
             )
-            .offset(y: pressed ? lipHeight : 0)
-            .padding(.bottom, lipHeight)
-            .animation(isUITestQuiesce ? nil : .spring(response: 0.14, dampingFraction: 0.78), value: pressed)
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(topRimOpacity), lineWidth: 1.0)
+            )
+            .scaleEffect(pressed ? 0.982 : 1.0)
+            .animation(disableAnim ? nil : .easeOut(duration: 0.14), value: pressed)
     }
 }
 
-/// Subtle physical press response for compact game tiles and list rows.
+/// Subtle physical press response for poster tiles, rail glyphs, and rows.
 public struct CartridgePressStyle: ButtonStyle {
-    public var depth: CGFloat = 3
+    public var depth: CGFloat = 2
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
 
-    public init(depth: CGFloat = 3) {
+    public init(depth: CGFloat = 2) {
         self.depth = depth
     }
 
     public func makeBody(configuration: Configuration) -> some View {
+        let disableAnim = isUITestQuiesce || reduceMotion
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.975 : 1.0)
-            .offset(y: configuration.isPressed ? depth * 0.7 : 0)
-            .animation(isUITestQuiesce ? nil : .spring(response: 0.16, dampingFraction: 0.78), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.976 : 1.0)
+            .opacity(configuration.isPressed ? 0.90 : 1.0)
+            .animation(disableAnim ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }
 
-/// Shared matte panel surface modifier with a crisp top highlight edge.
+/// Hairline-framed dark matte panel modifier with soft offset elevation shadow.
 public struct ConsolePanelModifier: ViewModifier {
     public let cornerRadius: CGFloat
     public let fill: Color
@@ -214,28 +322,21 @@ public struct ConsolePanelModifier: ViewModifier {
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(fill)
-                    .shadow(color: shadowColor, radius: 10, y: 5)
+                    .shadow(color: shadowColor, radius: 14, y: 6)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [borderColor, borderColor.opacity(0.42)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 1.1
-                    )
+                    .strokeBorder(borderColor, lineWidth: 1.0)
             )
     }
 }
 
 public extension View {
     func consolePanel(
-        cornerRadius: CGFloat = 20,
+        cornerRadius: CGFloat = 18,
         fill: Color = ArcadeTheme.surfaceRaised,
         borderColor: Color = ArcadeTheme.cardBorder,
-        shadowColor: Color = Color.black.opacity(0.28)
+        shadowColor: Color = Color.black.opacity(0.32)
     ) -> some View {
         modifier(
             ConsolePanelModifier(

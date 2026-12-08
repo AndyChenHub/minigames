@@ -75,7 +75,7 @@ public struct FaceStudioView: View {
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(24)
-                                .consolePanel(cornerRadius: 20, fill: Color(hex: 0x15233B))
+                                .consolePanel(cornerRadius: 20, fill: ArcadeTheme.surfaceRaised)
                             } else {
                                 LazyVGrid(columns: gridColumns, spacing: 12) {
                                     ForEach(faceStore.customFaces) { face in
@@ -225,19 +225,14 @@ public struct FaceStudioView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
                     .background(
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(ArcadeTheme.goldLip)
-                                .offset(y: 3)
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(ArcadeTheme.goldButtonGradient)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.36), lineWidth: 1)
-                                )
-                        }
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(ArcadeTheme.goldButtonGradient)
+                            .shadow(color: Color.black.opacity(0.32), radius: 10, y: 5)
                     )
-                    .padding(.bottom, 3)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.60), lineWidth: 1)
+                    )
                 }
                 .disabled(faceStore.isProcessingPhotos)
                 .accessibilityIdentifier("faceStudio.uploadButton")
@@ -254,7 +249,7 @@ public struct FaceStudioView: View {
                     .buttonStyle(
                         TactileKeycapStyle(
                             fill: ArcadeTheme.surfaceElevated,
-                            lipColor: Color(hex: 0x0B1324),
+                            lipColor: ArcadeTheme.void,
                             cornerRadius: 14,
                             lipHeight: 3,
                             topRimOpacity: 0.18
@@ -308,7 +303,7 @@ public struct FaceStudioView: View {
                             .scaledToFit()
                             .frame(width: 52, height: 52)
                             .padding(4)
-                            .background(Color(hex: 0x09101F), in: Circle())
+                            .background(ArcadeTheme.void, in: Circle())
                             .overlay(Circle().stroke(ArcadeTheme.gold.opacity(0.55), lineWidth: 1.6))
                     }
                 }

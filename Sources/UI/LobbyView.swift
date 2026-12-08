@@ -190,7 +190,7 @@ public struct LobbyView: View {
                 } label: {
                     Text("Join")
                         .font(.system(size: 15, weight: .black, design: .rounded))
-                        .foregroundStyle(Color(hex: 0x05182E))
+                        .foregroundStyle(ArcadeTheme.stageInk)
                         .padding(.horizontal, 20)
                         .padding(.vertical, 12)
                 }
@@ -448,7 +448,7 @@ public struct LobbyView: View {
                             let pillAccent = Color(hex: item.primaryHex)
                             let useLightInk = ArcadeTheme.prefersLightInk(onHex: item.primaryHex)
                             let selectedBg = useLightInk ? Color(hex: item.secondaryHex) : pillAccent
-                            let selectedFg: Color = useLightInk ? .white : Color(hex: 0x0B1324)
+                            let selectedFg: Color = useLightInk ? .white : ArcadeTheme.stageInk
                             Button {
                                 ArcadeFeedback.shared.playButtonTap()
                                 p2p.selectedGame = item.id

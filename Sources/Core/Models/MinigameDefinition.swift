@@ -288,7 +288,7 @@ public enum MinigameCatalog {
         minPlayers: 1,
         maxPlayers: 8,
         primaryHex: 0xF59E0B,
-        secondaryHex: 0xB45309,
+        secondaryHex: 0x92400E,
         supportsCustomFaces: false
     )
 

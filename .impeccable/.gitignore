@@ -1,0 +1,6 @@
+# Ephemeral Impeccable workshop & review artifacts (keep config.json, surfaces/, design.json tracked)
+questions/
+mocks/
+reference/
+review/
+config.local.json

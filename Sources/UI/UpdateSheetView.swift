@@ -149,7 +149,7 @@ public struct UpdateSheetView: View {
                 .buttonStyle(
                     TactileKeycapStyle(
                         fill: ArcadeTheme.surfaceElevated,
-                        lipColor: Color(hex: 0x0C1526),
+                        lipColor: ArcadeTheme.void,
                         cornerRadius: 15,
                         lipHeight: 3,
                         topRimOpacity: 0.16
@@ -271,6 +271,6 @@ public struct UpdateSheetView: View {
             .accessibilityIdentifier("updater.copyRepoButton")
         }
         .padding(16)
-        .consolePanel(cornerRadius: 20, fill: Color(hex: 0x15233B))
+        .consolePanel(cornerRadius: 20, fill: ArcadeTheme.surfaceRaised)
     }
 }
