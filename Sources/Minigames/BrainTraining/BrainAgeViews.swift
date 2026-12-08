@@ -5,7 +5,6 @@ import SwiftUI
 struct LowToHighGameView: View {
     @ObservedObject var session: BrainSessionViewModel
     @State private var engine: LowToHighEngine
-    @State private var isPreviewing = true
     @State private var isRevealingOutcome = false
     @State private var phaseTask: Task<Void, Never>?
 
@@ -17,22 +16,56 @@ struct LowToHighGameView: View {
     }
 
     var body: some View {
-        let remaining = max(0, engine.sortedValues.count - engine.nextIndex)
+        let totalCount = engine.sortedValues.count
+        let remaining = max(0, totalCount - engine.nextIndex)
         let ink = Color(red: 0.14, green: 0.15, blue: 0.20)
+
+        let promptIcon: String = {
+            if isRevealingOutcome {
+                return engine.wrongCoord == nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+            }
+            return engine.areNumbersHidden ? "hand.tap.fill" : "eye.fill"
+        }()
+
+        let promptText: String = {
+            if isRevealingOutcome {
+                if engine.wrongCoord == nil {
+                    return "CLEAN 1–\(totalCount)!"
+                }
+                let expected = engine.nextExpectedValue ?? 1
+                return expected == 1 ? "START AT 1!" : "NEXT WAS \(expected)!"
+            }
+            if engine.areNumbersHidden {
+                let nextVal = engine.nextExpectedValue ?? totalCount
+                return "FIND \(nextVal)  (\(remaining) LEFT)"
+            }
+            return "MEMORIZE 1–\(totalCount) — TAP 1 TO START!"
+        }()
+
+        let promptTint: Color = {
+            if isRevealingOutcome {
+                return engine.wrongCoord == nil
+                    ? Color(red: 0.12, green: 0.64, blue: 0.36)
+                    : Color(red: 0.84, green: 0.20, blue: 0.20)
+            }
+            return Color(hex: 0xB45309)
+        }()
 
         VStack(spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: isPreviewing ? "eye.fill" : "hand.tap.fill")
+                Image(systemName: promptIcon)
                     .font(.system(size: 12, weight: .black))
-                    .foregroundStyle(Color(hex: 0xB45309))
-                Text(isPreviewing ? "MEMORIZE \(engine.numberCount) NUMBERS!" : "TAP LOWEST → HIGHEST (\(remaining) LEFT)")
+                    .foregroundStyle(promptTint)
+                Text(promptText)
                     .font(.system(size: 12, weight: .black, design: .rounded))
                     .foregroundStyle(ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
-            .background(Color.white.opacity(0.88), in: Capsule())
-            .overlay(Capsule().stroke(Color(hex: 0xB45309).opacity(0.35), lineWidth: 1.4))
+            .background(Color.white.opacity(0.90), in: Capsule())
+            .overlay(Capsule().stroke(promptTint.opacity(0.40), lineWidth: 1.4))
 
             GeometryReader { geo in
                 let gap: CGFloat = 8
@@ -62,10 +95,12 @@ struct LowToHighGameView: View {
             HStack {
                 Text("BOARD #\(engine.boardIndex + 1)")
                 Spacer()
-                Text("PEAK: \(engine.peakCount) BOXES")
+                Text("RANGE: 1–\(totalCount)")
+                Spacer()
+                Text("PEAK: \(engine.peakCount)")
             }
             .font(.system(size: 11, weight: .black, design: .monospaced))
-            .foregroundStyle(ink.opacity(0.70))
+            .foregroundStyle(ink.opacity(0.72))
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .background(Color.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -75,16 +110,6 @@ struct LowToHighGameView: View {
         }
         .onChange(of: session.matchInstanceId) { _, _ in
             resetEngine()
-        }
-        .onChange(of: session.phase) { _, newPhase in
-            if newPhase == .playing {
-                startPreview()
-            }
-        }
-        .onAppear {
-            if session.phase == .playing {
-                startPreview()
-            }
         }
         .onDisappear {
             phaseTask?.cancel()
@@ -96,15 +121,24 @@ struct LowToHighGameView: View {
         if let val = engine.cellValues[coord] {
             let isRevealed = engine.revealedCoords.contains(coord)
             let isWrong = (engine.wrongCoord == coord)
-            let showNumber = isPreviewing || isRevealed || isRevealingOutcome
-            let canTap = session.phase == .playing && !isPreviewing && !isRevealingOutcome && !isRevealed
+            let isFlippedHidden = engine.areNumbersHidden && !isRevealed && !isRevealingOutcome && !isWrong
+            let showNumber = !isFlippedHidden
+            let isStartTile = !engine.areNumbersHidden && !isRevealingOutcome && !isWrong && val == 1
+            let canTap = session.phase == .playing && !isRevealingOutcome && !isRevealed
 
             let bg: Color = {
                 if isWrong { return Color(red: 0.88, green: 0.22, blue: 0.22) }
                 if isRevealed { return Color(red: 0.14, green: 0.72, blue: 0.40) }
-                if isPreviewing { return Color.white }
+                if !engine.areNumbersHidden { return Color.white }
                 if isRevealingOutcome { return Color(red: 0.99, green: 0.92, blue: 0.72) }
                 return Color(red: 0.96, green: 0.76, blue: 0.24)
+            }()
+
+            let borderColor: Color = {
+                if isStartTile { return Color(hex: 0xD97706) }
+                if isRevealed { return Color(red: 0.08, green: 0.46, blue: 0.25) }
+                if isWrong { return Color(red: 0.56, green: 0.10, blue: 0.10) }
+                return Color(red: 0.18, green: 0.16, blue: 0.14)
             }()
 
             BrainTouchButton(
@@ -121,22 +155,42 @@ struct LowToHighGameView: View {
                         .fill(bg)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(Color(red: 0.18, green: 0.16, blue: 0.14), lineWidth: 2.2)
+                                .stroke(borderColor, lineWidth: isStartTile ? 2.8 : 2.2)
                         )
-                        .shadow(color: Color.black.opacity(0.14), radius: 2, y: 2)
+                        .shadow(
+                            color: isStartTile ? Color(hex: 0xF59E0B).opacity(0.42) : Color.black.opacity(0.14),
+                            radius: isStartTile ? 5 : 2,
+                            y: 2
+                        )
 
                     if showNumber {
                         Text("\(val)")
                             .font(.system(size: min(30, side * 0.46), weight: .black, design: .rounded))
-                            .foregroundStyle((isRevealed || isWrong) ? .white : Color(red: 0.14, green: 0.14, blue: 0.18))
+                            .foregroundStyle((isRevealed || isWrong) ? .white : (isStartTile ? Color(hex: 0xB45309) : Color(red: 0.14, green: 0.14, blue: 0.18)))
                     } else {
                         Text("?")
                             .font(.system(size: min(24, side * 0.36), weight: .black, design: .rounded))
                             .foregroundStyle(Color(red: 0.36, green: 0.24, blue: 0.04).opacity(0.60))
+                            .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
                     }
                 }
+                .rotation3DEffect(
+                    .degrees(isFlippedHidden ? 180 : 0),
+                    axis: (x: 0, y: 1, z: 0),
+                    perspective: 0.48
+                )
+                .scaleEffect(isRevealed ? 1.03 : (isWrong ? 0.94 : 1.0))
+                .animation(
+                    isUITestQuiesce ? nil : .spring(response: 0.24, dampingFraction: 0.76),
+                    value: isFlippedHidden
+                )
+                .animation(
+                    isUITestQuiesce ? nil : .spring(response: 0.20, dampingFraction: 0.68),
+                    value: isRevealed
+                )
                 .frame(width: side, height: side)
             }
+            .transition(isUITestQuiesce ? .identity : .scale(scale: 0.82).combined(with: .opacity))
         } else {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(Color.black.opacity(0.06), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
@@ -147,54 +201,58 @@ struct LowToHighGameView: View {
     private func resetEngine() {
         phaseTask?.cancel()
         engine = LowToHighEngine(seed: session.seed, difficulty: session.config.difficulty)
-        isPreviewing = true
         isRevealingOutcome = false
-    }
-
-    private func startPreview() {
-        phaseTask?.cancel()
-        isPreviewing = true
-        isRevealingOutcome = false
-        guard !isUITestQuiesce else { return }
-        let ns = UInt64(engine.previewDurationSeconds * 1_000_000_000.0)
-        phaseTask = Task {
-            try? await Task.sleep(nanoseconds: ns)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                withAnimation(.easeOut(duration: 0.15)) {
-                    isPreviewing = false
-                }
-            }
-        }
     }
 
     private func handleTap(_ coord: MatrixCoord) {
-        let res = engine.tap(coord)
+        let res: LowToHighTapResult
+        if isUITestQuiesce {
+            res = engine.tap(coord)
+        } else {
+            res = withAnimation(.spring(response: 0.24, dampingFraction: 0.76)) {
+                engine.tap(coord)
+            }
+        }
         switch res {
         case .ignored:
             break
         case .correct:
+            ArcadeFeedback.shared.playKeyClick()
             session.recordCorrect(points: 40, playSound: false)
         case .boardCleared(let count, let next):
             let bonus = count * 50
-            session.recordCorrect(points: bonus, roundCompleted: true, feedbackText: "CLEAN \(count)! +\(bonus) → \(next) BOXES")
+            session.recordCorrect(points: bonus, roundCompleted: true, feedbackText: "CLEAN 1–\(count)! +\(bonus) → \(next) BOXES")
             scheduleNext(delayNs: 460_000_000)
         case .wrong(_, let expected):
-            session.recordWrong(feedbackText: "LOWEST WAS \(expected)!", roundCompleted: true)
+            let msg = expected == 1 ? "START AT 1!" : "NEXT WAS \(expected)!"
+            session.recordWrong(feedbackText: msg, roundCompleted: true)
             scheduleNext(delayNs: 900_000_000)
         }
     }
 
     private func scheduleNext(delayNs: UInt64) {
-        isRevealingOutcome = true
+        if isUITestQuiesce {
+            isRevealingOutcome = true
+        } else {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+                isRevealingOutcome = true
+            }
+        }
         phaseTask?.cancel()
         phaseTask = Task {
             try? await Task.sleep(nanoseconds: delayNs)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard session.phase == .playing else { return }
-                engine.advanceToNextBoard()
-                startPreview()
+                if isUITestQuiesce {
+                    isRevealingOutcome = false
+                    engine.advanceToNextBoard()
+                } else {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.80)) {
+                        isRevealingOutcome = false
+                        engine.advanceToNextBoard()
+                    }
+                }
             }
         }
     }

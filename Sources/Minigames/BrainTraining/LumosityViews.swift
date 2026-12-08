@@ -404,6 +404,17 @@ struct LostInMigrationGameView: View {
     @ObservedObject var session: BrainSessionViewModel
     @State private var engine: LostInMigrationEngine
     @State private var swipeHandled = false
+    @State private var liveDragOffset: CGSize = .zero
+    @State private var dragReleaseOrigin: CGSize = .zero
+    @State private var dragReleaseTime: Double = -10.0
+    @State private var departingTrial: BirdFlockTrial? = nil
+    @State private var departingSwipeDir: CardinalDirection = .right
+    @State private var departingWasCorrect: Bool = true
+    @State private var transitionStartTime: Double = -10.0
+    @State private var activeHintDir: CardinalDirection? = nil
+    @State private var hintClearTask: Task<Void, Never>?
+
+    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
 
     init(session: BrainSessionViewModel) {
         self.session = session
@@ -412,7 +423,7 @@ struct LostInMigrationGameView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Text("Tap or swipe the direction the CENTER bird faces")
+            Text("Swipe the direction the CENTER bird faces")
                 .font(.system(size: 12, weight: .black, design: .rounded))
                 .foregroundStyle(.white.opacity(0.95))
                 .lineLimit(1)
@@ -421,90 +432,164 @@ struct LostInMigrationGameView: View {
                 .padding(.vertical, 6)
                 .background(Color.black.opacity(0.24), in: Capsule())
 
-            Canvas { context, size in
-                drawSunsetClouds(context: &context, size: size)
-                let trial = engine.currentTrial
-                let unit = min(size.width, size.height)
-                let spread = unit * 0.78
-                let safeMargin = min(size.width, size.height) * 0.42
-                let rawCenterX = size.width * 0.5 + CGFloat(trial.centerOffsetX) * size.width
-                let rawCenterY = size.height * 0.5 + CGFloat(trial.centerOffsetY) * size.height
-                let centerX = min(max(rawCenterX, safeMargin), max(safeMargin, size.width - safeMargin))
-                let centerY = min(max(rawCenterY, safeMargin), max(safeMargin, size.height - safeMargin))
+            TimelineView(.animation(minimumInterval: nil, paused: isUITestQuiesce)) { _ in
+                let t = isUITestQuiesce ? 0.0 : MonotonicClock.nowSeconds()
+                let elapsed = isUITestQuiesce ? 1.0 : max(0.0, t - transitionStartTime)
+                Canvas { context, size in
+                    drawSunsetSky(context: &context, size: size, time: t)
 
-                let offsets = trial.formation.relativeOffsets
-                for idx in (0..<offsets.count).reversed() {
-                    let off = offsets[idx]
-                    let isTarget = (idx == 0)
-                    let px = centerX + CGFloat(off.dx) * spread
-                    let py = centerY + CGFloat(off.dy) * spread
-                    let dir = isTarget ? trial.centerDirection : trial.flankerDirection
-                    drawBird(
+                    // Exiting flock sweeps away smoothly along the swiped direction
+                    if let prev = departingTrial, elapsed < 0.24 {
+                        drawDepartingFlock(
+                            context: &context,
+                            size: size,
+                            trial: prev,
+                            time: t,
+                            progress: elapsed / 0.24
+                        )
+                    }
+
+                    // Entering / active flock with gentle wingbeats and subtle drag lean
+                    drawActiveFlock(
                         context: &context,
-                        at: CGPoint(x: px, y: py),
-                        radius: unit * (isTarget ? 0.084 : 0.074),
-                        angle: dir.angleRadians,
-                        isCenter: isTarget
+                        size: size,
+                        trial: engine.currentTrial,
+                        time: t,
+                        enterElapsed: departingTrial == nil ? 1.0 : elapsed
                     )
+
+                    if departingTrial != nil, elapsed < 0.28 {
+                        BrainSwipeCanvasFX.drawSwipeBurst(
+                            context: &context,
+                            size: size,
+                            direction: departingSwipeDir,
+                            wasCorrect: departingWasCorrect,
+                            elapsed: elapsed
+                        )
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
                 LinearGradient(
                     colors: [
-                        Color(red: 0.99, green: 0.58, blue: 0.42),
-                        Color(red: 0.98, green: 0.78, blue: 0.54),
-                        Color(red: 0.62, green: 0.30, blue: 0.46)
+                        Color(red: 0.99, green: 0.56, blue: 0.40),
+                        Color(red: 0.99, green: 0.78, blue: 0.52),
+                        Color(red: 0.64, green: 0.30, blue: 0.46)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
-                ),
-                in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+                )
             )
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.32), lineWidth: 1.5))
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.36), lineWidth: 1.6))
+            .shadow(color: Color.black.opacity(0.22), radius: 12, y: 4)
             .modifier(BrainShakeEffect(animatableData: CGFloat(session.shakeTrigger)))
-            .gesture(
-                DragGesture(minimumDistance: 22)
-                    .onChanged { value in
-                        guard !swipeHandled, session.phase == .playing else { return }
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        guard hypot(dx, dy) >= 24 else { return }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Bird flock arena. Swipe up, down, left, or right.")
+            .accessibilityIdentifier("brain.stage")
+
+            BrainSwipeHintBar(
+                accentColor: Color(hex: 0xFDA4AF),
+                activeDirection: activeHintDir,
+                lastWasCorrect: departingWasCorrect
+            )
+            .animation(isUITestQuiesce ? nil : .easeOut(duration: 0.16), value: activeHintDir)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Swipe anywhere to answer")
+            .accessibilityIdentifier("brain.controls")
+        }
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 14)
+                .onChanged { value in
+                    guard !swipeHandled, session.phase == .playing else { return }
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    let dist = hypot(dx, dy)
+                    if dist >= 20 {
                         swipeHandled = true
+                        liveDragOffset = .zero
+                        dragReleaseOrigin = .zero
                         let dir: CardinalDirection
-                        if abs(dx) > abs(dy) {
+                        if abs(dx) >= abs(dy) {
                             dir = dx > 0 ? .right : .left
                         } else {
                             dir = dy > 0 ? .down : .up
                         }
                         handleAnswer(dir)
+                    } else if !isUITestQuiesce {
+                        liveDragOffset = CGSize(
+                            width: min(max(dx * 0.45, -14), 14),
+                            height: min(max(dy * 0.45, -14), 14)
+                        )
                     }
-                    .onEnded { _ in
-                        swipeHandled = false
+                }
+                .onEnded { _ in
+                    swipeHandled = false
+                    if liveDragOffset != .zero {
+                        if !isUITestQuiesce {
+                            dragReleaseOrigin = liveDragOffset
+                            dragReleaseTime = MonotonicClock.nowSeconds()
+                        }
+                        liveDragOffset = .zero
                     }
-            )
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Bird flock arena")
-            .accessibilityIdentifier("brain.stage")
-
-            BrainDirectionalPad(
-                accentColor: Color(hex: 0xFDA4AF),
-                isEnabled: session.phase == .playing,
-                idPrefix: "migration",
-                onDirection: handleAnswer
-            )
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("brain.controls")
-        }
+                }
+        )
         .onChange(of: session.matchInstanceId) { _, _ in
-            engine = LostInMigrationEngine(seed: session.seed, difficulty: session.config.difficulty)
+            resetState()
         }
+        .onDisappear {
+            hintClearTask?.cancel()
+        }
+    }
+
+    private func resetState() {
+        hintClearTask?.cancel()
+        engine = LostInMigrationEngine(seed: session.seed, difficulty: session.config.difficulty)
+        swipeHandled = false
+        liveDragOffset = .zero
+        dragReleaseOrigin = .zero
+        dragReleaseTime = -10.0
+        departingTrial = nil
+        transitionStartTime = -10.0
+        activeHintDir = nil
+    }
+
+    private func effectiveDragOffset(at time: Double) -> CGSize {
+        if liveDragOffset != .zero || isUITestQuiesce {
+            return liveDragOffset
+        }
+        let dt = time - dragReleaseTime
+        let dur = 0.16
+        guard dt >= 0.0 && dt < dur, dragReleaseOrigin != .zero else { return .zero }
+        let rem = 1.0 - dt / dur
+        let factor = CGFloat(rem * rem * rem)
+        return CGSize(width: dragReleaseOrigin.width * factor, height: dragReleaseOrigin.height * factor)
     }
 
     private func handleAnswer(_ dir: CardinalDirection) {
         guard session.phase == .playing else { return }
-        let expected = engine.currentTrial.centerDirection
+        let previousTrial = engine.currentTrial
+        let expected = previousTrial.centerDirection
         let ok = engine.answer(dir)
+
+        if !isUITestQuiesce {
+            departingTrial = previousTrial
+            departingSwipeDir = dir
+            departingWasCorrect = ok
+            transitionStartTime = MonotonicClock.nowSeconds()
+            activeHintDir = dir
+            hintClearTask?.cancel()
+            hintClearTask = Task {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    activeHintDir = nil
+                }
+            }
+        }
+
         if ok {
             let pts = 50 * session.streakMultiplier
             session.recordCorrect(points: pts, feedbackText: "\(expected.label) ✓  +\(pts)")
@@ -513,55 +598,296 @@ struct LostInMigrationGameView: View {
         }
     }
 
-    private func drawSunsetClouds(context: inout GraphicsContext, size: CGSize) {
-        let sunR = min(size.width, size.height) * 0.22
-        let sunRect = CGRect(x: size.width * 0.5 - sunR, y: size.height * 0.62 - sunR, width: sunR * 2, height: sunR * 2)
-        context.fill(Path(ellipseIn: sunRect), with: .color(Color.white.opacity(0.22)))
-
-        let cloudColor = Color.white.opacity(0.18)
-        let c1 = CGRect(x: size.width * 0.08, y: size.height * 0.14, width: size.width * 0.28, height: 18)
-        let c2 = CGRect(x: size.width * 0.64, y: size.height * 0.22, width: size.width * 0.26, height: 16)
-        let c3 = CGRect(x: size.width * 0.16, y: size.height * 0.78, width: size.width * 0.30, height: 14)
-        context.fill(Path(roundedRect: c1, cornerRadius: 9), with: .color(cloudColor))
-        context.fill(Path(roundedRect: c2, cornerRadius: 8), with: .color(cloudColor))
-        context.fill(Path(roundedRect: c3, cornerRadius: 7), with: .color(cloudColor))
+    private func flockCenter(for trial: BirdFlockTrial, in size: CGSize) -> CGPoint {
+        let unit = min(size.width, size.height)
+        let safeMargin = unit * 0.41
+        let rawX = size.width * 0.5 + CGFloat(trial.centerOffsetX) * size.width
+        let rawY = size.height * 0.5 + CGFloat(trial.centerOffsetY) * size.height
+        return CGPoint(
+            x: min(max(rawX, safeMargin), max(safeMargin, size.width - safeMargin)),
+            y: min(max(rawY, safeMargin), max(safeMargin, size.height - safeMargin))
+        )
     }
 
-    private func drawBird(context: inout GraphicsContext, at point: CGPoint, radius r: CGFloat, angle: Double, isCenter: Bool) {
+    private func drawDepartingFlock(
+        context: inout GraphicsContext,
+        size: CGSize,
+        trial: BirdFlockTrial,
+        time: Double,
+        progress: Double
+    ) {
+        let inv = 1.0 - progress
+        let ease = 1.0 - inv * inv * inv
+        let unit = min(size.width, size.height)
+        let spread = unit * 0.78
+        let baseCenter = flockCenter(for: trial, in: size)
+        let vec = departingSwipeDir.unitVector
+
+        let shiftX: CGFloat
+        let shiftY: CGFloat
+        let scale: CGFloat
+        if departingWasCorrect {
+            shiftX = CGFloat(vec.dx) * unit * CGFloat(0.56 * ease)
+            shiftY = CGFloat(vec.dy) * unit * CGFloat(0.56 * ease)
+            scale = CGFloat(1.0 + 0.08 * ease)
+        } else {
+            shiftX = CGFloat(vec.dx) * unit * CGFloat(0.06 * sin(progress * .pi))
+            shiftY = unit * CGFloat(0.09 * ease)
+            scale = CGFloat(1.0 - 0.14 * ease)
+        }
+
+        var layer = context
+        layer.opacity = max(0.0, inv * inv)
+
+        let offsets = trial.formation.relativeOffsets
+        for idx in (0..<offsets.count).reversed() {
+            let off = offsets[idx]
+            let isTarget = (idx == 0)
+            let px = baseCenter.x + CGFloat(off.dx) * spread * scale + shiftX
+            let py = baseCenter.y + CGFloat(off.dy) * spread * scale + shiftY
+            let dir = isTarget ? trial.centerDirection : trial.flankerDirection
+            let phase = Double(trial.index) * 1.7 + Double(idx) * 0.85
+            let flap = sin(time * 18.0 + phase)
+            drawBird(
+                context: &layer,
+                at: CGPoint(x: px, y: py),
+                radius: unit * (isTarget ? 0.088 : 0.075) * scale,
+                angle: dir.angleRadians,
+                flap: flap,
+                time: time,
+                isCenter: isTarget
+            )
+        }
+    }
+
+    private func drawActiveFlock(
+        context: inout GraphicsContext,
+        size: CGSize,
+        trial: BirdFlockTrial,
+        time: Double,
+        enterElapsed: Double
+    ) {
+        let enterDur = 0.21
+        let p = min(1.0, max(0.0, enterElapsed / enterDur))
+        let inv = 1.0 - p
+        let ease = 1.0 - inv * inv * inv
+        let popScale: CGFloat = p < 1.0
+            ? CGFloat(0.76 + 0.24 * ease + sin(p * .pi) * 0.045)
+            : 1.0
+        let vec = departingSwipeDir.unitVector
+        let unit = min(size.width, size.height)
+        let entryShiftX: CGFloat = p < 1.0 ? -CGFloat(vec.dx) * unit * CGFloat(0.14 * (1.0 - ease)) : 0
+        let entryShiftY: CGFloat = p < 1.0 ? -CGFloat(vec.dy) * unit * CGFloat(0.14 * (1.0 - ease)) : 0
+
+        let spread = unit * 0.78
+        let baseCenter = flockCenter(for: trial, in: size)
+        let dragOffset = effectiveDragOffset(at: time)
+
+        var layer = context
+        layer.opacity = p < 1.0 ? min(1.0, p * 2.4) : 1.0
+
+        let offsets = trial.formation.relativeOffsets
+        for idx in (0..<offsets.count).reversed() {
+            let off = offsets[idx]
+            let isTarget = (idx == 0)
+            let phase = Double(trial.index) * 1.7 + Double(idx) * 0.92
+            let flap = isUITestQuiesce ? 0.18 : sin(time * 10.2 + phase)
+            let bobY = isUITestQuiesce ? CGFloat(0) : CGFloat(sin(time * 5.1 + phase) * Double(unit) * 0.0085)
+            let px = baseCenter.x + CGFloat(off.dx) * spread * popScale + entryShiftX + dragOffset.width
+            let py = baseCenter.y + CGFloat(off.dy) * spread * popScale + entryShiftY + dragOffset.height + bobY
+            let dir = isTarget ? trial.centerDirection : trial.flankerDirection
+            drawBird(
+                context: &layer,
+                at: CGPoint(x: px, y: py),
+                radius: unit * (isTarget ? 0.088 : 0.075) * popScale,
+                angle: dir.angleRadians,
+                flap: flap,
+                time: time,
+                isCenter: isTarget
+            )
+        }
+    }
+
+    private func drawSunsetSky(context: inout GraphicsContext, size: CGSize, time: Double) {
+        let unit = min(size.width, size.height)
+        let pulse = isUITestQuiesce ? 0.0 : sin(time * 0.95) * 0.03
+        let sunCenter = CGPoint(x: size.width * 0.5, y: size.height * 0.66)
+        let sunR = unit * CGFloat(0.20 + pulse * 0.18)
+
+        // Warm layered sun glow
+        let glowGrad = GraphicsContext.Shading.radialGradient(
+            Gradient(colors: [
+                Color(red: 1.0, green: 0.96, blue: 0.82).opacity(0.42),
+                Color(red: 1.0, green: 0.84, blue: 0.58).opacity(0.16),
+                Color.clear
+            ]),
+            center: sunCenter,
+            startRadius: sunR * 0.4,
+            endRadius: sunR * 2.4
+        )
+        context.fill(
+            Path(ellipseIn: CGRect(x: sunCenter.x - sunR * 2.4, y: sunCenter.y - sunR * 2.4, width: sunR * 4.8, height: sunR * 4.8)),
+            with: glowGrad
+        )
+
+        let coreRect = CGRect(x: sunCenter.x - sunR * 0.88, y: sunCenter.y - sunR * 0.88, width: sunR * 1.76, height: sunR * 1.76)
+        context.fill(Path(ellipseIn: coreRect), with: .color(Color(red: 1.0, green: 0.95, blue: 0.84).opacity(0.32)))
+
+        // Drifting layered clouds wrapped seamlessly beyond card edges
+        let cloudSpecs: [(baseX: Double, y: Double, w: Double, h: Double, speed: Double, opacity: Double)] = [
+            (0.12, 0.13, 0.30, 18, 0.018, 0.22),
+            (0.68, 0.20, 0.26, 15, 0.013, 0.18),
+            (0.38, 0.33, 0.22, 13, 0.021, 0.13),
+            (0.82, 0.72, 0.32, 16, 0.015, 0.17),
+            (0.18, 0.81, 0.28, 14, 0.011, 0.15)
+        ]
+        for spec in cloudSpecs {
+            let nx = DeterministicMath.wrap(
+                value: spec.baseX + time * spec.speed,
+                minBound: -0.36,
+                maxBound: 1.36
+            )
+            let w = size.width * CGFloat(spec.w)
+            let h = CGFloat(spec.h)
+            let cx = CGFloat(nx) * size.width
+            let cy = size.height * CGFloat(spec.y)
+            let color = Color.white.opacity(spec.opacity)
+
+            let baseRect = CGRect(x: cx - w * 0.5, y: cy, width: w, height: h)
+            let puffLeft = CGRect(x: cx - w * 0.32, y: cy - h * 0.45, width: w * 0.38, height: h * 1.15)
+            let puffRight = CGRect(x: cx - w * 0.02, y: cy - h * 0.62, width: w * 0.42, height: h * 1.32)
+            context.fill(Path(roundedRect: baseRect, cornerRadius: h * 0.5), with: .color(color))
+            context.fill(Path(ellipseIn: puffLeft), with: .color(color))
+            context.fill(Path(ellipseIn: puffRight), with: .color(color))
+        }
+
+        // Distant soft horizon hills at bottom edge
+        var farHill = Path()
+        farHill.move(to: CGPoint(x: 0, y: size.height))
+        farHill.addLine(to: CGPoint(x: 0, y: size.height * 0.90))
+        farHill.addQuadCurve(
+            to: CGPoint(x: size.width * 0.54, y: size.height * 0.88),
+            control: CGPoint(x: size.width * 0.26, y: size.height * 0.82)
+        )
+        farHill.addQuadCurve(
+            to: CGPoint(x: size.width, y: size.height * 0.91),
+            control: CGPoint(x: size.width * 0.80, y: size.height * 0.84)
+        )
+        farHill.addLine(to: CGPoint(x: size.width, y: size.height))
+        farHill.closeSubpath()
+        context.fill(farHill, with: .color(Color(red: 0.36, green: 0.16, blue: 0.32).opacity(0.32)))
+    }
+
+    private func birdSilhouettePath(radius r: CGFloat, flap: Double) -> Path {
+        let f = CGFloat(flap)
+        let wingSpan = r * (0.98 + f * 0.22)
+        let wingSweep = r * (-0.36 - f * 0.14)
+        let wingFrontCtrlY = r * (-0.56 - f * 0.08)
+        let wingBackCtrlX = r * (-0.64 - f * 0.08)
+        let tailSpread = r * (0.36 - f * 0.05)
+
+        var body = Path()
+        body.move(to: CGPoint(x: r * 1.12, y: 0))
+        body.addQuadCurve(
+            to: CGPoint(x: r * 0.22, y: -r * 0.30),
+            control: CGPoint(x: r * 0.72, y: -r * 0.34)
+        )
+        body.addQuadCurve(
+            to: CGPoint(x: wingSweep, y: -wingSpan),
+            control: CGPoint(x: r * 0.06, y: wingFrontCtrlY)
+        )
+        body.addQuadCurve(
+            to: CGPoint(x: -r * 0.48, y: -r * 0.24),
+            control: CGPoint(x: wingBackCtrlX, y: -wingSpan * 0.56)
+        )
+        body.addLine(to: CGPoint(x: -r * 1.06, y: -tailSpread))
+        body.addLine(to: CGPoint(x: -r * 0.78, y: 0))
+        body.addLine(to: CGPoint(x: -r * 1.06, y: tailSpread))
+        body.addLine(to: CGPoint(x: -r * 0.48, y: r * 0.24))
+        body.addQuadCurve(
+            to: CGPoint(x: wingSweep, y: wingSpan),
+            control: CGPoint(x: wingBackCtrlX, y: wingSpan * 0.56)
+        )
+        body.addQuadCurve(
+            to: CGPoint(x: r * 0.22, y: r * 0.30),
+            control: CGPoint(x: r * 0.06, y: -wingFrontCtrlY)
+        )
+        body.addQuadCurve(
+            to: CGPoint(x: r * 1.12, y: 0),
+            control: CGPoint(x: r * 0.72, y: r * 0.34)
+        )
+        body.closeSubpath()
+        return body
+    }
+
+    private func drawBird(
+        context: inout GraphicsContext,
+        at point: CGPoint,
+        radius r: CGFloat,
+        angle: Double,
+        flap: Double,
+        time: Double,
+        isCenter: Bool
+    ) {
+        let silhouette = birdSilhouettePath(radius: r, flap: flap)
+
+        // World-space soft drop shadow beneath each bird
+        var shadowCtx = context
+        shadowCtx.translateBy(x: point.x + 2, y: point.y + max(5, r * 0.26))
+        shadowCtx.rotate(by: .radians(angle))
+        shadowCtx.fill(silhouette, with: .color(Color(red: 0.22, green: 0.08, blue: 0.18).opacity(isCenter ? 0.28 : 0.18)))
+
+        // Pulsing, gently rotating focus halo behind center target bird
+        if isCenter {
+            let haloPulse = isUITestQuiesce ? CGFloat(1.0) : CGFloat(1.0 + sin(time * 4.2) * 0.045)
+            let haloR = r * 1.44 * haloPulse
+            let haloRect = CGRect(x: point.x - haloR, y: point.y - haloR, width: haloR * 2, height: haloR * 2)
+            context.fill(Path(ellipseIn: haloRect), with: .color(Color.white.opacity(0.11)))
+
+            var ringCtx = context
+            ringCtx.translateBy(x: point.x, y: point.y)
+            if !isUITestQuiesce {
+                ringCtx.rotate(by: .radians(time * 0.65))
+            }
+            let ringRect = CGRect(x: -haloR, y: -haloR, width: haloR * 2, height: haloR * 2)
+            ringCtx.stroke(
+                Path(ellipseIn: ringRect),
+                with: .color(Color.white.opacity(0.58)),
+                style: StrokeStyle(lineWidth: 2.0, lineCap: .round, dash: [6, 5])
+            )
+        }
+
         var ctx = context
         ctx.translateBy(x: point.x, y: point.y)
         ctx.rotate(by: .radians(angle))
 
-        if isCenter {
-            let halo = CGRect(x: -r * 1.42, y: -r * 1.42, width: r * 2.84, height: r * 2.84)
-            ctx.stroke(Path(ellipseIn: halo), with: .color(Color.white.opacity(0.42)), style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
-        }
+        let topColor = isCenter
+            ? Color(red: 0.19, green: 0.27, blue: 0.52)
+            : Color(red: 0.30, green: 0.25, blue: 0.44).opacity(0.90)
+        let botColor = isCenter
+            ? Color(red: 0.09, green: 0.12, blue: 0.28)
+            : Color(red: 0.18, green: 0.15, blue: 0.30).opacity(0.90)
+        let bodyShading = GraphicsContext.Shading.linearGradient(
+            Gradient(colors: [topColor, botColor]),
+            startPoint: CGPoint(x: r, y: -r * 0.8),
+            endPoint: CGPoint(x: -r, y: r * 0.8)
+        )
+        ctx.fill(silhouette, with: bodyShading)
+        ctx.stroke(silhouette, with: .color(Color.white.opacity(isCenter ? 0.96 : 0.48)), lineWidth: isCenter ? 2.0 : 1.1)
 
-        // Sharp arrow-swept bird silhouette pointing along +x
-        var body = Path()
-        body.move(to: CGPoint(x: r * 1.15, y: 0))            // Head/beak base
-        body.addLine(to: CGPoint(x: r * 0.22, y: -r * 0.34))
-        body.addLine(to: CGPoint(x: -r * 0.42, y: -r * 1.05)) // Left swept wing tip
-        body.addLine(to: CGPoint(x: -r * 0.52, y: -r * 0.26))
-        body.addLine(to: CGPoint(x: -r * 1.05, y: -r * 0.38)) // Tail fork top
-        body.addLine(to: CGPoint(x: -r * 0.78, y: 0))
-        body.addLine(to: CGPoint(x: -r * 1.05, y: r * 0.38))  // Tail fork bottom
-        body.addLine(to: CGPoint(x: -r * 0.52, y: r * 0.26))
-        body.addLine(to: CGPoint(x: -r * 0.42, y: r * 1.05))  // Right swept wing tip
-        body.addLine(to: CGPoint(x: r * 0.22, y: r * 0.34))
-        body.closeSubpath()
-
-        let fillColor = isCenter ? Color(red: 0.14, green: 0.18, blue: 0.34) : Color(red: 0.22, green: 0.20, blue: 0.34).opacity(0.86)
-        ctx.fill(body, with: .color(fillColor))
-        ctx.stroke(body, with: .color(Color.white.opacity(isCenter ? 0.95 : 0.45)), lineWidth: isCenter ? 2.0 : 1.0)
-
-        // Bright golden beak pointing forward along +x for instant direction readability
+        // Bright golden arrow-beak pointing along +x for instant direction readability
         var beak = Path()
-        beak.move(to: CGPoint(x: r * 1.48, y: 0))
+        beak.move(to: CGPoint(x: r * 1.50, y: 0))
         beak.addLine(to: CGPoint(x: r * 0.92, y: -r * 0.24))
         beak.addLine(to: CGPoint(x: r * 0.92, y: r * 0.24))
         beak.closeSubpath()
         ctx.fill(beak, with: .color(ArcadeTheme.gold))
+        ctx.stroke(beak, with: .color(Color.white.opacity(isCenter ? 0.72 : 0.30)), lineWidth: 0.8)
+
+        // Crisp highlight crest on head
+        let eyeR = max(1.6, r * 0.085)
+        let eyeRect = CGRect(x: r * 0.66 - eyeR, y: -eyeR, width: eyeR * 2, height: eyeR * 2)
+        ctx.fill(Path(ellipseIn: eyeRect), with: .color(Color.white.opacity(isCenter ? 0.90 : 0.55)))
     }
 }
 
@@ -868,6 +1194,18 @@ struct EbbAndFlowGameView: View {
     @ObservedObject var session: BrainSessionViewModel
     @State private var engine: EbbAndFlowEngine
     @State private var swipeHandled = false
+    @State private var liveDragOffset: CGSize = .zero
+    @State private var dragReleaseOrigin: CGSize = .zero
+    @State private var dragReleaseTime: Double = -10.0
+    @State private var departingTrial: EbbAndFlowTrial? = nil
+    @State private var departingSwipeDir: CardinalDirection = .right
+    @State private var departingWasCorrect: Bool = true
+    @State private var transitionStartTime: Double = -10.0
+    @State private var ruleSwitchTime: Double = -10.0
+    @State private var ruleBadgeScale: CGFloat = 1.0
+    @State private var badgePopTask: Task<Void, Never>?
+    @State private var activeHintDir: CardinalDirection? = nil
+    @State private var hintClearTask: Task<Void, Never>?
 
     private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
 
@@ -879,7 +1217,15 @@ struct EbbAndFlowGameView: View {
     var body: some View {
         let trial = engine.currentTrial
         let isPointing = (trial.rule == .pointing)
-        let ruleColor = isPointing ? Color(red: 0.22, green: 0.86, blue: 0.48) : Color(red: 1.0, green: 0.56, blue: 0.16)
+        let ruleColor = isPointing
+            ? Color(red: 0.22, green: 0.88, blue: 0.50)
+            : Color(red: 1.00, green: 0.56, blue: 0.16)
+        let pondTop = isPointing
+            ? Color(red: 0.05, green: 0.31, blue: 0.38)
+            : Color(red: 0.08, green: 0.26, blue: 0.34)
+        let pondBottom = isPointing
+            ? Color(red: 0.03, green: 0.19, blue: 0.27)
+            : Color(red: 0.05, green: 0.16, blue: 0.24)
 
         VStack(spacing: 10) {
             HStack(spacing: 8) {
@@ -893,34 +1239,53 @@ struct EbbAndFlowGameView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 7)
             .background(ruleColor, in: Capsule())
-            .shadow(color: ruleColor.opacity(0.45), radius: 6, y: 2)
+            .shadow(color: ruleColor.opacity(0.48), radius: 7, y: 2)
+            .animation(isUITestQuiesce ? nil : .easeInOut(duration: 0.22), value: isPointing)
+            .scaleEffect(ruleBadgeScale)
 
             TimelineView(.animation(minimumInterval: nil, paused: isUITestQuiesce)) { _ in
                 let t = isUITestQuiesce ? 0.0 : MonotonicClock.nowSeconds()
-                Canvas { context, size in
-                    drawPondRipples(context: &context, size: size, time: t)
-                    let vec = trial.movingDirection.unitVector
-                    let speed = session.config.difficulty >= 2 ? 0.36 : 0.28
-                    let leafLen = min(size.width, size.height) * 0.115
+                let elapsed = isUITestQuiesce ? 1.0 : max(0.0, t - transitionStartTime)
+                let switchElapsed = isUITestQuiesce ? 1.0 : max(0.0, t - ruleSwitchTime)
 
-                    for leaf in trial.leaves {
-                        let nx = DeterministicMath.wrap(
-                            value: leaf.baseX + vec.dx * t * speed * leaf.speedFactor,
-                            minBound: 0.0,
-                            maxBound: 1.0
-                        )
-                        let ny = DeterministicMath.wrap(
-                            value: leaf.baseY + vec.dy * t * speed * leaf.speedFactor,
-                            minBound: 0.0,
-                            maxBound: 1.0
-                        )
-                        let pt = CGPoint(x: CGFloat(nx) * size.width, y: CGFloat(ny) * size.height)
-                        drawLeaf(
+                Canvas { context, size in
+                    drawPondAtmosphere(
+                        context: &context,
+                        size: size,
+                        time: t,
+                        ruleColor: ruleColor,
+                        ruleSwitchElapsed: switchElapsed
+                    )
+
+                    // Exiting trial leaves glide gently off along swiped direction and dissolve
+                    if let prev = departingTrial, elapsed < 0.24 {
+                        drawTrialLeaves(
                             context: &context,
-                            at: pt,
-                            length: leafLen * CGFloat(leaf.scale),
-                            angle: trial.pointingDirection.angleRadians,
-                            isGreen: isPointing
+                            size: size,
+                            trial: prev,
+                            time: t,
+                            transitionMode: .exiting(progress: elapsed / 0.24)
+                        )
+                    }
+
+                    // Active trial leaves drifting smoothly with zero edge popping
+                    drawTrialLeaves(
+                        context: &context,
+                        size: size,
+                        trial: trial,
+                        time: t,
+                        transitionMode: departingTrial == nil
+                            ? .steady
+                            : .entering(progress: min(1.0, elapsed / 0.22))
+                    )
+
+                    if departingTrial != nil, elapsed < 0.28 {
+                        BrainSwipeCanvasFX.drawSwipeBurst(
+                            context: &context,
+                            size: size,
+                            direction: departingSwipeDir,
+                            wasCorrect: departingWasCorrect,
+                            elapsed: elapsed
                         )
                     }
                 }
@@ -928,110 +1293,408 @@ struct EbbAndFlowGameView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
                 LinearGradient(
-                    colors: [Color(red: 0.06, green: 0.30, blue: 0.38), Color(red: 0.04, green: 0.20, blue: 0.28)],
+                    colors: [pondTop, pondBottom],
                     startPoint: .top,
                     endPoint: .bottom
-                ),
-                in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+                )
             )
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(ruleColor.opacity(0.65), lineWidth: 2.2))
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(ruleColor.opacity(0.72), lineWidth: 2.2)
+            )
+            .shadow(color: Color.black.opacity(0.24), radius: 12, y: 4)
+            .animation(isUITestQuiesce ? nil : .easeInOut(duration: 0.28), value: isPointing)
             .modifier(BrainShakeEffect(animatableData: CGFloat(session.shakeTrigger)))
-            .gesture(
-                DragGesture(minimumDistance: 22)
-                    .onChanged { value in
-                        guard !swipeHandled, session.phase == .playing else { return }
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        guard hypot(dx, dy) >= 24 else { return }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(trial.rule.promptHint) Swipe up, down, left, or right.")
+            .accessibilityIdentifier("brain.stage")
+
+            BrainSwipeHintBar(
+                accentColor: ruleColor,
+                activeDirection: activeHintDir,
+                lastWasCorrect: departingWasCorrect
+            )
+            .animation(isUITestQuiesce ? nil : .easeOut(duration: 0.16), value: activeHintDir)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Swipe anywhere to answer")
+            .accessibilityIdentifier("brain.controls")
+        }
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 14)
+                .onChanged { value in
+                    guard !swipeHandled, session.phase == .playing else { return }
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    let dist = hypot(dx, dy)
+                    if dist >= 20 {
                         swipeHandled = true
+                        liveDragOffset = .zero
+                        dragReleaseOrigin = .zero
                         let dir: CardinalDirection
-                        if abs(dx) > abs(dy) {
+                        if abs(dx) >= abs(dy) {
                             dir = dx > 0 ? .right : .left
                         } else {
                             dir = dy > 0 ? .down : .up
                         }
                         handleAnswer(dir)
+                    } else if !isUITestQuiesce {
+                        liveDragOffset = CGSize(
+                            width: min(max(dx * 0.38, -12), 12),
+                            height: min(max(dy * 0.38, -12), 12)
+                        )
                     }
-                    .onEnded { _ in
-                        swipeHandled = false
+                }
+                .onEnded { _ in
+                    swipeHandled = false
+                    if liveDragOffset != .zero {
+                        if !isUITestQuiesce {
+                            dragReleaseOrigin = liveDragOffset
+                            dragReleaseTime = MonotonicClock.nowSeconds()
+                        }
+                        liveDragOffset = .zero
                     }
-            )
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(trial.rule.promptHint)
-            .accessibilityIdentifier("brain.stage")
-
-            BrainDirectionalPad(
-                accentColor: ruleColor,
-                isEnabled: session.phase == .playing,
-                idPrefix: "ebbflow",
-                onDirection: handleAnswer
-            )
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("brain.controls")
-        }
+                }
+        )
         .onChange(of: session.matchInstanceId) { _, _ in
-            engine = EbbAndFlowEngine(seed: session.seed, difficulty: session.config.difficulty)
+            resetState()
         }
+        .onDisappear {
+            hintClearTask?.cancel()
+            badgePopTask?.cancel()
+        }
+    }
+
+    private enum LeafTransitionMode {
+        case steady
+        case entering(progress: Double)
+        case exiting(progress: Double)
+    }
+
+    private func resetState() {
+        hintClearTask?.cancel()
+        badgePopTask?.cancel()
+        engine = EbbAndFlowEngine(seed: session.seed, difficulty: session.config.difficulty)
+        swipeHandled = false
+        liveDragOffset = .zero
+        dragReleaseOrigin = .zero
+        dragReleaseTime = -10.0
+        departingTrial = nil
+        transitionStartTime = -10.0
+        ruleSwitchTime = -10.0
+        ruleBadgeScale = 1.0
+        activeHintDir = nil
+    }
+
+    private func effectiveDragOffset(at time: Double) -> CGSize {
+        if liveDragOffset != .zero || isUITestQuiesce {
+            return liveDragOffset
+        }
+        let dt = time - dragReleaseTime
+        let dur = 0.16
+        guard dt >= 0.0 && dt < dur, dragReleaseOrigin != .zero else { return .zero }
+        let rem = 1.0 - dt / dur
+        let factor = CGFloat(rem * rem * rem)
+        return CGSize(width: dragReleaseOrigin.width * factor, height: dragReleaseOrigin.height * factor)
     }
 
     private func handleAnswer(_ dir: CardinalDirection) {
         guard session.phase == .playing else { return }
-        let trial = engine.currentTrial
+        let previousTrial = engine.currentTrial
         let ok = engine.answer(dir)
+        let ruleChanged = (engine.currentTrial.rule != previousTrial.rule)
+
+        if !isUITestQuiesce {
+            let now = MonotonicClock.nowSeconds()
+            departingTrial = previousTrial
+            departingSwipeDir = dir
+            departingWasCorrect = ok
+            transitionStartTime = now
+            activeHintDir = dir
+
+            if ruleChanged {
+                ruleSwitchTime = now
+                badgePopTask?.cancel()
+                withAnimation(.spring(response: 0.12, dampingFraction: 0.65)) {
+                    ruleBadgeScale = 1.18
+                }
+                badgePopTask = Task {
+                    try? await Task.sleep(nanoseconds: 90_000_000)
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.50)) {
+                            ruleBadgeScale = 1.0
+                        }
+                    }
+                }
+            }
+
+            hintClearTask?.cancel()
+            hintClearTask = Task {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    activeHintDir = nil
+                }
+            }
+        }
+
         if ok {
             let pts = 60 * session.streakMultiplier
-            session.recordCorrect(points: pts, feedbackText: "\(trial.expectedDirection.label) ✓ +\(pts)")
+            session.recordCorrect(points: pts, feedbackText: "\(previousTrial.expectedDirection.label) ✓ +\(pts)")
         } else {
-            let kind = trial.rule == .pointing ? "POINTED" : "MOVED"
-            session.recordWrong(feedbackText: "LEAVES \(kind) \(trial.expectedDirection.label)")
+            let kind = previousTrial.rule == .pointing ? "POINTED" : "MOVED"
+            session.recordWrong(feedbackText: "LEAVES \(kind) \(previousTrial.expectedDirection.label)")
         }
     }
 
-    private func drawPondRipples(context: inout GraphicsContext, size: CGSize, time: Double) {
+    private func drawTrialLeaves(
+        context: inout GraphicsContext,
+        size: CGSize,
+        trial: EbbAndFlowTrial,
+        time: Double,
+        transitionMode: LeafTransitionMode
+    ) {
+        let vec = trial.movingDirection.unitVector
+        let perpX = -vec.dy
+        let perpY = vec.dx
+        let speed = session.config.difficulty >= 2 ? 0.34 : 0.26
+        let unit = min(size.width, size.height)
+        let leafLen = unit * 0.122
+        let isGreen = (trial.rule == .pointing)
+        let wrapMin = -0.14
+        let wrapMax = 1.14
+        let wrapSpan = wrapMax - wrapMin
+        let swipeVec = departingSwipeDir.unitVector
+
+        var globalShiftX: CGFloat = 0
+        var globalShiftY: CGFloat = 0
+        var baseOpacity: Double = 1.0
+        var baseScale: CGFloat = 1.0
+
+        let dragOffset = effectiveDragOffset(at: time)
+
+        switch transitionMode {
+        case .steady:
+            globalShiftX = dragOffset.width
+            globalShiftY = dragOffset.height
+        case .entering(let p):
+            globalShiftX = dragOffset.width
+            globalShiftY = dragOffset.height
+            let inv = 1.0 - p
+            let ease = 1.0 - inv * inv * inv
+            baseOpacity = min(1.0, p * 2.0)
+            baseScale = CGFloat(0.72 + 0.28 * ease)
+        case .exiting(let p):
+            let inv = 1.0 - p
+            let ease = 1.0 - inv * inv * inv
+            let push = departingWasCorrect ? 0.28 : 0.08
+            globalShiftX = CGFloat(swipeVec.dx) * unit * CGFloat(push * ease)
+            globalShiftY = CGFloat(swipeVec.dy) * unit * CGFloat(push * ease)
+            baseOpacity = max(0.0, inv * inv)
+            baseScale = CGFloat(1.0 - 0.14 * ease)
+        }
+
+        var layer = context
+        layer.opacity = baseOpacity
+
+        for (idx, leaf) in trial.leaves.enumerated() {
+            let phase = Double(trial.index) * 1.9 + Double(idx) * 1.15
+            // Map base coords uniformly across [-0.14, 1.14] so wrapped edges stay evenly spaced with zero pop
+            let startX = wrapMin + leaf.baseX * wrapSpan
+            let startY = wrapMin + leaf.baseY * wrapSpan
+            let sway = isUITestQuiesce ? 0.0 : sin(time * 2.4 + phase) * 0.017
+
+            let nx = DeterministicMath.wrap(
+                value: startX + vec.dx * time * speed * leaf.speedFactor + perpX * sway,
+                minBound: wrapMin,
+                maxBound: wrapMax
+            )
+            let ny = DeterministicMath.wrap(
+                value: startY + vec.dy * time * speed * leaf.speedFactor + perpY * sway,
+                minBound: wrapMin,
+                maxBound: wrapMax
+            )
+            let pt = CGPoint(
+                x: CGFloat(nx) * size.width + globalShiftX,
+                y: CGFloat(ny) * size.height + globalShiftY
+            )
+            let flutter = isUITestQuiesce ? 0.0 : sin(time * 3.1 + phase * 1.25) * 0.065
+            let scaledLen = leafLen * CGFloat(leaf.scale) * baseScale
+
+            drawLeafWake(
+                context: &layer,
+                at: pt,
+                length: scaledLen,
+                moveAngle: trial.movingDirection.angleRadians,
+                isGreen: isGreen
+            )
+            drawLeaf(
+                context: &layer,
+                at: pt,
+                length: scaledLen,
+                angle: trial.pointingDirection.angleRadians + flutter,
+                isGreen: isGreen
+            )
+        }
+    }
+
+    private func drawPondAtmosphere(
+        context: inout GraphicsContext,
+        size: CGSize,
+        time: Double,
+        ruleColor: Color,
+        ruleSwitchElapsed: Double
+    ) {
         let base = min(size.width, size.height)
-        for i in 0..<3 {
-            let phase = DeterministicMath.wrap(value: time * 0.22 + Double(i) * 0.33, minBound: 0.0, maxBound: 1.0)
-            let r = base * CGFloat(0.12 + phase * 0.38)
-            let cx = size.width * (i == 0 ? 0.30 : (i == 1 ? 0.72 : 0.48))
-            let cy = size.height * (i == 0 ? 0.32 : (i == 1 ? 0.66 : 0.50))
+
+        // Subtle underwater caustic glow pools
+        let causticCenters: [(x: Double, y: Double, r: Double, speed: Double)] = [
+            (0.24, 0.28, 0.34, 0.65),
+            (0.76, 0.64, 0.38, 0.52),
+            (0.52, 0.44, 0.30, 0.78)
+        ]
+        for (i, c) in causticCenters.enumerated() {
+            let drift = isUITestQuiesce ? 0.0 : sin(time * c.speed + Double(i) * 2.1) * 0.03
+            let center = CGPoint(x: size.width * CGFloat(c.x + drift), y: size.height * CGFloat(c.y - drift * 0.7))
+            let rad = base * CGFloat(c.r)
+            let shading = GraphicsContext.Shading.radialGradient(
+                Gradient(colors: [Color(red: 0.48, green: 0.96, blue: 0.92).opacity(0.075), Color.clear]),
+                center: center,
+                startRadius: 2,
+                endRadius: rad
+            )
+            context.fill(
+                Path(ellipseIn: CGRect(x: center.x - rad, y: center.y - rad, width: rad * 2, height: rad * 2)),
+                with: shading
+            )
+        }
+
+        // Four staggered expanding concentric pond ripples
+        let ripplePos: [(CGFloat, CGFloat)] = [(0.26, 0.28), (0.74, 0.36), (0.34, 0.74), (0.68, 0.70)]
+        for i in 0..<ripplePos.count {
+            let phase = DeterministicMath.wrap(value: time * 0.19 + Double(i) * 0.25, minBound: 0.0, maxBound: 1.0)
+            let r = base * CGFloat(0.08 + phase * 0.36)
+            let cx = size.width * ripplePos[i].0
+            let cy = size.height * ripplePos[i].1
             let rect = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
-            context.stroke(Path(ellipseIn: rect), with: .color(Color.white.opacity((1.0 - phase) * 0.14)), lineWidth: 1.4)
+            let alpha = sin(phase * .pi) * 0.14
+            context.stroke(Path(ellipseIn: rect), with: .color(Color.white.opacity(alpha)), lineWidth: 1.3)
+        }
+
+        // Crisp expanding accent ring whenever the rule switches between Green & Orange
+        if ruleSwitchElapsed >= 0.0 && ruleSwitchElapsed < 0.45 {
+            let p = ruleSwitchElapsed / 0.45
+            let inv = 1.0 - p
+            let ease = 1.0 - inv * inv * inv
+            let rad = base * CGFloat(0.10 + ease * 0.68)
+            let cx = size.width * 0.5
+            let cy = size.height * 0.5
+            let rect = CGRect(x: cx - rad, y: cy - rad, width: rad * 2, height: rad * 2)
+            context.stroke(
+                Path(ellipseIn: rect),
+                with: .color(ruleColor.opacity(inv * 0.48)),
+                lineWidth: CGFloat(1.5 + inv * 3.5)
+            )
         }
     }
 
-    private func drawLeaf(context: inout GraphicsContext, at point: CGPoint, length len: CGFloat, angle: Double, isGreen: Bool) {
+    private func drawLeafWake(
+        context: inout GraphicsContext,
+        at point: CGPoint,
+        length len: CGFloat,
+        moveAngle: Double,
+        isGreen: Bool
+    ) {
+        var ctx = context
+        ctx.translateBy(x: point.x, y: point.y)
+        ctx.rotate(by: .radians(moveAngle))
+
+        let wakeColor = isGreen
+            ? Color(red: 0.65, green: 1.00, blue: 0.90).opacity(0.20)
+            : Color(red: 1.00, green: 0.88, blue: 0.68).opacity(0.24)
+        var wake = Path()
+        wake.move(to: CGPoint(x: -len * 0.42, y: -len * 0.22))
+        wake.addQuadCurve(
+            to: CGPoint(x: -len * 1.18, y: -len * 0.46),
+            control: CGPoint(x: -len * 0.82, y: -len * 0.30)
+        )
+        wake.move(to: CGPoint(x: -len * 0.42, y: len * 0.22))
+        wake.addQuadCurve(
+            to: CGPoint(x: -len * 1.18, y: len * 0.46),
+            control: CGPoint(x: -len * 0.82, y: len * 0.30)
+        )
+        ctx.stroke(wake, with: .color(wakeColor), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+    }
+
+    private func drawLeaf(
+        context: inout GraphicsContext,
+        at point: CGPoint,
+        length len: CGFloat,
+        angle: Double,
+        isGreen: Bool
+    ) {
+        // Pointed teardrop leaf shape along +x
+        var leaf = Path()
+        leaf.move(to: CGPoint(x: len * 0.72, y: 0))
+        leaf.addQuadCurve(to: CGPoint(x: -len * 0.52, y: 0), control: CGPoint(x: -len * 0.04, y: -len * 0.48))
+        leaf.addQuadCurve(to: CGPoint(x: len * 0.72, y: 0), control: CGPoint(x: -len * 0.04, y: len * 0.48))
+        leaf.closeSubpath()
+
+        // World-space soft shadow beneath the floating leaf
+        var shadowCtx = context
+        shadowCtx.translateBy(x: point.x + 2.5, y: point.y + 5.5)
+        shadowCtx.rotate(by: .radians(angle))
+        shadowCtx.fill(leaf, with: .color(Color.black.opacity(0.28)))
+
         var ctx = context
         ctx.translateBy(x: point.x, y: point.y)
         ctx.rotate(by: .radians(angle))
 
-        // Drop shadow in pond
-        var shadow = Path()
-        shadow.move(to: CGPoint(x: len * 0.68, y: 3))
-        shadow.addQuadCurve(to: CGPoint(x: -len * 0.55, y: 3), control: CGPoint(x: 0, y: -len * 0.46 + 3))
-        shadow.addQuadCurve(to: CGPoint(x: len * 0.68, y: 3), control: CGPoint(x: 0, y: len * 0.46 + 3))
-        ctx.fill(shadow, with: .color(Color.black.opacity(0.24)))
+        // Subtle sunlit water-contact meniscus glow
+        ctx.stroke(leaf, with: .color(Color.white.opacity(0.14)), lineWidth: 4.0)
 
-        // Teardrop pointed leaf: unmistakable sharp tip along +x, short stem along -x
-        var leaf = Path()
-        leaf.move(to: CGPoint(x: len * 0.68, y: 0))
-        leaf.addQuadCurve(to: CGPoint(x: -len * 0.52, y: 0), control: CGPoint(x: -len * 0.06, y: -len * 0.46))
-        leaf.addQuadCurve(to: CGPoint(x: len * 0.68, y: 0), control: CGPoint(x: -len * 0.06, y: len * 0.46))
-        leaf.closeSubpath()
-
-        let fill = isGreen
-            ? Color(red: 0.22, green: 0.86, blue: 0.48)
-            : Color(red: 1.00, green: 0.54, blue: 0.16)
+        let lightFill = isGreen
+            ? Color(red: 0.34, green: 0.95, blue: 0.58)
+            : Color(red: 1.00, green: 0.72, blue: 0.24)
+        let deepFill = isGreen
+            ? Color(red: 0.12, green: 0.68, blue: 0.38)
+            : Color(red: 0.92, green: 0.38, blue: 0.10)
         let border = isGreen
-            ? Color(red: 0.78, green: 1.00, blue: 0.86)
-            : Color(red: 1.00, green: 0.90, blue: 0.72)
+            ? Color(red: 0.82, green: 1.00, blue: 0.88)
+            : Color(red: 1.00, green: 0.92, blue: 0.74)
 
-        ctx.fill(leaf, with: .color(fill))
-        ctx.stroke(leaf, with: .color(border), lineWidth: 1.6)
+        let shading = GraphicsContext.Shading.linearGradient(
+            Gradient(colors: [lightFill, deepFill]),
+            startPoint: CGPoint(x: len * 0.45, y: -len * 0.42),
+            endPoint: CGPoint(x: -len * 0.42, y: len * 0.44)
+        )
+        ctx.fill(leaf, with: shading)
+        ctx.stroke(leaf, with: .color(border.opacity(0.92)), lineWidth: 1.5)
 
-        // Central vein + small stem on the back (-x) so tip (+x) is unmistakable
-        var vein = Path()
-        vein.move(to: CGPoint(x: -len * 0.72, y: 0))
-        vein.addLine(to: CGPoint(x: len * 0.46, y: 0))
-        ctx.stroke(vein, with: .color(border.opacity(0.9)), lineWidth: 1.8)
+        // Central midrib + short rear stem + forward-angled side veins pointing toward tip (+x)
+        var veins = Path()
+        veins.move(to: CGPoint(x: -len * 0.74, y: 0))
+        veins.addLine(to: CGPoint(x: len * 0.50, y: 0))
+
+        // Rear pair of lateral veins
+        veins.move(to: CGPoint(x: -len * 0.18, y: 0))
+        veins.addLine(to: CGPoint(x: len * 0.04, y: -len * 0.24))
+        veins.move(to: CGPoint(x: -len * 0.18, y: 0))
+        veins.addLine(to: CGPoint(x: len * 0.04, y: len * 0.24))
+
+        // Front pair of lateral veins
+        veins.move(to: CGPoint(x: len * 0.14, y: 0))
+        veins.addLine(to: CGPoint(x: len * 0.32, y: -len * 0.17))
+        veins.move(to: CGPoint(x: len * 0.14, y: 0))
+        veins.addLine(to: CGPoint(x: len * 0.32, y: len * 0.17))
+
+        ctx.stroke(veins, with: .color(border.opacity(0.84)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+
+        // Glossy specular dot near the pointed tip
+        let tipDotR = max(1.8, len * 0.055)
+        let tipRect = CGRect(x: len * 0.52 - tipDotR, y: -len * 0.05 - tipDotR, width: tipDotR * 2, height: tipDotR * 2)
+        ctx.fill(Path(ellipseIn: tipRect), with: .color(Color.white.opacity(0.68)))
     }
 }

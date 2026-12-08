@@ -155,15 +155,19 @@ final class BrainTrainingTests: XCTestCase {
         var engine = LowToHighEngine(seed: 1337, difficulty: 1)
         XCTAssertEqual(engine.numberCount, 4)
         XCTAssertEqual(engine.cellValues.count, 4)
-        XCTAssertEqual(Set(engine.cellValues.values).count, 4, "Numbers must be strictly distinct")
+        XCTAssertEqual(engine.sortedValues, [1, 2, 3, 4], "Board must start at 1 and increase sequentially")
+        XCTAssertEqual(Set(engine.cellValues.values), Set(1...4))
+        XCTAssertFalse(engine.areNumbersHidden, "Numbers must stay visible before the user taps 1")
 
         let orderedCoords = engine.cellValues.sorted { $0.value < $1.value }.map(\.key)
         for (i, coord) in orderedCoords.enumerated() {
             let res = engine.tap(coord)
+            XCTAssertTrue(engine.areNumbersHidden, "Numbers must hide as soon as the user taps 1")
             if i == orderedCoords.count - 1 {
                 XCTAssertEqual(res, .boardCleared(count: 4, nextCount: 5))
-            } else if case .correct = res {
-                // expected
+            } else if case .correct(let value, let remaining) = res {
+                XCTAssertEqual(value, i + 1)
+                XCTAssertEqual(remaining, 4 - (i + 1))
             } else {
                 XCTFail("Expected .correct on ascending tap \(i)")
             }
@@ -171,12 +175,19 @@ final class BrainTrainingTests: XCTestCase {
 
         engine.advanceToNextBoard()
         XCTAssertEqual(engine.numberCount, 5)
+        XCTAssertEqual(engine.sortedValues, [1, 2, 3, 4, 5])
+        XCTAssertFalse(engine.areNumbersHidden, "New board must show numbers until 1 is tapped")
+
         let highestCoord = engine.cellValues.max { $0.value < $1.value }!.key
-        if case .wrong = engine.tap(highestCoord) {
-            XCTAssertEqual(engine.numberCount, 4)
-        } else {
-            XCTFail("Tapping highest number first must fail")
-        }
+        let wrongRes = engine.tap(highestCoord)
+        XCTAssertEqual(wrongRes, .wrong(tappedValue: 5, expectedValue: 1))
+        XCTAssertEqual(engine.numberCount, 4)
+        XCTAssertFalse(engine.areNumbersHidden, "Wrong initial tap should not hide remaining numbers")
+
+        // Verify Hard difficulty starts sequentially at 1...5
+        let hardEngine = LowToHighEngine(seed: 1337, difficulty: 2)
+        XCTAssertEqual(hardEngine.sortedValues, [1, 2, 3, 4, 5])
+        XCTAssertFalse(hardEngine.areNumbersHidden)
     }
 
     func testHeadCountRunningTallyNeverNegativeAndMatchesFinalCount() {

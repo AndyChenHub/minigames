@@ -258,50 +258,130 @@ struct BrainFeedbackStrip: View {
     }
 }
 
-// MARK: - Compact 4-Way 0ms Directional Pad (Lost in Migration & Ebb & Flow)
+// MARK: - Non-Interactive Swipe Hint Bar (Lost in Migration & Ebb & Flow)
 
-struct BrainDirectionalPad: View {
+struct BrainSwipeHintBar: View {
     let accentColor: Color
-    let isEnabled: Bool
-    let idPrefix: String
-    let onDirection: (CardinalDirection) -> Void
+    let activeDirection: CardinalDirection?
+    let lastWasCorrect: Bool
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Color.clear.frame(maxWidth: .infinity, maxHeight: 54)
-                dirButton(.up)
-                Color.clear.frame(maxWidth: .infinity, maxHeight: 54)
-            }
-            HStack(spacing: 8) {
-                dirButton(.left)
-                dirButton(.down)
-                dirButton(.right)
-            }
+        HStack(spacing: 12) {
+            directionGlyph(.left)
+            directionGlyph(.up)
+            Text("SWIPE ANYWHERE")
+                .font(.system(size: 11, weight: .black, design: .rounded))
+                .tracking(1.1)
+                .foregroundStyle(.white.opacity(0.90))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            directionGlyph(.down)
+            directionGlyph(.right)
         }
-        .frame(height: 116)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity)
+        .background(Color.black.opacity(0.24), in: Capsule())
+        .overlay(
+            Capsule()
+                .stroke(borderColor, lineWidth: 1.3)
+        )
+        .allowsHitTesting(false)
     }
 
-    private func dirButton(_ dir: CardinalDirection) -> some View {
-        BrainTouchButton(
-            accessibilityLabel: dir.label,
-            accessibilityId: "\(idPrefix).\(dir.label.lowercased())",
-            isEnabled: isEnabled,
-            onTouchDown: { onDirection(dir) }
-        ) { pressed in
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(pressed ? accentColor : Color.white.opacity(0.16))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(Color.white.opacity(pressed ? 0.95 : 0.32), lineWidth: 1.6)
-                    )
-                Image(systemName: dir.systemImage)
-                    .font(.system(size: 24, weight: .black))
-                    .foregroundStyle(pressed ? .black : .white)
+    private var borderColor: Color {
+        if activeDirection != nil {
+            return lastWasCorrect ? Color(hex: 0x34D399).opacity(0.90) : Color(hex: 0xFB7185).opacity(0.90)
+        }
+        return accentColor.opacity(0.45)
+    }
+
+    private func directionGlyph(_ dir: CardinalDirection) -> some View {
+        let isLit = (activeDirection == dir)
+        let color: Color = {
+            if isLit {
+                return lastWasCorrect ? Color(hex: 0x6EE7B7) : Color(hex: 0xFDA4AF)
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 54)
+            return Color.white.opacity(0.62)
+        }()
+        return Image(systemName: dir.systemImage)
+            .font(.system(size: 12, weight: .black))
+            .foregroundStyle(color)
+            .scaleEffect(isLit ? 1.32 : 1.0)
+    }
+}
+
+// MARK: - Shared Directional Swipe Canvas Feedback FX
+
+enum BrainSwipeCanvasFX {
+    /// Draws an expanding directional swoosh chevron, wind speed lines, and soft edge glow
+    /// in response to a swipe (`elapsed` in seconds since swipe).
+    static func drawSwipeBurst(
+        context: inout GraphicsContext,
+        size: CGSize,
+        direction: CardinalDirection,
+        wasCorrect: Bool,
+        elapsed: Double
+    ) {
+        let duration = 0.28
+        guard elapsed >= 0.0 && elapsed < duration else { return }
+
+        let p = elapsed / duration
+        let inv = 1.0 - p
+        let ease = 1.0 - inv * inv * inv
+        let alpha = inv * inv
+        let tint = wasCorrect
+            ? Color(red: 0.25, green: 0.94, blue: 0.64)
+            : Color(red: 1.00, green: 0.40, blue: 0.46)
+        let unit = min(size.width, size.height)
+        let vec = direction.unitVector
+
+        // Soft directional edge tint along the swiped border
+        let edgeCenter = CGPoint(
+            x: size.width * (0.5 + CGFloat(vec.dx) * 0.48),
+            y: size.height * (0.5 + CGFloat(vec.dy) * 0.48)
+        )
+        let edgeGrad = GraphicsContext.Shading.radialGradient(
+            Gradient(colors: [tint.opacity(alpha * 0.28), tint.opacity(0.0)]),
+            center: edgeCenter,
+            startRadius: 4,
+            endRadius: unit * 0.62
+        )
+        context.fill(Path(CGRect(origin: .zero, size: size)), with: edgeGrad)
+
+        // Centered traveling chevron + trailing twin chevrons
+        var ctx = context
+        let travel = unit * CGFloat(0.06 + ease * 0.22)
+        ctx.translateBy(
+            x: size.width * 0.5 + CGFloat(vec.dx) * travel,
+            y: size.height * 0.5 + CGFloat(vec.dy) * travel
+        )
+        ctx.rotate(by: .radians(direction.angleRadians))
+
+        let chevSize = unit * CGFloat(0.085 + ease * 0.035)
+        let strokeStyle = StrokeStyle(lineWidth: max(3.0, unit * 0.015), lineCap: .round, lineJoin: .round)
+
+        for idx in 0..<2 {
+            let lag = CGFloat(idx) * chevSize * 0.68
+            let layerAlpha = alpha * (idx == 0 ? 0.85 : 0.42)
+            var chevron = Path()
+            chevron.move(to: CGPoint(x: -chevSize * 0.45 - lag, y: -chevSize * 0.72))
+            chevron.addLine(to: CGPoint(x: chevSize * 0.42 - lag, y: 0))
+            chevron.addLine(to: CGPoint(x: -chevSize * 0.45 - lag, y: chevSize * 0.72))
+            ctx.stroke(chevron, with: .color(tint.opacity(layerAlpha)), style: strokeStyle)
+        }
+
+        // Crisp speed streaks flanking the swoosh
+        let streakLen = unit * CGFloat(0.11 + ease * 0.09)
+        let streakStyle = StrokeStyle(lineWidth: 2.2, lineCap: .round)
+        let lateralOffsets: [CGFloat] = [-0.22, 0.22, -0.34, 0.34]
+        for (i, lat) in lateralOffsets.enumerated() {
+            let yOff = unit * lat
+            let xBack = -unit * CGFloat(0.18 + Double(i % 2) * 0.08)
+            var streak = Path()
+            streak.move(to: CGPoint(x: xBack - streakLen * 0.5, y: yOff))
+            streak.addLine(to: CGPoint(x: xBack + streakLen * 0.5, y: yOff))
+            ctx.stroke(streak, with: .color(Color.white.opacity(alpha * 0.48)), style: streakStyle)
         }
     }
 }

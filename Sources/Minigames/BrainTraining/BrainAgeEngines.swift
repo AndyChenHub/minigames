@@ -32,9 +32,9 @@ public struct LowToHighEngine: Sendable, Equatable {
         generateBoard()
     }
 
-    public var previewDurationSeconds: Double {
-        let base = 1.05 + Double(max(0, numberCount - 4)) * 0.22
-        return difficulty >= 2 ? max(0.85, base * 0.78) : base
+    /// Numbers remain visible until the player taps `1` (the first sequential box).
+    public var areNumbersHidden: Bool {
+        nextIndex > 0
     }
 
     public var nextExpectedValue: Int? {
@@ -92,15 +92,12 @@ public struct LowToHighEngine: Sendable, Equatable {
             }
         }
         let chosenCoords = Array(rng.shuffled(coords).prefix(numberCount))
-
-        let upper = difficulty >= 2 ? 99 : 49
-        let pool = rng.shuffled(Array(1...upper))
-        let chosenNums = Array(pool.prefix(numberCount))
+        let chosenNums = Array(1...numberCount)
 
         for (coord, val) in zip(chosenCoords, chosenNums) {
             cellValues[coord] = val
         }
-        sortedValues = chosenNums.sorted()
+        sortedValues = chosenNums
     }
 }
 
