@@ -4,6 +4,7 @@ import SwiftUI
 
 struct LowToHighGameView: View {
     @ObservedObject var session: BrainSessionViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var engine: LowToHighEngine
     @State private var isRevealingOutcome = false
     @State private var phaseTask: Task<Void, Never>?
@@ -166,31 +167,33 @@ struct LowToHighGameView: View {
                     if showNumber {
                         Text("\(val)")
                             .font(.system(size: min(30, side * 0.46), weight: .black, design: .rounded))
-                            .foregroundStyle((isRevealed || isWrong) ? .white : (isStartTile ? Color(hex: 0xB45309) : Color(red: 0.14, green: 0.14, blue: 0.18)))
+                            .foregroundStyle((isRevealed || isWrong) ? .white : (isStartTile ? Color(hex: 0x92400E) : Color(red: 0.14, green: 0.14, blue: 0.18)))
                     } else {
                         Text("?")
                             .font(.system(size: min(24, side * 0.36), weight: .black, design: .rounded))
                             .foregroundStyle(Color(red: 0.36, green: 0.24, blue: 0.04).opacity(0.60))
-                            .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
+                            .rotation3DEffect(.degrees(reduceMotion ? 0 : 180), axis: (x: 0, y: 1, z: 0))
                     }
                 }
                 .rotation3DEffect(
-                    .degrees(isFlippedHidden ? 180 : 0),
+                    .degrees((isFlippedHidden && !reduceMotion) ? 180 : 0),
                     axis: (x: 0, y: 1, z: 0),
                     perspective: 0.48
                 )
-                .scaleEffect(isRevealed ? 1.03 : (isWrong ? 0.94 : 1.0))
+                .scaleEffect(isRevealed ? 1.04 : (isWrong ? 0.93 : 1.0))
                 .animation(
-                    isUITestQuiesce ? nil : .spring(response: 0.24, dampingFraction: 0.76),
+                    (isUITestQuiesce || reduceMotion)
+                        ? nil
+                        : .spring(response: 0.25, dampingFraction: 0.74).delay(isFlippedHidden ? Double(coord.row + coord.col) * 0.018 : 0),
                     value: isFlippedHidden
                 )
                 .animation(
-                    isUITestQuiesce ? nil : .spring(response: 0.20, dampingFraction: 0.68),
+                    (isUITestQuiesce || reduceMotion) ? nil : .spring(response: 0.20, dampingFraction: 0.64),
                     value: isRevealed
                 )
                 .frame(width: side, height: side)
             }
-            .transition(isUITestQuiesce ? .identity : .scale(scale: 0.82).combined(with: .opacity))
+            .transition((isUITestQuiesce || reduceMotion) ? .identity : .scale(scale: 0.82).combined(with: .opacity))
         } else {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(Color.black.opacity(0.06), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
@@ -206,7 +209,7 @@ struct LowToHighGameView: View {
 
     private func handleTap(_ coord: MatrixCoord) {
         let res: LowToHighTapResult
-        if isUITestQuiesce {
+        if isUITestQuiesce || reduceMotion {
             res = engine.tap(coord)
         } else {
             res = withAnimation(.spring(response: 0.24, dampingFraction: 0.76)) {
@@ -231,7 +234,7 @@ struct LowToHighGameView: View {
     }
 
     private func scheduleNext(delayNs: UInt64) {
-        if isUITestQuiesce {
+        if isUITestQuiesce || reduceMotion {
             isRevealingOutcome = true
         } else {
             withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
@@ -245,7 +248,7 @@ struct LowToHighGameView: View {
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard session.phase == .playing, !session.isLocalEliminated else { return }
-                if isUITestQuiesce {
+                if isUITestQuiesce || reduceMotion {
                     isRevealingOutcome = false
                     engine.advanceToNextBoard()
                 } else {
@@ -269,6 +272,7 @@ struct HeadCountGameView: View {
     }
 
     @ObservedObject var session: BrainSessionViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var engine: HeadCountEngine
     @State private var roundStartMono: Double = MonotonicClock.nowSeconds()
     @State private var stage: RoundStage = .watching
@@ -321,7 +325,7 @@ struct HeadCountGameView: View {
             }
 
             // Animated DS Cottage Stage
-            TimelineView(.animation(minimumInterval: nil, paused: isUITestQuiesce || session.phase == .readyLeadIn)) { _ in
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: isUITestQuiesce || session.phase == .readyLeadIn)) { _ in
                 let elapsed = (isUITestQuiesce || session.phase == .readyLeadIn)
                     ? 0.25
                     : max(0.0, MonotonicClock.nowSeconds() - roundStartMono)
@@ -467,34 +471,92 @@ struct HeadCountGameView: View {
         let cx = size.width * 0.5
         let houseW = min(size.width * 0.46, 178)
         let houseH = min(size.height * 0.34, 96)
-        let roofH = houseH * 0.44
+        let roofH = houseH * 0.46
+        let ambT = (isUITestQuiesce || reduceMotion) ? 0.0 : elapsed
 
-        // Rolling grass yard
+        // Soft drifting storybook clouds in sky above cottage
+        for i in 0..<3 {
+            let speed = 7.5 + Double(i) * 2.5
+            let cloudX = CGFloat((Double(i) * 125.0 + ambT * speed).truncatingRemainder(dividingBy: Double(size.width + 90))) - 45
+            let cloudY = size.height * CGFloat(0.14 + Double(i % 2) * 0.11)
+            CharacterSpriteRenderer.drawDustPuff(
+                context: &context,
+                center: CGPoint(x: cloudX, y: cloudY),
+                radius: CGFloat(14 + (i % 2) * 5),
+                color: .white,
+                alpha: 0.72
+            )
+        }
+
+        // Distant soft rolling meadow mound behind cottage
+        var bgHill = Path()
+        bgHill.move(to: CGPoint(x: 0, y: groundY))
+        bgHill.addQuadCurve(to: CGPoint(x: size.width * 0.52, y: groundY - 12), control: CGPoint(x: size.width * 0.24, y: groundY - 30))
+        bgHill.addQuadCurve(to: CGPoint(x: size.width, y: groundY), control: CGPoint(x: size.width * 0.78, y: groundY - 26))
+        bgHill.closeSubpath()
+        context.fill(bgHill, with: .color(Color(red: 0.62, green: 0.84, blue: 0.54).opacity(0.65)))
+
+        // Shaded lush grass yard with highlight turf edge & stepping-stone trail
         let grassRect = CGRect(x: 0, y: groundY, width: size.width, height: size.height - groundY)
-        context.fill(Path(grassRect), with: .color(Color(red: 0.48, green: 0.78, blue: 0.42)))
+        context.fill(
+            Path(grassRect),
+            with: .linearGradient(
+                Gradient(colors: [Color(red: 0.52, green: 0.82, blue: 0.44), Color(red: 0.34, green: 0.64, blue: 0.30)]),
+                startPoint: CGPoint(x: cx, y: groundY),
+                endPoint: CGPoint(x: cx, y: size.height)
+            )
+        )
+        context.fill(Path(CGRect(x: 0, y: groundY, width: size.width, height: 4)), with: .color(Color(red: 0.68, green: 0.92, blue: 0.56)))
         var pathLine = Path()
         pathLine.move(to: CGPoint(x: 0, y: groundY))
         pathLine.addLine(to: CGPoint(x: size.width, y: groundY))
-        context.stroke(pathLine, with: .color(Color(red: 0.28, green: 0.50, blue: 0.24)), lineWidth: 2)
+        context.stroke(pathLine, with: .color(Color(red: 0.24, green: 0.46, blue: 0.22)), lineWidth: 2)
+
+        // Warm little wildflowers along outer lawn edges
+        let blossoms: [(CGFloat, Color)] = [
+            (0.09, Color(hex: 0xFFE066)), (0.16, .white), (0.84, Color(hex: 0xFF8FAB)), (0.92, Color(hex: 0xFFE066))
+        ]
+        for (xf, col) in blossoms {
+            let fx = size.width * xf
+            context.fill(Path(ellipseIn: CGRect(x: fx - 2.6, y: groundY - 3.6, width: 5.2, height: 5.2)), with: .color(col))
+        }
 
         // Compute house lift factor (`1.0` = lifted up showing people inside, `0.0` = lowered onto ground)
+        let dropEnd = round.introDuration + round.houseDropDuration
         let liftFactor: Double
+        var houseSquashY: CGFloat = 1.0
+        var touchdownDustProgress: Double? = nil
         if case .revealed = stage {
             liftFactor = 1.0
         } else if elapsed < round.introDuration {
             liftFactor = 1.0
-        } else if elapsed < round.introDuration + round.houseDropDuration {
-            let p = (elapsed - round.introDuration) / round.houseDropDuration
+        } else if elapsed < dropEnd {
+            let p = (elapsed - round.introDuration) / max(0.01, round.houseDropDuration)
             liftFactor = 1.0 - p * p
         } else {
             liftFactor = 0.0
+            let sinceLand = elapsed - dropEnd
+            if !reduceMotion && !isUITestQuiesce && sinceLand >= 0 && sinceLand < 0.34 {
+                let u = sinceLand / 0.34
+                houseSquashY = CGFloat(1.0 - sin(u * .pi) * 0.085 * (1.0 - u))
+                touchdownDustProgress = u
+            }
         }
+
+        // Soft ground shadow under cottage (shrinks/softens as cottage lifts up!)
+        let shW = houseW * CGFloat(1.08 - liftFactor * 0.22)
+        context.fill(
+            Path(ellipseIn: CGRect(x: cx - shW * 0.5, y: groundY - 4, width: shW, height: 11)),
+            with: .color(Color.black.opacity(0.24 * (1.0 - liftFactor * 0.45)))
+        )
 
         // Draw people standing inside yard when house is lifted (intro OR final reveal)
         if liftFactor > 0.15 {
             let visibleCount: Int
-            if case .revealed(let actual, _) = stage {
+            var isRevealCheer = false
+            if case .revealed(let actual, let wasOk) = stage {
                 visibleCount = actual
+                isRevealCheer = wasOk && !reduceMotion && !isUITestQuiesce
             } else {
                 visibleCount = round.startCount
             }
@@ -504,33 +566,40 @@ struct HeadCountGameView: View {
                 let row = i / perRow
                 let col = i % perRow
                 let countInRow = (row == rowsNeeded - 1) ? (visibleCount - row * perRow) : perRow
-                let spacing: CGFloat = min(24, (houseW - 18) / CGFloat(max(1, countInRow)))
+                let spacing: CGFloat = min(25, (houseW - 18) / CGFloat(max(1, countInRow)))
                 let px = cx + (CGFloat(col) - CGFloat(countInRow - 1) * 0.5) * spacing
                 let py = groundY - CGFloat(rowsNeeded - 1 - row) * 18
-                drawPerson(context: &context, foot: CGPoint(x: px, y: py), scale: 0.92, bob: 0)
+                let cheerBob: CGFloat = isRevealCheer ? CGFloat(abs(sin(ambT * 8.5 + Double(i) * 0.8)) * 4.5) : 0
+                drawPerson(
+                    context: &context,
+                    foot: CGPoint(x: px, y: py),
+                    scale: 0.94,
+                    bob: cheerBob,
+                    stridePhase: 0,
+                    colorIndex: i,
+                    facingRight: i % 2 == 0,
+                    isCheering: isRevealCheer
+                )
             }
-            if visibleCount > 0 {
-                let badge = Text("\(visibleCount)")
-                    .font(.system(size: 16, weight: .black, design: .rounded))
-                    .foregroundColor(Color(red: 0.84, green: 0.16, blue: 0.16))
-                context.draw(badge, at: CGPoint(x: cx, y: groundY + 18))
-            } else {
-                let badge = Text("0 (EMPTY!)")
-                    .font(.system(size: 13, weight: .black, design: .rounded))
-                    .foregroundColor(Color(red: 0.84, green: 0.16, blue: 0.16))
-                context.draw(badge, at: CGPoint(x: cx, y: groundY + 18))
-            }
+            let badgeText = visibleCount > 0 ? "\(visibleCount)" : "0 (EMPTY!)"
+            let badge = Text(badgeText)
+                .font(.system(size: visibleCount > 0 ? 16 : 13, weight: .black, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(ArcadeTheme.stampRed)
+            context.draw(badge, at: CGPoint(x: cx, y: groundY + 18))
         }
 
-        // Draw moving people waves walking IN / OUT of doors & chimney
+        // Draw moving articulated storybook people waves walking IN / OUT of doors & chimney
         if case .watching = stage {
-            for wave in round.waves {
+            for (waveIdx, wave) in round.waves.enumerated() {
                 for pIdx in 0..<wave.peopleCount {
                     let pDelay = Double(pIdx) * 0.20
                     let pDur = max(0.45, wave.duration - Double(wave.peopleCount - 1) * 0.20)
                     let t = (elapsed - (wave.startTime + pDelay)) / pDur
                     guard t >= 0.0 && t <= 1.0 else { continue }
-                    let bob = abs(sin(t * .pi * 5.0)) * 4.0
+                    let stride = t * .pi * 6.0
+                    let bob = abs(sin(stride)) * 4.2
+                    let cIdx = waveIdx * 3 + pIdx
 
                     switch wave.portal {
                     case .leftDoor:
@@ -539,81 +608,292 @@ struct HeadCountGameView: View {
                         let px = wave.entering
                             ? edgeX + (doorX - edgeX) * CGFloat(t)
                             : doorX + (edgeX - doorX) * CGFloat(t)
-                        drawPerson(context: &context, foot: CGPoint(x: px, y: groundY), scale: 0.95, bob: CGFloat(bob))
+                        drawPerson(
+                            context: &context,
+                            foot: CGPoint(x: px, y: groundY),
+                            scale: 0.96,
+                            bob: CGFloat(bob),
+                            stridePhase: stride,
+                            colorIndex: cIdx,
+                            facingRight: wave.entering,
+                            isCheering: false
+                        )
                     case .rightDoor:
                         let edgeX = size.width - 14
                         let doorX = cx + houseW * 0.42
                         let px = wave.entering
                             ? edgeX + (doorX - edgeX) * CGFloat(t)
                             : doorX + (edgeX - doorX) * CGFloat(t)
-                        drawPerson(context: &context, foot: CGPoint(x: px, y: groundY), scale: 0.95, bob: CGFloat(bob))
+                        drawPerson(
+                            context: &context,
+                            foot: CGPoint(x: px, y: groundY),
+                            scale: 0.96,
+                            bob: CGFloat(bob),
+                            stridePhase: stride,
+                            colorIndex: cIdx,
+                            facingRight: !wave.entering,
+                            isCheering: false
+                        )
                     case .chimney:
                         let chimX = cx + houseW * 0.24
-                        let skyY: CGFloat = 18
-                        let chimTopY = groundY - houseH - roofH * 0.72
+                        let skyY: CGFloat = 26
+                        let chimTopY = groundY - houseH - roofH * 0.96 + 26
                         let py = wave.entering
-                            ? skyY + (chimTopY - skyY) * CGFloat(t)
-                            : chimTopY + (skyY - chimTopY) * CGFloat(t)
-                        drawPerson(context: &context, foot: CGPoint(x: chimX, y: py), scale: 0.85, bob: 0)
+                            ? skyY + (chimTopY - skyY) * CGFloat(t * t)
+                            : chimTopY + (skyY - chimTopY) * CGFloat(1.0 - (1.0 - t) * (1.0 - t))
+                        drawPerson(
+                            context: &context,
+                            foot: CGPoint(x: chimX, y: py),
+                            scale: 0.88,
+                            bob: 0,
+                            stridePhase: t * .pi * 4.0,
+                            colorIndex: cIdx,
+                            facingRight: true,
+                            isCheering: !wave.entering
+                        )
                     }
                 }
             }
         }
 
-        // Draw cozy DS wooden cottage on top (so people disappear seamlessly behind doors!)
+        // Draw cozy shaded DS storybook wooden cottage on top (so people enter seamlessly behind doors!)
         let maxSafeLift = max(0, groundY - houseH - roofH - 8)
         let liftOffsetY = CGFloat(liftFactor) * min(maxSafeLift, houseH * 0.68 + 12)
         let bodyRect = CGRect(x: cx - houseW * 0.5, y: groundY - houseH - liftOffsetY, width: houseW, height: houseH)
+        let houseStretchX: CGFloat = 1.0 + (1.0 - houseSquashY) * 0.7
 
-        // Chimney
+        var hCtx = context
+        hCtx.translateBy(x: cx, y: bodyRect.maxY)
+        hCtx.scaleBy(x: houseStretchX, y: houseSquashY)
+        hCtx.translateBy(x: -cx, y: -bodyRect.maxY)
+
+        // Brick chimney + gentle curling chimney smoke puffs
         if round.usesChimney {
-            let chimRect = CGRect(x: cx + houseW * 0.16, y: bodyRect.minY - roofH * 0.95, width: houseW * 0.16, height: roofH * 0.72)
-            context.fill(Path(roundedRect: chimRect, cornerRadius: 3), with: .color(Color(red: 0.58, green: 0.26, blue: 0.20)))
-            context.stroke(Path(roundedRect: chimRect, cornerRadius: 3), with: .color(Color(red: 0.24, green: 0.12, blue: 0.10)), lineWidth: 2)
+            let chimRect = CGRect(x: cx + houseW * 0.16, y: bodyRect.minY - roofH * 0.96, width: houseW * 0.16, height: roofH * 0.76)
+            if !reduceMotion && !isUITestQuiesce && liftFactor < 0.2 {
+                for sIdx in 0..<2 {
+                    let sp = (ambT * 0.65 + Double(sIdx) * 0.5).truncatingRemainder(dividingBy: 1.0)
+                    let sx = chimRect.midX + CGFloat(sin(sp * .pi * 2.0 + Double(sIdx)) * 6.0)
+                    let sy = chimRect.minY - 6 - CGFloat(sp * 24.0)
+                    CharacterSpriteRenderer.drawDustPuff(
+                        context: &hCtx,
+                        center: CGPoint(x: sx, y: sy),
+                        radius: CGFloat(4.5 + sp * 5.0),
+                        color: Color.white,
+                        alpha: (1.0 - sp) * 0.52
+                    )
+                }
+            }
+            hCtx.fill(
+                Path(roundedRect: chimRect, cornerRadius: 3),
+                with: .linearGradient(
+                    Gradient(colors: [Color(red: 0.68, green: 0.31, blue: 0.23), Color(red: 0.48, green: 0.20, blue: 0.15)]),
+                    startPoint: CGPoint(x: chimRect.minX, y: chimRect.midY),
+                    endPoint: CGPoint(x: chimRect.maxX, y: chimRect.midY)
+                )
+            )
+            // Rim cap on chimney
+            let capRect = CGRect(x: chimRect.minX - 3, y: chimRect.minY - 2, width: chimRect.width + 6, height: 6)
+            hCtx.fill(Path(roundedRect: capRect, cornerRadius: 2), with: .color(Color(red: 0.44, green: 0.18, blue: 0.14)))
+            hCtx.stroke(Path(roundedRect: chimRect, cornerRadius: 3), with: .color(Color(red: 0.24, green: 0.12, blue: 0.10)), lineWidth: 2)
         }
 
-        // Cottage walls
-        context.fill(Path(roundedRect: bodyRect, cornerRadius: 6), with: .color(Color(red: 0.98, green: 0.93, blue: 0.80)))
-        context.stroke(Path(roundedRect: bodyRect, cornerRadius: 6), with: .color(Color(red: 0.26, green: 0.18, blue: 0.12)), lineWidth: 2.4)
+        // Warm cream plaster cottage walls + subtle horizontal clapboard lines + corner timber posts
+        hCtx.fill(
+            Path(roundedRect: bodyRect, cornerRadius: 6),
+            with: .linearGradient(
+                Gradient(colors: [Color(red: 1.0, green: 0.96, blue: 0.86), Color(red: 0.92, green: 0.84, blue: 0.68)]),
+                startPoint: CGPoint(x: cx, y: bodyRect.minY),
+                endPoint: CGPoint(x: cx, y: bodyRect.maxY)
+            )
+        )
+        // Eave cast shadow along top wall
+        hCtx.fill(Path(CGRect(x: bodyRect.minX + 1, y: bodyRect.minY, width: bodyRect.width - 2, height: 11)), with: .color(Color(red: 0.32, green: 0.20, blue: 0.10).opacity(0.18)))
+        // Left & right cedar corner beams
+        let beamColor = Color(red: 0.54, green: 0.34, blue: 0.18)
+        hCtx.fill(Path(CGRect(x: bodyRect.minX + 1, y: bodyRect.minY + 1, width: 5, height: bodyRect.height - 2)), with: .color(beamColor.opacity(0.65)))
+        hCtx.fill(Path(CGRect(x: bodyRect.maxX - 6, y: bodyRect.minY + 1, width: 5, height: bodyRect.height - 2)), with: .color(beamColor.opacity(0.65)))
+        hCtx.stroke(Path(roundedRect: bodyRect, cornerRadius: 6), with: .color(Color(red: 0.26, green: 0.17, blue: 0.11)), lineWidth: 2.4)
 
-        // Left & right arch doorways
-        let doorW = houseW * 0.15
-        let doorH = houseH * 0.42
-        let leftDoor = CGRect(x: bodyRect.minX + 6, y: bodyRect.maxY - doorH, width: doorW, height: doorH)
-        let rightDoor = CGRect(x: bodyRect.maxX - doorW - 6, y: bodyRect.maxY - doorH, width: doorW, height: doorH)
-        context.fill(Path(roundedRect: leftDoor, cornerRadius: 4), with: .color(Color(red: 0.30, green: 0.20, blue: 0.14)))
-        context.fill(Path(roundedRect: rightDoor, cornerRadius: 4), with: .color(Color(red: 0.30, green: 0.20, blue: 0.14)))
-
-        // Center window / question mark when answering
-        let winSide = min(houseW, houseH) * 0.30
-        let winRect = CGRect(x: cx - winSide * 0.5, y: bodyRect.minY + houseH * 0.24, width: winSide, height: winSide)
-        context.fill(Path(roundedRect: winRect, cornerRadius: 5), with: .color(Color(red: 0.72, green: 0.88, blue: 0.98)))
-        context.stroke(Path(roundedRect: winRect, cornerRadius: 5), with: .color(Color(red: 0.26, green: 0.18, blue: 0.12)), lineWidth: 1.8)
-        if isAnswering {
-            let q = Text("?").font(.system(size: 18, weight: .black, design: .rounded)).foregroundColor(Color(hex: 0x9A3412))
-            context.draw(q, at: CGPoint(x: winRect.midX, y: winRect.midY))
+        // Left & right arched wooden doorways with brass handles
+        let doorW = houseW * 0.16
+        let doorH = houseH * 0.45
+        for isLeft in [true, false] {
+            let dx = isLeft ? (bodyRect.minX + 8) : (bodyRect.maxX - doorW - 8)
+            let dRect = CGRect(x: dx, y: bodyRect.maxY - doorH, width: doorW, height: doorH)
+            let dPath = Path(roundedRect: dRect, cornerRadius: doorW * 0.45)
+            hCtx.fill(dPath, with: .color(Color(red: 0.26, green: 0.16, blue: 0.10)))
+            hCtx.stroke(dPath, with: .color(beamColor), lineWidth: 1.6)
+            let knobX = isLeft ? dRect.maxX - 5 : dRect.minX + 5
+            hCtx.fill(Path(ellipseIn: CGRect(x: knobX - 1.5, y: dRect.midY + 2, width: 3, height: 3)), with: .color(Color(hex: 0xFCD34D)))
         }
 
-        // Pitched terracotta roof
+        // Glowing 4-pane center window + wooden flowerbox sill (shows animated `?` when answering)
+        let winSide = min(houseW, houseH) * 0.34
+        let winRect = CGRect(x: cx - winSide * 0.5, y: bodyRect.minY + houseH * 0.22, width: winSide, height: winSide)
+        hCtx.fill(
+            Path(roundedRect: winRect, cornerRadius: 5),
+            with: .linearGradient(
+                Gradient(colors: isAnswering
+                         ? [Color(hex: 0xFEF3C7), Color(hex: 0xFDE68A)]
+                         : [Color(red: 0.80, green: 0.94, blue: 1.0), Color(red: 0.52, green: 0.78, blue: 0.94)]),
+                startPoint: CGPoint(x: winRect.minX, y: winRect.minY),
+                endPoint: CGPoint(x: winRect.maxX, y: winRect.maxY)
+            )
+        )
+        if !isAnswering {
+            var muntin = Path()
+            muntin.move(to: CGPoint(x: winRect.midX, y: winRect.minY))
+            muntin.addLine(to: CGPoint(x: winRect.midX, y: winRect.maxY))
+            muntin.move(to: CGPoint(x: winRect.minX, y: winRect.midY))
+            muntin.addLine(to: CGPoint(x: winRect.maxX, y: winRect.midY))
+            hCtx.stroke(muntin, with: .color(Color.white.opacity(0.75)), lineWidth: 1.5)
+        } else {
+            let qScale: CGFloat = reduceMotion ? 1.0 : CGFloat(1.0 + sin(ambT * 6.0) * 0.08)
+            var qCtx = hCtx
+            qCtx.translateBy(x: winRect.midX, y: winRect.midY)
+            qCtx.scaleBy(x: qScale, y: qScale)
+            let q = Text("?").font(.system(size: 19, weight: .black, design: .rounded)).foregroundColor(Color(hex: 0x92400E))
+            qCtx.draw(q, at: .zero)
+        }
+        hCtx.stroke(Path(roundedRect: winRect, cornerRadius: 5), with: .color(Color(red: 0.28, green: 0.18, blue: 0.12)), lineWidth: 2.0)
+        // Little wooden sill box beneath window
+        hCtx.fill(Path(roundedRect: CGRect(x: winRect.minX - 3, y: winRect.maxY - 1, width: winRect.width + 6, height: 5), cornerRadius: 2), with: .color(beamColor))
+
+        // Pitched terracotta roof with warm gradient, horizontal shingle bands & ridge highlight
         var roof = Path()
         roof.move(to: CGPoint(x: cx, y: bodyRect.minY - roofH))
-        roof.addLine(to: CGPoint(x: bodyRect.maxX + 12, y: bodyRect.minY + 4))
-        roof.addLine(to: CGPoint(x: bodyRect.minX - 12, y: bodyRect.minY + 4))
+        roof.addLine(to: CGPoint(x: bodyRect.maxX + 13, y: bodyRect.minY + 4))
+        roof.addLine(to: CGPoint(x: bodyRect.minX - 13, y: bodyRect.minY + 4))
         roof.closeSubpath()
-        context.fill(roof, with: .color(Color(red: 0.82, green: 0.30, blue: 0.18)))
-        context.stroke(roof, with: .color(Color(red: 0.26, green: 0.12, blue: 0.08)), lineWidth: 2.4)
+        hCtx.fill(
+            roof,
+            with: .linearGradient(
+                Gradient(colors: [Color(red: 0.92, green: 0.39, blue: 0.24), Color(red: 0.72, green: 0.24, blue: 0.14)]),
+                startPoint: CGPoint(x: cx - 30, y: bodyRect.minY - roofH),
+                endPoint: CGPoint(x: cx + 40, y: bodyRect.minY + 4)
+            )
+        )
+        // Subtle shingle courses clipped inside roof triangle
+        hCtx.drawLayer { layer in
+            layer.clip(to: roof)
+            for row in 1..<4 {
+                let sy = bodyRect.minY - roofH + roofH * CGFloat(row) / 3.8
+                var line = Path()
+                line.move(to: CGPoint(x: bodyRect.minX - 14, y: sy))
+                line.addLine(to: CGPoint(x: bodyRect.maxX + 14, y: sy))
+                layer.stroke(line, with: .color(Color.black.opacity(0.14)), lineWidth: 1.4)
+            }
+        }
+        hCtx.stroke(roof, with: .color(Color(red: 0.26, green: 0.11, blue: 0.08)), lineWidth: 2.4)
+
+        // Elastic touchdown dust puffs flanking cottage base when it lands!
+        if let u = touchdownDustProgress {
+            let spread = CGFloat(u * 18.0)
+            let alpha = (1.0 - u) * 0.72
+            CharacterSpriteRenderer.drawDustPuff(
+                context: &context,
+                center: CGPoint(x: bodyRect.minX - spread, y: groundY - 2),
+                radius: CGFloat(6 + u * 6),
+                color: .white,
+                alpha: alpha
+            )
+            CharacterSpriteRenderer.drawDustPuff(
+                context: &context,
+                center: CGPoint(x: bodyRect.maxX + spread, y: groundY - 2),
+                radius: CGFloat(6 + u * 6),
+                color: .white,
+                alpha: alpha
+            )
+        }
     }
 
-    private func drawPerson(context: inout GraphicsContext, foot: CGPoint, scale: CGFloat, bob: CGFloat) {
+    private func drawPerson(
+        context: inout GraphicsContext,
+        foot: CGPoint,
+        scale: CGFloat,
+        bob: CGFloat,
+        stridePhase: Double = 0,
+        colorIndex: Int = 0,
+        facingRight: Bool = true,
+        isCheering: Bool = false
+    ) {
+        let tunics: [Color] = [
+            Color(hex: 0x1D4ED8),
+            Color(hex: 0xBE2626),
+            Color(hex: 0x15803D),
+            Color(hex: 0x92400E),
+            Color(hex: 0x7E22CE),
+            Color(hex: 0x0E7490)
+        ]
+        let outline = Color(red: 0.12, green: 0.11, blue: 0.14)
+        let tunic = tunics[abs(colorIndex) % tunics.count]
+        let skin = Color(red: 1.0, green: 0.85, blue: 0.72)
+        let dir: CGFloat = facingRight ? 1.0 : -1.0
+        let swing = CGFloat(sin(stridePhase))
         let y = foot.y - bob
-        let headR: CGFloat = 6.5 * scale
-        let bodyH: CGFloat = 15 * scale
-        let bodyW: CGFloat = 11 * scale
-        let torso = CGRect(x: foot.x - bodyW * 0.5, y: y - bodyH, width: bodyW, height: bodyH)
-        context.fill(Path(roundedRect: torso, cornerRadius: bodyW * 0.4), with: .color(Color(red: 0.16, green: 0.24, blue: 0.42)))
-        let head = CGRect(x: foot.x - headR, y: y - bodyH - headR * 1.75, width: headR * 2, height: headR * 2)
-        context.fill(Path(ellipseIn: head), with: .color(Color(red: 0.14, green: 0.16, blue: 0.22)))
-        context.stroke(Path(ellipseIn: head), with: .color(.white.opacity(0.65)), lineWidth: 1)
+
+        // Ground shadow beneath walker
+        let shW: CGFloat = 13 * scale * max(0.6, 1.0 - bob / 18.0)
+        context.fill(
+            Path(ellipseIn: CGRect(x: foot.x - shW * 0.5, y: foot.y - 2.0, width: shW, height: 4.2)),
+            with: .color(Color.black.opacity(0.24))
+        )
+
+        // Striding legs
+        let legLen: CGFloat = 7.0 * scale
+        let hipY = y - legLen
+        var leftLeg = Path()
+        leftLeg.move(to: CGPoint(x: foot.x - 2.2 * scale, y: hipY))
+        leftLeg.addLine(to: CGPoint(x: foot.x - (2.2 + swing * 4.2) * scale, y: y - max(0, -swing) * 2.5 * scale))
+        var rightLeg = Path()
+        rightLeg.move(to: CGPoint(x: foot.x + 2.2 * scale, y: hipY))
+        rightLeg.addLine(to: CGPoint(x: foot.x + (2.2 + swing * 4.2) * scale, y: y - max(0, swing) * 2.5 * scale))
+        context.stroke(leftLeg, with: .color(outline), style: StrokeStyle(lineWidth: 2.6 * scale, lineCap: .round))
+        context.stroke(rightLeg, with: .color(outline), style: StrokeStyle(lineWidth: 2.6 * scale, lineCap: .round))
+
+        // Rounded colored tunic torso with highlight
+        let bodyH: CGFloat = 11.5 * scale
+        let bodyW: CGFloat = 10.8 * scale
+        let torso = CGRect(x: foot.x - bodyW * 0.5, y: hipY - bodyH + 1.5, width: bodyW, height: bodyH)
+        context.fill(Path(roundedRect: torso, cornerRadius: bodyW * 0.42), with: .color(tunic))
+        context.stroke(Path(roundedRect: torso, cornerRadius: bodyW * 0.42), with: .color(outline), lineWidth: 1.3 * scale)
+
+        // Swinging / cheering arms
+        let shY = torso.minY + 3.2 * scale
+        var armL = Path()
+        var armR = Path()
+        if isCheering {
+            armL.move(to: CGPoint(x: torso.minX + 1, y: shY))
+            armL.addLine(to: CGPoint(x: torso.minX - 4.5 * scale, y: shY - 6.5 * scale))
+            armR.move(to: CGPoint(x: torso.maxX - 1, y: shY))
+            armR.addLine(to: CGPoint(x: torso.maxX + 4.5 * scale, y: shY - 6.5 * scale))
+        } else {
+            armL.move(to: CGPoint(x: foot.x, y: shY))
+            armL.addLine(to: CGPoint(x: foot.x - swing * 4.8 * scale, y: shY + 5.5 * scale))
+            armR.move(to: CGPoint(x: foot.x, y: shY))
+            armR.addLine(to: CGPoint(x: foot.x + swing * 4.8 * scale, y: shY + 5.5 * scale))
+        }
+        context.stroke(armL, with: .color(tunic), style: StrokeStyle(lineWidth: 2.3 * scale, lineCap: .round))
+        context.stroke(armR, with: .color(tunic), style: StrokeStyle(lineWidth: 2.3 * scale, lineCap: .round))
+
+        // Expressive head + dark hair cap + tiny directional eye
+        let headR: CGFloat = 6.2 * scale
+        let headCenter = CGPoint(x: foot.x, y: torso.minY - headR * 0.88)
+        let headRect = CGRect(x: headCenter.x - headR, y: headCenter.y - headR, width: headR * 2, height: headR * 2)
+        context.fill(Path(ellipseIn: headRect), with: .color(skin))
+        // Cozy hair cap arc
+        var hair = Path()
+        hair.addArc(center: headCenter, radius: headR, startAngle: .degrees(190), endAngle: .degrees(350), clockwise: false)
+        hair.closeSubpath()
+        context.fill(hair, with: .color(outline))
+        context.stroke(Path(ellipseIn: headRect), with: .color(outline), lineWidth: 1.3 * scale)
+        // Directional eye dot
+        let eyeR: CGFloat = 1.15 * scale
+        context.fill(
+            Path(ellipseIn: CGRect(x: headCenter.x + dir * 2.2 * scale - eyeR, y: headCenter.y + 0.5 * scale - eyeR, width: eyeR * 2, height: eyeR * 2)),
+            with: .color(outline)
+        )
     }
 }
 
@@ -949,6 +1229,7 @@ struct ConnectMazeGameView: View {
 
 struct NumberCruncherGameView: View {
     @ObservedObject var session: BrainSessionViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var engine: NumberCruncherEngine
 
     private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
@@ -973,8 +1254,8 @@ struct NumberCruncherGameView: View {
                 .frame(maxWidth: .infinity)
                 .background(Color(hex: 0x0E7490), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-            TimelineView(.animation(minimumInterval: nil, paused: isUITestQuiesce)) { _ in
-                let t = isUITestQuiesce ? 0.0 : MonotonicClock.nowSeconds()
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: isUITestQuiesce)) { _ in
+                let t = isUITestQuiesce ? 0.0 : (reduceMotion ? MonotonicClock.nowSeconds() * 0.35 : MonotonicClock.nowSeconds())
                 Canvas { context, size in
                     let baseFont = max(22, min(size.width, size.height) * 0.11)
                     for item in trial.items {
@@ -1207,8 +1488,32 @@ private struct DSAnalogClockCanvas: View {
             let r = min(size.width, size.height) * 0.46
             let dialRect = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
 
-            context.fill(Path(ellipseIn: dialRect), with: .color(.white))
-            context.stroke(Path(ellipseIn: dialRect), with: .color(Color(red: 0.16, green: 0.18, blue: 0.24)), lineWidth: 3.0)
+            // Soft drop shadow + metallic outer bezel + warm archival radial face gradient
+            context.fill(
+                Path(ellipseIn: dialRect.offsetBy(dx: 0, dy: 3)),
+                with: .color(Color.black.opacity(0.14))
+            )
+            context.fill(
+                Path(ellipseIn: dialRect),
+                with: .radialGradient(
+                    Gradient(colors: [.white, Color(hex: 0xFAF6EC), Color(hex: 0xECE4D2)]),
+                    center: CGPoint(x: cx - r * 0.22, y: cy - r * 0.22),
+                    startRadius: 2,
+                    endRadius: r * 1.15
+                )
+            )
+            // Subtle upper-left glass specular crescent
+            let glossRect = CGRect(x: cx - r * 0.68, y: cy - r * 0.78, width: r * 1.36, height: r * 0.56)
+            context.fill(Path(ellipseIn: glossRect), with: .color(Color.white.opacity(0.45)))
+            context.stroke(
+                Path(ellipseIn: dialRect),
+                with: .linearGradient(
+                    Gradient(colors: [Color(red: 0.28, green: 0.30, blue: 0.38), Color(red: 0.12, green: 0.14, blue: 0.20)]),
+                    startPoint: CGPoint(x: dialRect.minX, y: dialRect.minY),
+                    endPoint: CGPoint(x: dialRect.maxX, y: dialRect.maxY)
+                ),
+                lineWidth: 3.6
+            )
 
             // 60 minute ticks / 12 hour ticks
             for i in 0..<60 {
@@ -1238,24 +1543,27 @@ private struct DSAnalogClockCanvas: View {
                 context.draw(lbl, at: pt)
             }
 
-            // Hour hand (smoothly advances with minutes!)
+            // Hour hand (shaded drop shadow + tapered tail + crisp dark ink)
             let hourFrac = Double(hour % 12) + Double(minute) / 60.0
             let hourAngle = hourFrac * (.pi / 6.0) - .pi * 0.5
             var hourHand = Path()
-            hourHand.move(to: CGPoint(x: cx, y: cy))
+            hourHand.move(to: CGPoint(x: cx - CGFloat(cos(hourAngle)) * r * 0.11, y: cy - CGFloat(sin(hourAngle)) * r * 0.11))
             hourHand.addLine(to: CGPoint(x: cx + CGFloat(cos(hourAngle)) * r * 0.48, y: cy + CGFloat(sin(hourAngle)) * r * 0.48))
+            context.stroke(hourHand.offsetBy(dx: 1.4, dy: 2.0), with: .color(Color.black.opacity(0.18)), style: StrokeStyle(lineWidth: 4.8, lineCap: .round))
             context.stroke(hourHand, with: .color(Color(red: 0.12, green: 0.14, blue: 0.20)), style: StrokeStyle(lineWidth: 4.6, lineCap: .round))
 
-            // Minute hand
+            // Minute hand (with soft drop shadow & counterbalance tail)
             let minAngle = Double(minute) * (.pi / 30.0) - .pi * 0.5
             var minHand = Path()
-            minHand.move(to: CGPoint(x: cx, y: cy))
+            minHand.move(to: CGPoint(x: cx - CGFloat(cos(minAngle)) * r * 0.14, y: cy - CGFloat(sin(minAngle)) * r * 0.14))
             minHand.addLine(to: CGPoint(x: cx + CGFloat(cos(minAngle)) * r * 0.72, y: cy + CGFloat(sin(minAngle)) * r * 0.72))
+            context.stroke(minHand.offsetBy(dx: 1.2, dy: 1.8), with: .color(Color.black.opacity(0.16)), style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
             context.stroke(minHand, with: .color(accent), style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
 
-            // Center cap
-            let cap = CGRect(x: cx - 4.2, y: cy - 4.2, width: 8.4, height: 8.4)
+            // Beveled brass center cap pin
+            let cap = CGRect(x: cx - 4.8, y: cy - 4.8, width: 9.6, height: 9.6)
             context.fill(Path(ellipseIn: cap), with: .color(Color(red: 0.12, green: 0.14, blue: 0.20)))
+            context.fill(Path(ellipseIn: CGRect(x: cx - 2.0, y: cy - 2.0, width: 4.0, height: 4.0)), with: .color(Color(hex: 0xFCD34D)))
         }
     }
 }

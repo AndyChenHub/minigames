@@ -6,6 +6,7 @@ public struct TimberGameView: View {
     @ObservedObject var viewModel: TimberViewModel
     let onExit: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showExitConfirm = false
     @State private var leftTouchActive = false
     @State private var rightTouchActive = false
@@ -199,13 +200,13 @@ public struct TimberGameView: View {
     private var treeArenaStage: some View {
         GeometryReader { geo in
             ZStack {
-                TimelineView(.animation(minimumInterval: nil, paused: isUITestQuiesce)) { _ in
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: isUITestQuiesce)) { _ in
                     let now = MonotonicClock.nowSeconds()
                     Canvas { context, size in
                         renderForestScene(context: &context, size: size, now: now)
                     }
-                    .modifier(TimberShakeEffect(animatableData: CGFloat(viewModel.shakeTrigger)))
-                    .animation(.easeOut(duration: 0.25), value: viewModel.shakeTrigger)
+                    .modifier(TimberShakeEffect(amount: reduceMotion ? 0 : 9, animatableData: CGFloat(viewModel.shakeTrigger)))
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: viewModel.shakeTrigger)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Timber Tree Arena")
@@ -308,7 +309,7 @@ public struct TimberGameView: View {
                 Capsule().stroke(Color.white.opacity(0.24), lineWidth: 1.2)
             )
             .scaleEffect(active ? 0.94 : 1.0)
-            .animation(.spring(response: 0.14, dampingFraction: 0.6), value: active)
+            .animation((isUITestQuiesce || reduceMotion) ? nil : .spring(response: 0.14, dampingFraction: 0.6), value: active)
     }
 
     // MARK: - 120Hz Mario Party Woodland Canvas
@@ -375,7 +376,7 @@ public struct TimberGameView: View {
         } else {
             dropOffsetY = 0
             treeBounceScaleY = 1.0
-            branchSpringSway = sin(now * 2.2) * 0.015
+            branchSpringSway = (isUITestQuiesce || reduceMotion) ? 0.0 : sin(now * 2.2) * 0.015
         }
 
         // Branch shudder when player gets bonked on wrong side!
@@ -567,47 +568,123 @@ public struct TimberGameView: View {
     }
 
     private func drawMarioWoodlandBackdrop(context: inout GraphicsContext, w: CGFloat, h: CGFloat, groundY: CGFloat, now: Double) {
-        // Soft sunlit clouds drifting gently across sky
+        let ambT = (isUITestQuiesce || reduceMotion) ? 0.0 : now
+
+        // Soft warm upper-left sun glow + gentle diagonal light haze
+        let sunCenter = CGPoint(x: w * 0.16, y: h * 0.12)
+        context.fill(
+            Path(ellipseIn: CGRect(x: sunCenter.x - 160, y: sunCenter.y - 160, width: 320, height: 320)),
+            with: .radialGradient(
+                Gradient(colors: [Color(red: 1.0, green: 0.96, blue: 0.78).opacity(0.32), .clear]),
+                center: sunCenter,
+                startRadius: 8,
+                endRadius: 160
+            )
+        )
+
+        // Distant misty twilight mountain ridge (far parallax layer)
+        var farRidge = Path()
+        farRidge.move(to: CGPoint(x: 0, y: groundY))
+        farRidge.addLine(to: CGPoint(x: 0, y: groundY - 122))
+        farRidge.addQuadCurve(to: CGPoint(x: w * 0.34, y: groundY - 156), control: CGPoint(x: w * 0.17, y: groundY - 178))
+        farRidge.addQuadCurve(to: CGPoint(x: w * 0.70, y: groundY - 118), control: CGPoint(x: w * 0.52, y: groundY - 104))
+        farRidge.addQuadCurve(to: CGPoint(x: w, y: groundY - 148), control: CGPoint(x: w * 0.86, y: groundY - 172))
+        farRidge.addLine(to: CGPoint(x: w, y: groundY))
+        farRidge.closeSubpath()
+        context.fill(
+            farRidge,
+            with: .linearGradient(
+                Gradient(colors: [Color(red: 0.22, green: 0.56, blue: 0.62).opacity(0.55), Color(red: 0.14, green: 0.44, blue: 0.46).opacity(0.45)]),
+                startPoint: CGPoint(x: w * 0.5, y: groundY - 180),
+                endPoint: CGPoint(x: w * 0.5, y: groundY)
+            )
+        )
+
+        // Soft volumetric sunlit clouds drifting gently across sky
         for i in 0..<4 {
-            let speed = 10.0 + Double(i) * 4.5
-            let cx = CGFloat((Double(i) * 145.0 + now * speed).truncatingRemainder(dividingBy: Double(w + 140))) - 70
-            let cy = h * CGFloat(0.10 + Double(i % 2) * 0.11)
+            let speed = 9.0 + Double(i) * 4.0
+            let cx = CGFloat((Double(i) * 145.0 + ambT * speed).truncatingRemainder(dividingBy: Double(w + 150))) - 75
+            let cy = h * CGFloat(0.09 + Double(i % 2) * 0.11)
             let cr: CGFloat = CGFloat(24 + (i % 3) * 8)
             CharacterSpriteRenderer.drawDustPuff(
                 context: &context,
                 center: CGPoint(x: cx, y: cy),
                 radius: cr,
                 color: Color.white,
-                alpha: 0.68
+                alpha: 0.74
             )
         }
 
-        // Iconic rounded Mario-style distant hills
-        let hills: [(CGFloat, CGFloat, CGFloat, Color)] = [
-            (0.14, 150, 145, Color(red: 0.16, green: 0.56, blue: 0.36)),
-            (0.86, 175, 165, Color(red: 0.14, green: 0.52, blue: 0.34)),
-            (0.50, 125, 105, Color(red: 0.20, green: 0.62, blue: 0.38))
+        // Layered rounded hills with radial sunlit top-edge rim highlights
+        let hills: [(CGFloat, CGFloat, CGFloat, Color, Color)] = [
+            (0.14, 162, 148, Color(red: 0.24, green: 0.68, blue: 0.40), Color(red: 0.12, green: 0.46, blue: 0.28)),
+            (0.86, 184, 166, Color(red: 0.20, green: 0.62, blue: 0.36), Color(red: 0.10, green: 0.42, blue: 0.26)),
+            (0.50, 138, 108, Color(red: 0.28, green: 0.72, blue: 0.42), Color(red: 0.14, green: 0.50, blue: 0.30))
         ]
-        for (xf, rw, rh, col) in hills {
+        for (xf, rw, rh, topCol, botCol) in hills {
             let hx = w * xf
             let rect = CGRect(x: hx - rw * 0.5, y: groundY - rh, width: rw, height: rh * 2)
-            context.fill(Path(ellipseIn: rect), with: .color(col))
-            context.stroke(Path(ellipseIn: rect), with: .color(Color(red: 0.08, green: 0.32, blue: 0.18).opacity(0.45)), lineWidth: 2)
+            context.fill(
+                Path(ellipseIn: rect),
+                with: .linearGradient(
+                    Gradient(colors: [topCol, botCol]),
+                    startPoint: CGPoint(x: hx, y: groundY - rh),
+                    endPoint: CGPoint(x: hx, y: groundY)
+                )
+            )
+            context.stroke(Path(ellipseIn: rect), with: .color(Color(red: 0.08, green: 0.30, blue: 0.16).opacity(0.45)), lineWidth: 2)
         }
 
-        // Gently swaying foreground pine trees
-        let pinePositions: [(CGFloat, CGFloat)] = [
-            (0.08, 86), (0.19, 64), (0.81, 72), (0.92, 92)
+        // Tiered swaying evergreen pines (3 sculpted bough layers + warm rim instead of flat triangles!)
+        let pinePositions: [(CGFloat, CGFloat, Double)] = [
+            (0.07, 94, 0.0), (0.18, 68, 1.3), (0.82, 74, 2.2), (0.93, 98, 3.5)
         ]
-        for (idx, (xFrac, height)) in pinePositions.enumerated() {
+        for (xFrac, height, phase) in pinePositions {
             let px = w * xFrac
-            let sway = CGFloat(sin(now * 1.8 + Double(idx)) * 2.5)
-            var pine = Path()
-            pine.move(to: CGPoint(x: px + sway, y: groundY - height))
-            pine.addLine(to: CGPoint(x: px + height * 0.32, y: groundY))
-            pine.addLine(to: CGPoint(x: px - height * 0.32, y: groundY))
-            pine.closeSubpath()
-            context.fill(pine, with: .color(Color(red: 0.09, green: 0.38, blue: 0.22)))
+            let baseSway = CGFloat(sin(ambT * 1.9 + phase) * 2.8)
+            // Small trunk stub
+            context.fill(
+                Path(CGRect(x: px - 4, y: groundY - 14, width: 8, height: 14)),
+                with: .color(Color(red: 0.34, green: 0.20, blue: 0.10))
+            )
+            for tier in 0..<3 {
+                let frac = CGFloat(tier) / 3.0
+                let tierBottom = groundY - 10 - height * frac * 0.56
+                let tierTop = tierBottom - height * (0.48 - frac * 0.07)
+                let halfW = height * (0.31 - frac * 0.07)
+                let tipSway = baseSway * (0.45 + frac * 0.65)
+                var bough = Path()
+                bough.move(to: CGPoint(x: px + tipSway, y: tierTop))
+                bough.addQuadCurve(to: CGPoint(x: px + halfW, y: tierBottom), control: CGPoint(x: px + halfW * 0.62 + tipSway * 0.4, y: (tierTop + tierBottom) * 0.55))
+                bough.addQuadCurve(to: CGPoint(x: px - halfW, y: tierBottom), control: CGPoint(x: px, y: tierBottom + 5))
+                bough.addQuadCurve(to: CGPoint(x: px + tipSway, y: tierTop), control: CGPoint(x: px - halfW * 0.62 + tipSway * 0.4, y: (tierTop + tierBottom) * 0.55))
+                bough.closeSubpath()
+                let gCol = tier == 2 ? Color(red: 0.14, green: 0.52, blue: 0.28) : (tier == 1 ? Color(red: 0.11, green: 0.44, blue: 0.24) : Color(red: 0.08, green: 0.35, blue: 0.20))
+                context.fill(bough, with: .color(gCol))
+            }
+        }
+
+        // Gentle floating sunlit woodland pollen motes
+        if !reduceMotion {
+            for i in 0..<7 {
+                let mx = CGFloat((Double(i) * 71.0 + ambT * (12.0 + Double(i % 3) * 4.0)).truncatingRemainder(dividingBy: Double(max(1, w))))
+                let my = groundY * CGFloat(0.28 + Double(i % 4) * 0.16) + CGFloat(sin(ambT * 1.6 + Double(i) * 1.4) * 9.0)
+                let mr: CGFloat = CGFloat(2.0 + Double(i % 2) * 1.2)
+                context.fill(
+                    Path(ellipseIn: CGRect(x: mx - mr, y: my - mr, width: mr * 2, height: mr * 2)),
+                    with: .color(Color(red: 1.0, green: 0.96, blue: 0.68).opacity(0.42))
+                )
+            }
+        }
+
+        // Small colorful meadow wildflowers perched right above the grass horizon
+        let flowers: [(CGFloat, Color)] = [
+            (0.11, Color(hex: 0xFFE066)), (0.24, .white), (0.76, Color(hex: 0xFF8FAB)), (0.89, Color(hex: 0xFFE066))
+        ]
+        for (xf, col) in flowers {
+            let fx = w * xf
+            context.fill(Path(ellipseIn: CGRect(x: fx - 3, y: groundY - 4.5, width: 6, height: 6)), with: .color(col))
+            context.fill(Path(ellipseIn: CGRect(x: fx - 1.2, y: groundY - 2.7, width: 2.4, height: 2.4)), with: .color(Color(hex: 0xF59E0B)))
         }
     }
 
@@ -622,7 +699,7 @@ public struct TimberGameView: View {
         if segment.branch != .none {
             let isLeft = (segment.branch == .left)
             let branchLen = rect.width * 1.18
-            let branchH = rect.height * 0.26
+            let branchH = rect.height * 0.25
             let attachX = isLeft ? rect.minX + 6 : rect.maxX - 6
             let attachY = rect.minY + rect.height * 0.42
 
@@ -640,64 +717,85 @@ public struct TimberGameView: View {
             bCtx.fill(
                 branchPath,
                 with: .linearGradient(
-                    Gradient(colors: [Color(red: 0.54, green: 0.32, blue: 0.15), Color(red: 0.36, green: 0.20, blue: 0.08)]),
+                    Gradient(colors: [Color(red: 0.60, green: 0.36, blue: 0.17), Color(red: 0.34, green: 0.18, blue: 0.08)]),
                     startPoint: CGPoint(x: bRect.midX, y: bRect.minY),
                     endPoint: CGPoint(x: bRect.midX, y: bRect.maxY)
                 )
             )
             bCtx.stroke(branchPath, with: .color(Color(red: 0.16, green: 0.08, blue: 0.03)), lineWidth: 2.4)
 
-            // Layered Mario Party evergreen foliage cluster
-            let leafCenterX = isLeft ? -branchLen * 0.65 : branchLen * 0.65
-            let leafW = branchLen * 0.82
-            let leafH = rect.height * 0.56
-            let leafRect = CGRect(
-                x: leafCenterX - leafW * 0.5,
-                y: -leafH * 0.58,
-                width: leafW,
-                height: leafH
-            )
-            let leafPath = Path(ellipseIn: leafRect)
-            bCtx.fill(
-                leafPath,
-                with: .linearGradient(
-                    Gradient(colors: [
-                        Color(red: 0.34, green: 0.88, blue: 0.36),
-                        Color(red: 0.14, green: 0.58, blue: 0.24)
-                    ]),
-                    startPoint: CGPoint(x: leafRect.midX, y: leafRect.minY),
-                    endPoint: CGPoint(x: leafRect.midX, y: leafRect.maxY)
+            // Multi-lobe scalloped evergreen foliage cluster with sunlit top rim & bright berries!
+            let leafCenterX = isLeft ? -branchLen * 0.66 : branchLen * 0.66
+            let leafW = branchLen * 0.86
+            let leafH = rect.height * 0.58
+            let backLobe = CGRect(x: leafCenterX - leafW * 0.54, y: -leafH * 0.46, width: leafW * 0.56, height: leafH * 0.78)
+            let frontLobe = CGRect(x: leafCenterX - leafW * 0.02, y: -leafH * 0.44, width: leafW * 0.56, height: leafH * 0.78)
+            let crownLobe = CGRect(x: leafCenterX - leafW * 0.38, y: -leafH * 0.64, width: leafW * 0.76, height: leafH * 0.88)
+            let rimColor = isImmediateThreat ? Color(red: 1.0, green: 0.90, blue: 0.28) : Color(red: 0.06, green: 0.26, blue: 0.12)
+            let rimW: CGFloat = isImmediateThreat ? 3.2 : 2.1
+
+            for lobe in [backLobe, frontLobe, crownLobe] {
+                let p = Path(ellipseIn: lobe)
+                bCtx.fill(
+                    p,
+                    with: .linearGradient(
+                        Gradient(colors: [
+                            Color(red: 0.38, green: 0.92, blue: 0.40),
+                            Color(red: 0.12, green: 0.54, blue: 0.22)
+                        ]),
+                        startPoint: CGPoint(x: lobe.midX, y: lobe.minY),
+                        endPoint: CGPoint(x: lobe.midX, y: lobe.maxY)
+                    )
                 )
-            )
-            // Bright glossy leaf top highlight
-            let shineRect = CGRect(x: leafRect.minX + leafW * 0.18, y: leafRect.minY + 4, width: leafW * 0.45, height: leafH * 0.28)
-            bCtx.fill(Path(ellipseIn: shineRect), with: .color(Color.white.opacity(0.26)))
-            bCtx.stroke(
-                leafPath,
-                with: .color(isImmediateThreat ? Color(red: 1.0, green: 0.88, blue: 0.26) : Color(red: 0.06, green: 0.28, blue: 0.12)),
-                lineWidth: isImmediateThreat ? 3.2 : 2.2
-            )
+                bCtx.stroke(p, with: .color(rimColor), lineWidth: rimW)
+            }
+            // Glossy leaf crown highlight
+            let shineRect = CGRect(x: crownLobe.minX + crownLobe.width * 0.18, y: crownLobe.minY + 3, width: crownLobe.width * 0.52, height: crownLobe.height * 0.28)
+            bCtx.fill(Path(ellipseIn: shineRect), with: .color(Color.white.opacity(0.32)))
+            // Tiny golden threat dot accents for crisp silhouette reading
+            if segment.barkVariant % 2 == 0 {
+                let berryX = leafCenterX + (isLeft ? -leafW * 0.14 : leafW * 0.14)
+                bCtx.fill(Path(ellipseIn: CGRect(x: berryX - 3, y: -2, width: 6, height: 6)), with: .color(Color(red: 1.0, green: 0.36, blue: 0.32)))
+            }
         }
 
-        // Main cedar trunk block with warm cel-shaded grain
-        let shadeShift = (segment.id % 2 == 0) ? 0.0 : -0.045
-        let baseLight = Color(red: 0.66 + shadeShift, green: 0.43 + shadeShift, blue: 0.21 + shadeShift)
-        let baseDark = Color(red: 0.44 + shadeShift, green: 0.26 + shadeShift, blue: 0.11 + shadeShift)
+        // Main cedar trunk block with warm cel-shaded cylindrical lighting, knots & AO seam
+        let shadeShift = (segment.id % 2 == 0) ? 0.0 : -0.042
+        let baseHighlight = Color(red: 0.74 + shadeShift, green: 0.50 + shadeShift, blue: 0.26 + shadeShift)
+        let baseMid = Color(red: 0.60 + shadeShift, green: 0.38 + shadeShift, blue: 0.18 + shadeShift)
+        let baseDark = Color(red: 0.38 + shadeShift, green: 0.22 + shadeShift, blue: 0.10 + shadeShift)
 
         let trunkPath = Path(rect)
         context.fill(
             trunkPath,
             with: .linearGradient(
-                Gradient(colors: [baseDark, baseLight, baseDark]),
+                Gradient(stops: [
+                    .init(color: baseDark, location: 0.0),
+                    .init(color: baseHighlight, location: 0.34),
+                    .init(color: baseMid, location: 0.68),
+                    .init(color: baseDark, location: 1.0)
+                ]),
                 startPoint: CGPoint(x: rect.minX, y: rect.midY),
                 endPoint: CGPoint(x: rect.maxX, y: rect.midY)
             )
         )
 
-        let grainOffset = CGFloat((segment.barkVariant - 1)) * rect.width * 0.18
-        let grain1 = CGRect(x: rect.midX + grainOffset - 3, y: rect.minY + 8, width: 5.5, height: rect.height - 16)
-        context.fill(Path(roundedRect: grain1, cornerRadius: 2.7), with: .color(Color.black.opacity(0.15)))
-        context.stroke(trunkPath, with: .color(Color(red: 0.18, green: 0.10, blue: 0.04)), lineWidth: 2.5)
+        // Subtle dual bark grooves + organic cedar wood knot
+        let grainOffset = CGFloat(segment.barkVariant - 1) * rect.width * 0.18
+        let grain1 = CGRect(x: rect.midX + grainOffset - 3, y: rect.minY + 7, width: 5.5, height: rect.height - 14)
+        context.fill(Path(roundedRect: grain1, cornerRadius: 2.7), with: .color(Color.black.opacity(0.16)))
+        let grain2 = CGRect(x: rect.midX - grainOffset * 0.8 - 1.5, y: rect.minY + 12, width: 3.2, height: rect.height * 0.52)
+        context.fill(Path(roundedRect: grain2, cornerRadius: 1.6), with: .color(Color.black.opacity(0.11)))
+        if segment.id % 3 == 0 {
+            let knot = CGRect(x: rect.midX - grainOffset * 0.5 - 5, y: rect.midY - 6, width: 10, height: 12)
+            context.stroke(Path(ellipseIn: knot), with: .color(Color(red: 0.24, green: 0.12, blue: 0.05).opacity(0.36)), lineWidth: 1.6)
+        }
+        // Subtle ambient occlusion seam at bottom of segment
+        context.fill(
+            Path(CGRect(x: rect.minX, y: rect.maxY - 4, width: rect.width, height: 4)),
+            with: .color(Color.black.opacity(0.14))
+        )
+        context.stroke(trunkPath, with: .color(Color(red: 0.16, green: 0.09, blue: 0.04)), lineWidth: 2.5)
     }
 
     private func drawPlayableWoodcutter(
@@ -721,6 +819,22 @@ public struct TimberGameView: View {
             ? (1.0 - bonkAge / 0.20)
             : 0.0
 
+        // Subtle golden rhythm aura beneath woodcutter during fast chop streaks!
+        let recentChopAge = now - viewModel.lastChopAtMonotonic
+        if !reduceMotion && !isStunned && viewModel.engine.chops >= 10 && recentChopAge >= 0 && recentChopAge < 0.55 {
+            let auraAlpha = (1.0 - recentChopAge / 0.55) * 0.34
+            let auraR = 46 * scale
+            context.fill(
+                Path(ellipseIn: CGRect(x: jackX - auraR, y: groundY - 38 * scale - auraR * 0.5, width: auraR * 2, height: auraR * 1.45)),
+                with: .radialGradient(
+                    Gradient(colors: [Color(hex: 0xFFE066).opacity(auraAlpha), .clear]),
+                    center: CGPoint(x: jackX, y: groundY - 30 * scale),
+                    startRadius: 6,
+                    endRadius: auraR
+                )
+            )
+        }
+
         // 1. Articulated Mario / Luigi / Peach / Yoshi Body!
         CharacterSpriteRenderer.drawFullBody(
             context: &context,
@@ -729,71 +843,93 @@ public struct TimberGameView: View {
             scale: scale,
             facingRight: facingRight,
             pose: pose,
-            time: now,
+            time: (isUITestQuiesce || reduceMotion) ? 0.0 : now,
             altitude: 0,
             velocityY: 0,
             landingSquash: bonkSquash,
             actionProgress: swingProgress
         )
 
-        // 2. Gleaming Woodcutter Axe + Crescent Chop Smear Trail!
+        // 2. Gleaming Woodcutter Axe + Active Downward Tapered Crescent Smear!
         let outline = Color(red: 0.08, green: 0.08, blue: 0.12)
         var axeCtx = context
         axeCtx.translateBy(x: jackX, y: groundY + 2)
         axeCtx.scaleBy(x: (facingRight ? 1.0 : -1.0) * scale, y: scale)
         axeCtx.translateBy(x: 12, y: -36)
 
-        // Fast Mario Party anticipation -> snap swing -> follow-through curve!
+        // 3-beat curve: quick anticipation lift -> snappy downward chop -> slight hit-stop hold -> return
         let swingAngle: Double
         if isSwinging {
-            let ease = sin(pow(swingProgress, 0.72) * .pi)
-            swingAngle = -1.15 + ease * 1.95
+            if swingProgress < 0.16 {
+                let a = swingProgress / 0.16
+                swingAngle = -0.95 - a * 0.42
+            } else if swingProgress < 0.58 {
+                let u = (swingProgress - 0.16) / 0.42
+                let snap = 1.0 - pow(1.0 - u, 3.0)
+                swingAngle = -1.37 + snap * 2.18
+            } else {
+                let r = (swingProgress - 0.58) / 0.42
+                swingAngle = 0.81 - r * r * 1.49
+            }
         } else if isStunned {
-            swingAngle = -1.45 + sin(now * 20.0) * 0.15
+            swingAngle = -1.45 + ((isUITestQuiesce || reduceMotion) ? 0.0 : sin(now * 20.0) * 0.15)
         } else {
-            swingAngle = -0.68 + sin(now * 4.4) * 0.06
+            swingAngle = -0.68 + ((isUITestQuiesce || reduceMotion) ? 0.0 : sin(now * 4.2) * 0.06)
         }
         axeCtx.rotate(by: .radians(swingAngle))
 
-        // Wooden axe handle
-        let handle = Path(roundedRect: CGRect(x: -4, y: -3.5, width: 38, height: 7), cornerRadius: 3)
-        axeCtx.fill(handle, with: .color(Color(red: 0.68, green: 0.44, blue: 0.20)))
+        // Wooden axe handle with leather grip wrap & brass collar
+        let handle = Path(roundedRect: CGRect(x: -5, y: -3.5, width: 39, height: 7), cornerRadius: 3)
+        axeCtx.fill(
+            handle,
+            with: .linearGradient(
+                Gradient(colors: [Color(red: 0.78, green: 0.52, blue: 0.26), Color(red: 0.52, green: 0.30, blue: 0.12)]),
+                startPoint: CGPoint(x: 0, y: -3.5),
+                endPoint: CGPoint(x: 0, y: 3.5)
+            )
+        )
+        axeCtx.fill(Path(roundedRect: CGRect(x: 0, y: -3.6, width: 10, height: 7.2), cornerRadius: 1.5), with: .color(Color(red: 0.36, green: 0.16, blue: 0.08)))
         axeCtx.stroke(handle, with: .color(outline), lineWidth: 1.9)
 
-        // Gleaming steel axe blade with specular edge
+        // Gleaming double-bevel steel axe blade with razor-bright cutting edge
         var blade = Path()
         blade.move(to: CGPoint(x: 26, y: -12))
-        blade.addLine(to: CGPoint(x: 40, y: -15))
-        blade.addQuadCurve(to: CGPoint(x: 40, y: 15), control: CGPoint(x: 49, y: 0))
+        blade.addLine(to: CGPoint(x: 40, y: -15.5))
+        blade.addQuadCurve(to: CGPoint(x: 40, y: 15.5), control: CGPoint(x: 50, y: 0))
         blade.addLine(to: CGPoint(x: 26, y: 12))
         blade.closeSubpath()
         axeCtx.fill(
             blade,
             with: .linearGradient(
-                Gradient(colors: [.white, Color(red: 0.78, green: 0.86, blue: 0.95), Color(red: 0.56, green: 0.66, blue: 0.78)]),
-                startPoint: CGPoint(x: 36, y: -14),
-                endPoint: CGPoint(x: 36, y: 14)
+                Gradient(colors: [.white, Color(red: 0.76, green: 0.86, blue: 0.96), Color(red: 0.48, green: 0.58, blue: 0.72)]),
+                startPoint: CGPoint(x: 38, y: -15),
+                endPoint: CGPoint(x: 34, y: 15)
             )
         )
+        var edge = Path()
+        edge.move(to: CGPoint(x: 39, y: -14))
+        edge.addQuadCurve(to: CGPoint(x: 39, y: 14), control: CGPoint(x: 48, y: 0))
+        axeCtx.stroke(edge, with: .color(.white.opacity(0.92)), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
         axeCtx.stroke(blade, with: .color(outline), lineWidth: 2.0)
 
-        // Golden-white curved chop smear arc during swing!
-        if isSwinging {
+        // Variable-width tapered crescent smear STRICTLY during downward strike (starts at exact 0.16 snap!)
+        if isSwinging && !reduceMotion && swingProgress >= 0.16 && swingProgress <= 0.62 {
+            let strikeU = (swingProgress - 0.16) / 0.46
+            let smearAlpha = sin(strikeU * .pi) * 0.92
+            let tailA = max(-1.37, swingAngle - 1.25 * (1.0 - strikeU * 0.35))
             var slashCtx = context
             slashCtx.translateBy(x: jackX, y: groundY + 2)
             slashCtx.scaleBy(x: (facingRight ? 1.0 : -1.0) * scale, y: scale)
-            var slash = Path()
-            slash.addArc(
+            CharacterSpriteRenderer.drawMotionSmearArc(
+                context: &slashCtx,
                 center: CGPoint(x: 12, y: -36),
-                radius: 44,
-                startAngle: .radians(-1.1),
-                endAngle: .radians(0.65),
-                clockwise: false
-            )
-            slashCtx.stroke(
-                slash,
-                with: .color(Color(red: 1.0, green: 0.96, blue: 0.65).opacity(max(0, 1.0 - swingProgress))),
-                style: StrokeStyle(lineWidth: 6.0 * CGFloat(1.0 - swingProgress * 0.5), lineCap: .round)
+                radius: 42,
+                tailAngle: tailA,
+                leadAngle: swingAngle + 0.04,
+                maxThickness: 13.5,
+                outerColor: Color(red: 1.0, green: 0.90, blue: 0.42),
+                coreColor: .white,
+                alpha: smearAlpha
             )
         }
 

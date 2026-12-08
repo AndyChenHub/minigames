@@ -6,6 +6,7 @@ public struct WantedGameView: View {
     @ObservedObject var viewModel: WantedViewModel
     let onExit: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showExitConfirm = false
     @State private var activeTouchProcessed = false
     private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
@@ -364,8 +365,8 @@ public struct WantedGameView: View {
                                     activeTouchProcessed = false
                                 }
                         )
-                        .modifier(ShakeEffect(animatableData: CGFloat(viewModel.shakeTrigger)))
-                        .animation(.easeOut(duration: 0.35), value: viewModel.shakeTrigger)
+                        .modifier(ShakeEffect(amount: reduceMotion ? 0 : 10, animatableData: CGFloat(viewModel.shakeTrigger)))
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: viewModel.shakeTrigger)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Wanted Crowd Arena")
                         .accessibilityAddTraits(.allowsDirectInteraction)
@@ -488,13 +489,24 @@ public struct WantedGameView: View {
         }()
 
         if !isRevealing {
-            // Single back-to-front pass (zero duplicate draws, exact deterministic depth layering)
-            for entity in board.entities {
+            // Single back-to-front pass with subtle depth shadow & organic micro-breathe
+            let allowBreathe = !isUITestQuiesce && !reduceMotion
+            for (entityIdx, entity) in board.entities.enumerated() {
                 guard let resolved = resolvedImages[entity.faceId] else { continue }
                 let pose = board.pose(for: entity, at: elapsed)
-                let diameterPx = CGFloat(pose.diameter) * size.width * entranceScale
+                let breathe: CGFloat = allowBreathe
+                    ? CGFloat(1.0 + sin(elapsed * 3.1 + Double(entityIdx) * 0.9) * 0.016)
+                    : 1.0
+                let diameterPx = CGFloat(pose.diameter) * size.width * entranceScale * breathe
                 let cx = CGFloat(pose.x) * size.width
                 let cy = CGFloat(pose.y) * size.height
+
+                // Soft depth contact shadow lifting overlapping portraits off layers behind
+                let shR = diameterPx * 0.44
+                context.fill(
+                    Path(ellipseIn: CGRect(x: cx - shR, y: cy - shR + diameterPx * 0.09, width: shR * 2, height: shR * 2)),
+                    with: .color(Color.black.opacity(0.28))
+                )
 
                 var faceCtx = context
                 faceCtx.translateBy(x: cx, y: cy)
@@ -558,10 +570,13 @@ public struct WantedGameView: View {
 
         // 4. Classic DS Freeze-Frame Theater Spotlight + Mario Party Star Celebration!
         if isRevealing {
-            let popT = min(1.0, revealAge / 0.24)
-            let elasticPop = 1.0 + 0.44 * (1.0 - pow(1.0 - popT, 3.0)) + 0.06 * sin(popT * .pi * 2.0) * (1.0 - popT)
-            let joyBounceY = -CGFloat(abs(sin(revealAge * 9.5)) * 12.0 * max(0.25, 1.0 - revealAge * 0.5))
-            let joyTilt = sin(revealAge * 11.0) * 0.11 * max(0.2, 1.0 - revealAge * 0.45)
+            let allowFx = !isUITestQuiesce && !reduceMotion
+            let popT = allowFx ? min(1.0, revealAge / 0.24) : 1.0
+            let elasticPop = allowFx
+                ? (1.0 + 0.44 * (1.0 - pow(1.0 - popT, 3.0)) + 0.06 * sin(popT * .pi * 2.0) * (1.0 - popT))
+                : 1.25
+            let joyBounceY = allowFx ? -CGFloat(abs(sin(revealAge * 9.5)) * 12.0 * max(0.25, 1.0 - revealAge * 0.5)) : 0
+            let joyTilt = allowFx ? (sin(revealAge * 11.0) * 0.11 * max(0.2, 1.0 - revealAge * 0.45)) : 0
             let spotRadius = CGFloat(targetPose.diameter) * size.width * 1.42
 
             // Dramatic conical theater spotlight beam descending from top of stage!
@@ -616,7 +631,7 @@ public struct WantedGameView: View {
                 alpha: 0.36
             )
 
-            // Crisp animated gold halo ring
+            // Crisp animated gold halo ring + expanding shockwave + confetti scatter
             let ringRadius = CGFloat(targetPose.diameter) * size.width * 0.58 * CGFloat(elasticPop)
             let ringRect = CGRect(
                 x: targetCx - ringRadius,
@@ -629,6 +644,25 @@ public struct WantedGameView: View {
                 with: .color(Color(red: 1.0, green: 0.90, blue: 0.26)),
                 lineWidth: 4.5
             )
+            if allowFx && revealAge < 0.60 {
+                let shockU = revealAge / 0.60
+                let shockR = ringRadius * CGFloat(1.0 + shockU * 0.92)
+                context.stroke(
+                    Path(ellipseIn: CGRect(x: targetCx - shockR, y: targetCy + joyBounceY - shockR, width: shockR * 2, height: shockR * 2)),
+                    with: .color(Color.white.opacity((1.0 - shockU) * 0.55)),
+                    lineWidth: max(1.0, 3.5 * CGFloat(1.0 - shockU))
+                )
+            }
+            if allowFx && revealAge < 0.95 {
+                CharacterSpriteRenderer.drawConfettiBurst(
+                    context: &context,
+                    origin: CGPoint(x: targetCx, y: targetCy + joyBounceY),
+                    progress: revealAge / 0.95,
+                    spreadRadius: max(68, ringRadius * 1.9),
+                    count: 16,
+                    seed: board.targetEntityIndex
+                )
+            }
 
             // 6 Orbiting 5-point Mario Party cartoon stars!
             for sIdx in 0..<6 {

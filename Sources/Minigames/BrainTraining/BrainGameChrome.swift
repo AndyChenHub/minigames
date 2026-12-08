@@ -80,6 +80,7 @@ struct BrainTopHUD: View {
     let accentColor: Color
     let onRequestExit: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
 
     private var textColor: Color {
@@ -169,7 +170,7 @@ struct BrainTopHUD: View {
                     }
                 }
                 .animation(
-                    isUITestQuiesce ? nil : .spring(response: 0.24, dampingFraction: 0.58),
+                    (isUITestQuiesce || reduceMotion) ? nil : .spring(response: 0.24, dampingFraction: 0.58),
                     value: session.remainingLives
                 )
                 .fixedSize(horizontal: true, vertical: false)
@@ -426,9 +427,9 @@ enum BrainSwipeCanvasFX {
             ctx.stroke(chevron, with: .color(tint.opacity(layerAlpha)), style: strokeStyle)
         }
 
-        // Crisp speed streaks flanking the swoosh
-        let streakLen = unit * CGFloat(0.11 + ease * 0.09)
-        let streakStyle = StrokeStyle(lineWidth: 2.2, lineCap: .round)
+        // Crisp speed streaks + glowing leading diamond sparks flanking the swoosh
+        let streakLen = unit * CGFloat(0.11 + ease * 0.10)
+        let streakStyle = StrokeStyle(lineWidth: 2.3, lineCap: .round)
         let lateralOffsets: [CGFloat] = [-0.22, 0.22, -0.34, 0.34]
         for (i, lat) in lateralOffsets.enumerated() {
             let yOff = unit * lat
@@ -436,7 +437,17 @@ enum BrainSwipeCanvasFX {
             var streak = Path()
             streak.move(to: CGPoint(x: xBack - streakLen * 0.5, y: yOff))
             streak.addLine(to: CGPoint(x: xBack + streakLen * 0.5, y: yOff))
-            ctx.stroke(streak, with: .color(Color.white.opacity(alpha * 0.48)), style: streakStyle)
+            ctx.stroke(streak, with: .color(Color.white.opacity(alpha * 0.52)), style: streakStyle)
+
+            let sparkX = xBack + streakLen * 0.72 + unit * CGFloat(ease * 0.04)
+            let sr: CGFloat = max(2.0, unit * 0.009) * CGFloat(inv)
+            var diamond = Path()
+            diamond.move(to: CGPoint(x: sparkX + sr * 1.4, y: yOff))
+            diamond.addLine(to: CGPoint(x: sparkX, y: yOff - sr))
+            diamond.addLine(to: CGPoint(x: sparkX - sr * 1.4, y: yOff))
+            diamond.addLine(to: CGPoint(x: sparkX, y: yOff + sr))
+            diamond.closeSubpath()
+            ctx.fill(diamond, with: .color(tint.opacity(alpha * 0.85)))
         }
     }
 }
@@ -581,7 +592,10 @@ public struct BrainResultsView: View {
     let onPlayAgain: (_ difficulty: Int) -> Void
     let onExit: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedDifficulty: Int = 1
+    @State private var didStampAppear: Bool = false
+    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
 
     public init(
         session: BrainSessionViewModel,
@@ -659,8 +673,19 @@ public struct BrainResultsView: View {
                                     .foregroundStyle(ArcadeTheme.stampRed.opacity(0.82))
                             }
                         }
-                        .rotationEffect(.degrees(-5))
+                        .scaleEffect((isUITestQuiesce || reduceMotion || didStampAppear) ? 1.0 : 1.44)
+                        .rotationEffect(.degrees((isUITestQuiesce || reduceMotion || didStampAppear) ? -5 : -14))
+                        .opacity((isUITestQuiesce || reduceMotion || didStampAppear) ? 1.0 : 0.15)
                         .padding(.vertical, 2)
+                        .onAppear {
+                            guard !isUITestQuiesce && !reduceMotion else {
+                                didStampAppear = true
+                                return
+                            }
+                            withAnimation(.spring(response: 0.36, dampingFraction: 0.58)) {
+                                didStampAppear = true
+                            }
+                        }
 
                         Text(BrainAgeCalculator.comment(for: computedAge))
                             .font(.system(size: 14, weight: .semibold, design: .rounded))

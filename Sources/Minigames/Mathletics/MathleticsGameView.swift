@@ -7,7 +7,9 @@ public struct MathleticsGameView: View {
     @ObservedObject var viewModel: MathleticsViewModel
     let onExit: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showExitConfirm = false
+    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
 
     public init(viewModel: MathleticsViewModel, onExit: @escaping () -> Void) {
         self.viewModel = viewModel
@@ -227,8 +229,8 @@ public struct MathleticsGameView: View {
                             }
                         }
                         .frame(width: 86, height: 48)
-                        .modifier(MathShakeEffect(animatableData: CGFloat(viewModel.shakeTrigger)))
-                        .animation(.easeOut(duration: 0.25), value: viewModel.shakeTrigger)
+                        .modifier(MathShakeEffect(animatableData: (isUITestQuiesce || reduceMotion) ? 0 : CGFloat(viewModel.shakeTrigger)))
+                        .animation((isUITestQuiesce || reduceMotion) ? nil : .easeOut(duration: 0.25), value: viewModel.shakeTrigger)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("mathletics.answerBox")
                     }
@@ -292,55 +294,63 @@ public struct MathleticsGameView: View {
                     }
                 }
 
-                VStack(spacing: 0) {
-                    if players.count <= 4 {
-                        VStack(spacing: 8) {
-                            ForEach(Array(players.enumerated()), id: \.element.playerId) { idx, player in
-                                raceLaneRow(
-                                    player: player,
-                                    laneIndex: idx,
-                                    profileColW: profileColW,
-                                    trackMax: trackMax,
-                                    compact: players.count >= 4 && geo.size.height < 245
-                                )
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.top, 8)
-                    } else {
-                        ScrollView(.vertical, showsIndicators: false) {
-                            VStack(spacing: 7) {
+                let isMotionOff = isUITestQuiesce || reduceMotion
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: isMotionOff || viewModel.phase != .playing)) { _ in
+                    let animTime = isMotionOff ? 0.0 : MonotonicClock.nowSeconds()
+                    VStack(spacing: 0) {
+                        if players.count <= 4 {
+                            VStack(spacing: 8) {
                                 ForEach(Array(players.enumerated()), id: \.element.playerId) { idx, player in
                                     raceLaneRow(
                                         player: player,
                                         laneIndex: idx,
                                         profileColW: profileColW,
                                         trackMax: trackMax,
-                                        compact: true
+                                        compact: players.count >= 4 && geo.size.height < 245,
+                                        animTime: animTime,
+                                        isMotionOff: isMotionOff
                                     )
                                 }
+                                Spacer(minLength: 0)
                             }
                             .padding(.horizontal, 6)
                             .padding(.top, 8)
-                        }
-                    }
-
-                    // Bottom scale tick labels aligned to gridlines
-                    HStack(spacing: 0) {
-                        Spacer().frame(width: trackOriginX)
-                        HStack {
-                            ForEach(0...5, id: \.self) { step in
-                                let val = (trackMax * step) / 5
-                                Text("\(val)")
-                                    .font(.system(size: 10, weight: .black, design: .monospaced))
-                                    .foregroundStyle(Color(red: 0.06, green: 0.30, blue: 0.58).opacity(0.75))
-                                if step < 5 { Spacer() }
+                        } else {
+                            ScrollView(.vertical, showsIndicators: false) {
+                                VStack(spacing: 7) {
+                                    ForEach(Array(players.enumerated()), id: \.element.playerId) { idx, player in
+                                        raceLaneRow(
+                                            player: player,
+                                            laneIndex: idx,
+                                            profileColW: profileColW,
+                                            trackMax: trackMax,
+                                            compact: true,
+                                            animTime: animTime,
+                                            isMotionOff: isMotionOff
+                                        )
+                                    }
+                                }
+                                .padding(.horizontal, 6)
+                                .padding(.top, 8)
                             }
                         }
-                        .padding(.trailing, 8)
+
+                        // Bottom scale tick labels aligned to gridlines
+                        HStack(spacing: 0) {
+                            Spacer().frame(width: trackOriginX)
+                            HStack {
+                                ForEach(0...5, id: \.self) { step in
+                                    let val = (trackMax * step) / 5
+                                    Text("\(val)")
+                                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                                        .foregroundStyle(Color(red: 0.06, green: 0.30, blue: 0.58).opacity(0.75))
+                                    if step < 5 { Spacer() }
+                                }
+                            }
+                            .padding(.trailing, 8)
+                        }
+                        .padding(.bottom, 4)
                     }
-                    .padding(.bottom, 4)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
@@ -364,7 +374,9 @@ public struct MathleticsGameView: View {
         laneIndex: Int,
         profileColW: CGFloat,
         trackMax: Int,
-        compact: Bool
+        compact: Bool,
+        animTime: Double,
+        isMotionOff: Bool
     ) -> some View {
         let isLocal = (player.playerId == viewModel.localPlayerId)
         let rowHeight: CGFloat = compact ? 52 : 62
@@ -426,8 +438,11 @@ public struct MathleticsGameView: View {
 
             // Right Glossy Pointed Chevron Arrow Progress Bar!
             GeometryReader { barGeo in
-                let minBarW: CGFloat = 44
-                let targetW = max(minBarW, minBarW + (barGeo.size.width - minBarW) * CGFloat(progressFrac))
+                let showRunner = !compact || barGeo.size.width > 165
+                let runnerReserve: CGFloat = showRunner ? 32 : 0
+                let minBarW: CGFloat = 54
+                let maxBarW = max(minBarW, barGeo.size.width - runnerReserve)
+                let targetW = max(minBarW, minBarW + (maxBarW - minBarW) * CGFloat(progressFrac))
                 let barH = rowHeight - 8
 
                 ZStack(alignment: .leading) {
@@ -459,12 +474,50 @@ public struct MathleticsGameView: View {
                         .frame(width: targetW, height: barH)
                         .overlay(alignment: .trailing) {
                             Text("\(player.score)")
-                                .font(.system(size: compact ? 16 : 19, weight: .black, design: .rounded))
+                                .font(.system(size: compact ? 15 : 18, weight: .black, design: .rounded))
+                                .monospacedDigit()
                                 .foregroundStyle(.white)
                                 .shadow(color: Color.black.opacity(0.45), radius: 1.5, y: 1)
-                                .padding(.trailing, 16)
+                                .contentTransition(isMotionOff ? .identity : .numericText())
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                                .padding(.trailing, 15)
                         }
-                        .animation(.spring(response: 0.22, dampingFraction: 0.74), value: player.score)
+                        .animation(isMotionOff ? nil : .spring(response: 0.22, dampingFraction: 0.72), value: player.score)
+
+                    // Articulated mini sprinting character driven by single hoisted TimelineView (zero score overlap!)
+                    if showRunner {
+                        let runnerX = min(barGeo.size.width - 16, targetW + 14)
+                        let isActivelyPlaying = (viewModel.phase == .playing)
+                        let pose: CharacterAnimPose = isActivelyPlaying
+                            ? (progressFrac >= 0.92 ? .celebrating : (player.score > 0 ? .running : .idle))
+                            : .idle
+                        Canvas { ctx, sz in
+                            if pose == .running && !isMotionOff {
+                                let puffPhase = (animTime * 4.5 + Double(laneIndex) * 0.7).truncatingRemainder(dividingBy: 1.0)
+                                CharacterSpriteRenderer.drawDustPuff(
+                                    context: &ctx,
+                                    center: CGPoint(x: sz.width * 0.22 - CGFloat(puffPhase * 6.0), y: sz.height - 5),
+                                    radius: CGFloat(3.2 + puffPhase * 2.6),
+                                    color: .white,
+                                    alpha: (1.0 - puffPhase) * 0.62
+                                )
+                            }
+                            CharacterSpriteRenderer.drawFullBody(
+                                context: &ctx,
+                                character: player.character,
+                                footPoint: CGPoint(x: sz.width * 0.56, y: sz.height - 3),
+                                scale: compact ? 0.34 : 0.41,
+                                facingRight: true,
+                                pose: pose,
+                                time: animTime + Double(laneIndex) * 0.45
+                            )
+                        }
+                        .frame(width: 34, height: barH + 2)
+                        .offset(x: runnerX - 17)
+                        .allowsHitTesting(false)
+                        .animation(isMotionOff ? nil : .spring(response: 0.22, dampingFraction: 0.72), value: player.score)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }

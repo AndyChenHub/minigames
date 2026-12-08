@@ -9,7 +9,7 @@ public enum CharacterPortraitCache {
         if let cached = images[character] {
             return cached
         }
-        let rendered = CharacterSpriteRenderer.renderPortrait(for: character, size: 128)
+        let rendered = CharacterSpriteRenderer.renderPortrait(for: character, size: 256)
         images[character] = rendered
         return rendered
     }

@@ -1434,45 +1434,72 @@ private struct WantedSpotlightBackdrop: View {
     var body: some View {
         ZStack {
             LinearGradient(
-                colors: [Color(hex: 0xE58E1A), Color(hex: 0x8F2D0B), Color(hex: 0x1A0B07)],
+                colors: [Color(hex: 0xF09B24), Color(hex: 0x992F0C), Color(hex: 0x160906)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
 
             Canvas { context, size in
                 let center = CGPoint(x: size.width * 0.50, y: size.height * 0.44)
+
+                // Soft descending theatrical overhead spotlight cone (no radial wedge starburst!)
+                var beam = Path()
+                beam.move(to: CGPoint(x: size.width * 0.36, y: 0))
+                beam.addLine(to: CGPoint(x: size.width * 0.64, y: 0))
+                beam.addLine(to: CGPoint(x: size.width * 0.84, y: size.height * 0.86))
+                beam.addLine(to: CGPoint(x: size.width * 0.16, y: size.height * 0.86))
+                beam.closeSubpath()
+                context.fill(
+                    beam,
+                    with: .linearGradient(
+                        Gradient(colors: [Color(hex: 0xFFE89E, alpha: 0.30), Color(hex: 0xF59E0B, alpha: 0.08), .clear]),
+                        startPoint: CGPoint(x: size.width * 0.50, y: 0),
+                        endPoint: CGPoint(x: size.width * 0.50, y: size.height * 0.86)
+                    )
+                )
+
                 let glow = GraphicsContext.Shading.radialGradient(
-                    Gradient(colors: [Color(hex: 0xFFE07D, alpha: 0.52), Color(hex: 0xF59E0B, alpha: 0.14), Color.clear]),
+                    Gradient(colors: [Color(hex: 0xFFE58F, alpha: 0.62), Color(hex: 0xF59E0B, alpha: 0.18), Color.clear]),
                     center: center,
                     startRadius: 8,
-                    endRadius: size.width * 0.48
+                    endRadius: size.width * 0.50
                 )
                 context.fill(Path(CGRect(origin: .zero, size: size)), with: glow)
+
+                // Subtle brass theatrical stage arch silhouette framing the upper lineup
+                let archRect = CGRect(x: size.width * 0.08, y: 12, width: size.width * 0.84, height: size.height * 1.15)
+                context.stroke(
+                    Path(ellipseIn: archRect),
+                    with: .color(Color(hex: 0xFFE4A0, alpha: 0.16)),
+                    lineWidth: 1.5
+                )
 
                 // Soft target reticle rings framing the live center portrait
                 let innerR: CGFloat = 42
                 let outerR: CGFloat = 68
                 context.stroke(
                     Path(ellipseIn: CGRect(x: center.x - innerR, y: center.y - innerR, width: innerR * 2, height: innerR * 2)),
-                    with: .color(Color.white.opacity(0.28)),
-                    style: StrokeStyle(lineWidth: 1.5, dash: [5, 5])
+                    with: .color(Color.white.opacity(0.34)),
+                    style: StrokeStyle(lineWidth: 1.6, dash: [5, 5])
                 )
                 context.stroke(
                     Path(ellipseIn: CGRect(x: center.x - outerR, y: center.y - outerR, width: outerR * 2, height: outerR * 2)),
-                    with: .color(Color.white.opacity(0.12)),
-                    lineWidth: 1
+                    with: .color(Color.white.opacity(0.14)),
+                    lineWidth: 1.0
                 )
 
-                // Soft warm lens bokeh dots
+                // Layered warm photographic depth-of-field bokeh orbs
                 let dots: [(x: CGFloat, y: CGFloat, r: CGFloat, a: Double)] = [
-                    (0.14, 0.24, 18, 0.12),
-                    (0.84, 0.28, 24, 0.10),
-                    (0.22, 0.62, 11, 0.11),
-                    (0.76, 0.58, 13, 0.10)
+                    (0.11, 0.22, 22, 0.14),
+                    (0.88, 0.26, 28, 0.12),
+                    (0.22, 0.60, 12, 0.15),
+                    (0.76, 0.56, 15, 0.12),
+                    (0.34, 0.16, 9, 0.18),
+                    (0.67, 0.20, 7, 0.20)
                 ]
                 for d in dots {
                     let rect = CGRect(x: size.width * d.x - d.r, y: size.height * d.y - d.r, width: d.r * 2, height: d.r * 2)
-                    context.fill(Path(ellipseIn: rect), with: .color(Color.white.opacity(d.a)))
+                    context.fill(Path(ellipseIn: rect), with: .color(Color(hex: 0xFFF3C4, alpha: d.a)))
                 }
             }
 
@@ -1485,60 +1512,105 @@ private struct TimberSpotlightBackdrop: View {
     var body: some View {
         ZStack {
             LinearGradient(
-                colors: [Color(hex: 0x166345), Color(hex: 0x0B2F22), Color(hex: 0x091310)],
+                colors: [Color(hex: 0x1A7250), Color(hex: 0x0B3224), Color(hex: 0x08120E)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
 
             Canvas { context, size in
                 let moonGlow = GraphicsContext.Shading.radialGradient(
-                    Gradient(colors: [Color(hex: 0x86EFAC, alpha: 0.24), Color.clear]),
-                    center: CGPoint(x: size.width * 0.26, y: size.height * 0.26),
+                    Gradient(colors: [Color(hex: 0xA7F3D0, alpha: 0.30), Color(hex: 0x34D399, alpha: 0.08), Color.clear]),
+                    center: CGPoint(x: size.width * 0.22, y: size.height * 0.24),
                     startRadius: 6,
-                    endRadius: 150
+                    endRadius: 170
                 )
                 context.fill(Path(CGRect(origin: .zero, size: size)), with: moonGlow)
 
+                // Soft crescent moon accent in upper-left sky
+                let mx = size.width * 0.14, my = size.height * 0.24
+                context.fill(Path(ellipseIn: CGRect(x: mx - 13, y: my - 13, width: 26, height: 26)), with: .color(Color(hex: 0xECFDF5, alpha: 0.36)))
+
+                // Distant misty mountain ridge
+                var farHill = Path()
+                farHill.move(to: CGPoint(x: 0, y: size.height))
+                farHill.addLine(to: CGPoint(x: 0, y: size.height * 0.56))
+                farHill.addQuadCurve(to: CGPoint(x: size.width * 0.44, y: size.height * 0.42), control: CGPoint(x: size.width * 0.22, y: size.height * 0.28))
+                farHill.addQuadCurve(to: CGPoint(x: size.width, y: size.height * 0.44), control: CGPoint(x: size.width * 0.72, y: size.height * 0.54))
+                farHill.addLine(to: CGPoint(x: size.width, y: size.height))
+                farHill.closeSubpath()
+                context.fill(farHill, with: .color(Color(hex: 0x08261B, alpha: 0.48)))
+
+                // Near rolling forest hill
                 var hill = Path()
                 hill.move(to: CGPoint(x: 0, y: size.height))
-                hill.addLine(to: CGPoint(x: 0, y: size.height * 0.64))
-                hill.addQuadCurve(
-                    to: CGPoint(x: size.width * 0.55, y: size.height * 0.56),
-                    control: CGPoint(x: size.width * 0.28, y: size.height * 0.40)
-                )
-                hill.addQuadCurve(
-                    to: CGPoint(x: size.width, y: size.height * 0.48),
-                    control: CGPoint(x: size.width * 0.78, y: size.height * 0.34)
-                )
+                hill.addLine(to: CGPoint(x: 0, y: size.height * 0.66))
+                hill.addQuadCurve(to: CGPoint(x: size.width * 0.55, y: size.height * 0.58), control: CGPoint(x: size.width * 0.28, y: size.height * 0.42))
+                hill.addQuadCurve(to: CGPoint(x: size.width, y: size.height * 0.50), control: CGPoint(x: size.width * 0.78, y: size.height * 0.36))
                 hill.addLine(to: CGPoint(x: size.width, y: size.height))
                 hill.closeSubpath()
-                context.fill(hill, with: .color(Color(hex: 0x061C14, alpha: 0.56)))
+                context.fill(hill, with: .color(Color(hex: 0x051811, alpha: 0.66)))
 
-                let trunkW: CGFloat = 38
+                // Background pine silhouettes for depth
+                for (xf, ph) in [(0.34, 48.0), (0.42, 36.0), (0.91, 56.0)] as [(CGFloat, CGFloat)] {
+                    let px = size.width * xf
+                    let py = size.height * 0.74
+                    var p = Path()
+                    p.move(to: CGPoint(x: px, y: py - ph))
+                    p.addLine(to: CGPoint(x: px + ph * 0.34, y: py))
+                    p.addLine(to: CGPoint(x: px - ph * 0.34, y: py))
+                    p.closeSubpath()
+                    context.fill(p, with: .color(Color(hex: 0x051912, alpha: 0.75)))
+                }
+
+                // Heroic cylindrical cedar trunk with bark groove & carved chop notch!
+                let trunkW: CGFloat = 42
                 let trunkX = size.width * 0.73 - trunkW * 0.5
-                context.fill(Path(CGRect(x: trunkX, y: -4, width: trunkW, height: size.height + 8)), with: .color(Color(hex: 0x7A4929)))
-                context.fill(Path(CGRect(x: trunkX + trunkW * 0.58, y: -4, width: trunkW * 0.42, height: size.height + 8)), with: .color(Color(hex: 0x563118)))
+                let trunkRect = CGRect(x: trunkX, y: -4, width: trunkW, height: size.height + 8)
+                context.fill(
+                    Path(trunkRect),
+                    with: .linearGradient(
+                        Gradient(colors: [Color(hex: 0x523018), Color(hex: 0x8F5932), Color(hex: 0x4A2913)]),
+                        startPoint: CGPoint(x: trunkRect.minX, y: 0),
+                        endPoint: CGPoint(x: trunkRect.maxX, y: 0)
+                    )
+                )
+                context.fill(Path(roundedRect: CGRect(x: trunkX + 11, y: 18, width: 4, height: 52), cornerRadius: 2), with: .color(Color.black.opacity(0.20)))
+                // Fresh pale carved notch wedge on left side of trunk
+                var notch = Path()
+                notch.move(to: CGPoint(x: trunkX - 1, y: size.height * 0.48))
+                notch.addLine(to: CGPoint(x: trunkX + 16, y: size.height * 0.55))
+                notch.addLine(to: CGPoint(x: trunkX - 1, y: size.height * 0.62))
+                notch.closeSubpath()
+                context.fill(notch, with: .color(Color(hex: 0xF5D48E)))
 
-                let leftBranch = CGRect(x: trunkX - 48, y: size.height * 0.24, width: 50, height: 12)
+                // Layered multi-lobe evergreen branches with glossy tops
+                let leftBranch = CGRect(x: trunkX - 50, y: size.height * 0.24, width: 52, height: 12)
                 context.fill(Path(roundedRect: leftBranch, cornerRadius: 6), with: .color(Color(hex: 0x6B3E20)))
-                context.fill(Path(ellipseIn: CGRect(x: trunkX - 66, y: size.height * 0.14, width: 48, height: 24)), with: .color(Color(hex: 0x2ED47A)))
+                context.fill(Path(ellipseIn: CGRect(x: trunkX - 70, y: size.height * 0.15, width: 38, height: 22)), with: .color(Color(hex: 0x1FA65B)))
+                context.fill(Path(ellipseIn: CGRect(x: trunkX - 56, y: size.height * 0.11, width: 44, height: 25)), with: .color(Color(hex: 0x34E082)))
 
-                let rightBranch = CGRect(x: trunkX + trunkW - 2, y: size.height * 0.50, width: 46, height: 12)
+                let rightBranch = CGRect(x: trunkX + trunkW - 2, y: size.height * 0.48, width: 48, height: 12)
                 context.fill(Path(roundedRect: rightBranch, cornerRadius: 6), with: .color(Color(hex: 0x563118)))
-                context.fill(Path(ellipseIn: CGRect(x: trunkX + trunkW + 14, y: size.height * 0.40, width: 46, height: 23)), with: .color(Color(hex: 0x22B264)))
+                context.fill(Path(ellipseIn: CGRect(x: trunkX + trunkW + 10, y: size.height * 0.39, width: 46, height: 24)), with: .color(Color(hex: 0x22B264)))
+                context.fill(Path(ellipseIn: CGRect(x: trunkX + trunkW + 18, y: size.height * 0.35, width: 32, height: 18)), with: .color(Color(hex: 0x4CE892, alpha: 0.85)))
 
+                // Glowing golden wood chips & pine firefly motes
                 let chips: [(x: CGFloat, y: CGFloat, s: CGFloat)] = [
-                    (trunkX - 20, size.height * 0.56, 10),
-                    (trunkX - 42, size.height * 0.48, 8),
-                    (trunkX - 30, size.height * 0.65, 7)
+                    (trunkX - 18, size.height * 0.52, 11),
+                    (trunkX - 42, size.height * 0.44, 9),
+                    (trunkX - 30, size.height * 0.63, 8),
+                    (trunkX - 56, size.height * 0.56, 6.5)
                 ]
                 for c in chips {
                     var tri = Path()
                     tri.move(to: CGPoint(x: c.x, y: c.y))
-                    tri.addLine(to: CGPoint(x: c.x - c.s, y: c.y + c.s * 0.45))
+                    tri.addLine(to: CGPoint(x: c.x - c.s, y: c.y + c.s * 0.42))
                     tri.addLine(to: CGPoint(x: c.x - c.s * 0.15, y: c.y + c.s))
                     tri.closeSubpath()
-                    context.fill(tri, with: .color(Color(hex: 0xF5CB7D, alpha: 0.85)))
+                    context.fill(tri, with: .color(Color(hex: 0xFCE096, alpha: 0.92)))
+                }
+                for (fx, fy, fr) in [(0.26, 0.42, 4.0), (0.48, 0.28, 3.2), (0.58, 0.58, 3.8)] as [(CGFloat, CGFloat, CGFloat)] {
+                    context.fill(Path(ellipseIn: CGRect(x: size.width * fx - fr, y: size.height * fy - fr, width: fr * 2, height: fr * 2)), with: .color(Color(hex: 0xFEF08A, alpha: 0.45)))
                 }
             }
 
@@ -1551,31 +1623,49 @@ private struct MathleticsSpotlightBackdrop: View {
     var body: some View {
         ZStack {
             LinearGradient(
-                colors: [Color(hex: 0x1A6ED1), Color(hex: 0x0B2E66), Color(hex: 0x09111D)],
+                colors: [Color(hex: 0x1D7AE2), Color(hex: 0x0B2E68), Color(hex: 0x08101C)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
 
             Canvas { context, size in
-                for i in 0..<4 {
-                    let y = size.height * CGFloat(0.18 + Double(i) * 0.20)
+                let glow = GraphicsContext.Shading.radialGradient(
+                    Gradient(colors: [Color(hex: 0x7FD4FF, alpha: 0.36), Color(hex: 0x38BDF8, alpha: 0.10), Color.clear]),
+                    center: CGPoint(x: size.width * 0.74, y: size.height * 0.36),
+                    startRadius: 8,
+                    endRadius: 165
+                )
+                context.fill(Path(CGRect(origin: .zero, size: size)), with: glow)
+
+                // Sweeping curved sprint stadium lanes curving dynamically upward-right
+                for i in 0..<5 {
+                    let y0 = size.height * CGFloat(0.24 + Double(i) * 0.16)
+                    let y1 = size.height * CGFloat(-0.04 + Double(i) * 0.13)
                     var lane = Path()
-                    lane.move(to: CGPoint(x: 0, y: y + 14))
-                    lane.addLine(to: CGPoint(x: size.width, y: y - 18))
+                    lane.move(to: CGPoint(x: -10, y: y0))
+                    lane.addQuadCurve(
+                        to: CGPoint(x: size.width + 10, y: y1),
+                        control: CGPoint(x: size.width * 0.52, y: (y0 + y1) * 0.5 + 14)
+                    )
                     context.stroke(
                         lane,
-                        with: .color(Color.white.opacity(i % 2 == 0 ? 0.14 : 0.07)),
-                        style: StrokeStyle(lineWidth: 1.5, dash: i % 2 == 0 ? [] : [8, 8])
+                        with: .color((i == 2 ? Color(hex: 0x7FD4FF) : Color.white).opacity(i % 2 == 0 ? 0.22 : 0.10)),
+                        style: StrokeStyle(lineWidth: i == 2 ? 2.2 : 1.4, dash: i % 2 == 0 ? [] : [9, 8])
                     )
                 }
 
-                let glow = GraphicsContext.Shading.radialGradient(
-                    Gradient(colors: [Color(hex: 0x7FD4FF, alpha: 0.28), Color.clear]),
-                    center: CGPoint(x: size.width * 0.72, y: size.height * 0.38),
-                    startRadius: 6,
-                    endRadius: 140
+                // Translucent glowing speed checkpoint ring on the right
+                let ringC = CGPoint(x: size.width * 0.74, y: size.height * 0.42)
+                context.stroke(
+                    Path(ellipseIn: CGRect(x: ringC.x - 54, y: ringC.y - 54, width: 108, height: 108)),
+                    with: .color(Color(hex: 0xBAE6FD, alpha: 0.18)),
+                    lineWidth: 2.0
                 )
-                context.fill(Path(CGRect(origin: .zero, size: size)), with: glow)
+                context.stroke(
+                    Path(ellipseIn: CGRect(x: ringC.x - 36, y: ringC.y - 36, width: 72, height: 72)),
+                    with: .color(Color.white.opacity(0.12)),
+                    lineWidth: 1.0
+                )
             }
 
             VStack {
