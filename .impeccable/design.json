@@ -263,7 +263,7 @@
       },
       {
         "name": "The Scrim Before Chrome Rule",
-        "body": "When floating pure-white glyphs or captions over bright character washes, darken the underlying atmosphere with a smooth multi-stop vertical or trailing-edge scrim (56%–58% edge stop fading to clear) rather than wrapping every control in an opaque box. Every foreground label over a wash must clear WCAG AA (4.5:1).",
+        "body": "When floating pure-white glyphs or captions over bright character washes, darken the underlying atmosphere with a smooth multi-stop vertical or trailing-edge scrim (56%–64% edge stop fading to clear) rather than wrapping every control in an opaque box. Every foreground label over a wash must clear WCAG AA (4.5:1).",
         "section": "colors"
       },
       {

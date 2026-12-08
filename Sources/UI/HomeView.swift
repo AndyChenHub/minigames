@@ -194,8 +194,8 @@ public struct HomeView: View {
                 LinearGradient(
                     stops: [
                         .init(color: Color.clear, location: 0.56),
-                        .init(color: Color.black.opacity(0.32), location: 0.76),
-                        .init(color: Color.black.opacity(0.58), location: 1.0)
+                        .init(color: Color.black.opacity(0.44), location: 0.76),
+                        .init(color: Color.black.opacity(0.64), location: 1.0)
                     ],
                     startPoint: .leading,
                     endPoint: .trailing
@@ -784,7 +784,7 @@ public struct HomeView: View {
             subtitle: best > 0 ? "Best \(best) chops" : "Chop opposite every branch",
             subtitleColor: best > 0 ? ArcadeTheme.mint : Color(hex: 0xC9DDD2),
             buttonId: "home.timberSoloButton",
-            accessibilityLabel: "Play Timber solo",
+            accessibilityLabel: "Play Timber solo\(best > 0 ? ", best \(best) chops" : "")",
             onPlay: { appState.launchSoloTimber() },
             backdrop: { TimberSpotlightBackdrop() }
         )
@@ -798,7 +798,7 @@ public struct HomeView: View {
             subtitle: best > 0 ? "Best \(best) solved" : "Rapid mental arithmetic race",
             subtitleColor: best > 0 ? ArcadeTheme.sky : Color(hex: 0xCAD8EC),
             buttonId: "home.mathleticsSoloButton",
-            accessibilityLabel: "Play Mathletics solo",
+            accessibilityLabel: "Play Mathletics solo\(best > 0 ? ", best \(best) solved" : "")",
             onPlay: { appState.launchSoloMathletics() },
             backdrop: { MathleticsSpotlightBackdrop() }
         )

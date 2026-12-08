@@ -203,7 +203,7 @@ The palette balances deep theater obsidian neutrals against a sunlit amber-to-em
 ### Named Rules
 **The Pure-White Primary Rule.** Reserve solid `Stage White` (`#F5F6F8`) strictly for the single dominant action in a group (`Create a room`, active character chip, poster `Play` pill, primary sheet action). Supporting actions stay hairline-bordered over dark translucent ground so hierarchy reads at arm's length across a dim room.
 
-**The Scrim Before Chrome Rule.** When floating pure-white glyphs or captions over bright character washes, darken the underlying atmosphere with a smooth multi-stop vertical or trailing-edge scrim (`56%–58%` edge stop fading to clear) rather than wrapping every control in an opaque box. Every foreground label over a wash must clear WCAG AA (`4.5:1`).
+**The Scrim Before Chrome Rule.** When floating pure-white glyphs or captions over bright character washes, darken the underlying atmosphere with a smooth multi-stop vertical or trailing-edge scrim (`56%–64%` edge stop fading to clear) rather than wrapping every control in an opaque box. Every foreground label over a wash must clear WCAG AA (`4.5:1`).
 
 **The Archival Paper Split Rule.** Reserve `Paper Archival` (`#F3EDE0`) and `Stamp Vermilion` (`#BE2626`) exclusively for the DS `Brain Age` collection and countdown/result backdrops matching those drills. Keep Arcade Classics and Brain Gym grounded in dark obsidian surfaces so the three collections separate visually at scroll speed.
 
@@ -289,7 +289,7 @@ Three tiered card families stacked below the fold without nested cards.
 - **Inline Hairline Row (`Custom faces`):** `58pt` minimum height, `15pt` radius, `Ink Surface` fill, `1pt` `white @ 12%` stroke, overlapping `-10pt` circular face stack, two-line caption, and trailing `Sand Parchment` `Add`/`Edit` chevron.
 
 ### Floating Right Action Rail (Signature Component)
-Unboxed vertical column of 4 pure-white monoline SF Symbols (`58pt` rail width, `56×52pt` standard / `56×46pt` compact hit target per action, `14pt` / `6pt` spacing) pinned to the right edge over a smooth trailing dark scrim (`58%` edge stop):
+Unboxed vertical column of 4 pure-white monoline SF Symbols (`58pt` rail width, `56×52pt` standard / `56×46pt` compact hit target per action, `14pt` / `6pt` spacing) pinned to the right edge over a smooth trailing dark scrim (`64%` edge stop, `44%` mid stop):
 1. `speaker.wave.2` / `speaker.slash` (`Sound` / `Muted`, `home.soundButton`)
 2. `face.smiling` (`N faces`, `home.railFacesButton`)
 3. `arrow.down.circle` / `.fill` (`v1.0.x`, gold tint + `Accent Coral` dot when update ready, `home.updateButton`)
