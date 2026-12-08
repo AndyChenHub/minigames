@@ -6,7 +6,7 @@ public enum LobbyEntryMode: Equatable, Sendable {
 }
 
 /// Root application state connecting FaceStore, P2PMultiplayerSession, GitHubUpdater,
-/// and all registered minigame ViewModels (Wanted!, Timber!, Hot Rope Jump, Snowball Summit, Booksquirm).
+/// and all registered minigame ViewModels (Wanted!, Timber!, Mathletics, and 12 Brain Training games).
 @MainActor
 public final class AppState: ObservableObject {
     public let faceStore: FaceStore
@@ -14,10 +14,8 @@ public final class AppState: ObservableObject {
     public let updater: GitHubUpdater
     public let wantedViewModel: WantedViewModel
     public let timberViewModel: TimberViewModel
-    public let hotRopeJumpViewModel: HotRopeJumpViewModel
-    public let snowballSummitViewModel: SnowballSummitViewModel
-    public let booksquirmViewModel: BooksquirmViewModel
     public let mathleticsViewModel: MathleticsViewModel
+    public let brainSession: BrainSessionViewModel
 
     @Published public var isShowingLobby: Bool = false
     @Published public var lobbyEntryMode: LobbyEntryMode = .createRoom
@@ -30,20 +28,16 @@ public final class AppState: ObservableObject {
         let githubUpdater = GitHubUpdater()
         let wantedVM = WantedViewModel(faceStore: store, p2pSession: session)
         let timberVM = TimberViewModel(p2pSession: session)
-        let hotRopeVM = HotRopeJumpViewModel(p2pSession: session)
-        let snowballVM = SnowballSummitViewModel(p2pSession: session)
-        let booksquirmVM = BooksquirmViewModel(p2pSession: session)
         let mathleticsVM = MathleticsViewModel(p2pSession: session)
+        let brainVM = BrainSessionViewModel(p2pSession: session)
 
         self.faceStore = store
         self.p2pSession = session
         self.updater = githubUpdater
         self.wantedViewModel = wantedVM
         self.timberViewModel = timberVM
-        self.hotRopeJumpViewModel = hotRopeVM
-        self.snowballSummitViewModel = snowballVM
-        self.booksquirmViewModel = booksquirmVM
         self.mathleticsViewModel = mathleticsVM
+        self.brainSession = brainVM
 
         // Automatically transition joined peers straight into Wanted! when Host starts
         session.onMatchStarted = { [weak self] epoch, config, deck, standings in
@@ -71,26 +65,16 @@ public final class AppState: ObservableObject {
             self.presentGameSafely(.mathletics)
         }
 
-        // Automatically transition joined peers straight into Mario Party survival games when Host starts
-        session.onPartyMatchStarted = { [weak self] payload in
-            guard let self else { return }
-            switch payload.gameId {
-            case .hotRopeJump:
-                self.hotRopeJumpViewModel.attachAsMultiplayerClient(payload)
-                self.presentGameSafely(.hotRopeJump)
-            case .snowballSummit:
-                self.snowballSummitViewModel.attachAsMultiplayerClient(payload)
-                self.presentGameSafely(.snowballSummit)
-            case .booksquirm:
-                self.booksquirmViewModel.attachAsMultiplayerClient(payload)
-                self.presentGameSafely(.booksquirm)
-            case .wanted, .timber, .mathletics:
-                break
-            }
+        // Automatically transition joined peers straight into Lumosity / DS Brain Age races when Host starts
+        session.onBrainMatchStarted = { [weak self] payload in
+            guard let self, payload.gameId.isBrainTraining else { return }
+            self.brainSession.attachAsMultiplayerClient(payload)
+            self.presentGameSafely(payload.gameId)
         }
 
         session.onReturnToLobby = { [weak self] _ in
             guard let self else { return }
+            self.brainSession.cancelActiveMatch()
             self.activeGame = nil
             self.reopenLobbyIfStillConnected()
         }
@@ -142,28 +126,17 @@ public final class AppState: ObservableObject {
         presentGameSafely(.timber)
     }
 
-    public func launchSoloHotRopeJump() {
-        p2pSession.disconnect()
-        hotRopeJumpViewModel.startSolo()
-        presentGameSafely(.hotRopeJump)
-    }
-
-    public func launchSoloSnowballSummit() {
-        p2pSession.disconnect()
-        snowballSummitViewModel.startSolo()
-        presentGameSafely(.snowballSummit)
-    }
-
-    public func launchSoloBooksquirm() {
-        p2pSession.disconnect()
-        booksquirmViewModel.startSolo()
-        presentGameSafely(.booksquirm)
-    }
-
     public func launchSoloMathletics() {
         p2pSession.disconnect()
         mathleticsViewModel.startSolo()
         presentGameSafely(.mathletics)
+    }
+
+    public func launchSoloBrainGame(_ gameId: MinigameID, config: BrainMatchConfig = .standard) {
+        guard gameId.isBrainTraining else { return }
+        p2pSession.disconnect()
+        brainSession.startSolo(gameId: gameId, config: config)
+        presentGameSafely(gameId)
     }
 
     public func launchHostMultiplayerGame() {
@@ -174,18 +147,14 @@ public final class AppState: ObservableObject {
         case .timber:
             timberViewModel.startMultiplayerAsHost()
             presentGameSafely(.timber)
-        case .hotRopeJump:
-            hotRopeJumpViewModel.startMultiplayerAsHost()
-            presentGameSafely(.hotRopeJump)
-        case .snowballSummit:
-            snowballSummitViewModel.startMultiplayerAsHost()
-            presentGameSafely(.snowballSummit)
-        case .booksquirm:
-            booksquirmViewModel.startMultiplayerAsHost()
-            presentGameSafely(.booksquirm)
         case .mathletics:
             mathleticsViewModel.startMultiplayerAsHost()
             presentGameSafely(.mathletics)
+        case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow,
+             .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
+            let selected = p2pSession.selectedGame
+            brainSession.startMultiplayerAsHost(gameId: selected)
+            presentGameSafely(selected)
         }
     }
 

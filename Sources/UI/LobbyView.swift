@@ -504,15 +504,47 @@ public struct LobbyView: View {
                         .padding(10)
                         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-                    case .hotRopeJump, .snowballSummit, .booksquirm:
+                    case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow,
+                         .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
                         let def = MinigameCatalog.definition(for: p2p.selectedGame)
+                        HStack {
+                            Text("Difficulty")
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Spacer(minLength: 8)
+                            Picker("Difficulty", selection: $p2p.brainConfig.difficulty) {
+                                Text("Normal").tag(1)
+                                Text("Hard").tag(2)
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 156)
+                        }
+
+                        HStack {
+                            Text("Time Limit")
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Spacer(minLength: 8)
+                            Picker("Time Limit", selection: $p2p.brainConfig.durationSeconds) {
+                                Text("45s").tag(45.0)
+                                Text("60s").tag(60.0)
+                                Text("90s").tag(90.0)
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 156)
+                        }
+
                         HStack(spacing: 10) {
                             Image(systemName: def.systemImage)
                                 .font(.system(size: 18, weight: .bold))
-                                .foregroundStyle(ArcadeTheme.gold)
-                            Text("\(def.summary) Empty seats fill with Mario Party AI rivals.")
+                                .foregroundStyle(Color(hex: def.primaryHex))
+                            Text("\(def.category.displayTitle) • \(def.summary)")
                                 .font(.system(size: 12, weight: .medium, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.75))
+                                .foregroundStyle(.white.opacity(0.78))
                         }
                         .padding(10)
                         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -565,14 +597,13 @@ public struct LobbyView: View {
             return "\(p2p.matchConfig.totalRounds) escalating rounds starting at Lv.\(p2p.matchConfig.startingLevel)"
         case .timber:
             return "First to \(p2p.timberConfig.targetChops) chops • \(Int(p2p.timberConfig.durationSeconds))s cap"
-        case .hotRopeJump:
-            return "Fireball jump-rope survival • Last jumper standing wins"
-        case .snowballSummit:
-            return "Ride snowy bumper balls & keep bumping rivals off the icy cliff"
-        case .booksquirm:
-            return "Sprint into the cut-out holes before the falling page slams"
         case .mathletics:
             return "60s live mental math sprint • Level \(p2p.mathleticsConfig.level) • Only joined players"
+        case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow,
+             .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
+            let def = MinigameCatalog.definition(for: game)
+            let diff = p2p.brainConfig.difficulty >= 2 ? "Hard" : "Normal"
+            return "\(Int(p2p.brainConfig.durationSeconds))s \(diff) • \(def.subtitle) • Same seed for all players"
         }
     }
 }

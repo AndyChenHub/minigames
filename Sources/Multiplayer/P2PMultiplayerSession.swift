@@ -61,6 +61,13 @@ public final class P2PMultiplayerSession: ObservableObject {
             }
         }
     }
+    @Published public var brainConfig: BrainMatchConfig = .standard {
+        didSet {
+            if role == .host && phase == .inLobby {
+                broadcastLobbySnapshot()
+            }
+        }
+    }
     @Published public private(set) var clockSyncState: ClockSyncState = .unsynced
     @Published public private(set) var statusBanner: String?
     @Published public private(set) var errorMessage: String?
@@ -103,17 +110,10 @@ public final class P2PMultiplayerSession: ObservableObject {
     public var onMathleticsProgressReceived: ((MathleticsProgressPayload, String) -> Void)?
     public var onMathleticsStandingsSync: ((UInt64, [MathleticsPlayerProgress]) -> Void)?
     public var onMathleticsMatchFinished: ((UInt64, [MathleticsPlayerProgress]) -> Void)?
-    public var onPartyMatchStarted: ((PartyMatchStartPayload) -> Void)?
-    public var onPartyTelemetryReceived: ((PartyPlayerTelemetry, String) -> Void)?
-    public var onSnowballInputReceived: ((SnowballInputPayload, String) -> Void)?
-    public var onSnowballWorldSnapshot: ((SnowballWorldSnapshot) -> Void)?
-    public var onBooksquirmInputReceived: ((BooksquirmInputPayload, String) -> Void)?
-    public var onBooksquirmWorldSnapshot: ((BooksquirmWorldSnapshot) -> Void)?
-    public var onHotRopeJumpActionReceived: ((HotRopeJumpActionPayload, String) -> Void)?
-    public var onHotRopeWorldSnapshot: ((HotRopeWorldSnapshot) -> Void)?
-    public var onPartyPlayerEliminated: ((UInt64, String, Int, Int) -> Void)?
-    public var onPartyStandingsSync: ((UInt64, [PartyPlayerStanding]) -> Void)?
-    public var onPartyMatchFinished: ((UInt64, [PartyPlayerStanding]) -> Void)?
+    public var onBrainMatchStarted: ((BrainMatchStartPayload) -> Void)?
+    public var onBrainProgressReceived: ((BrainProgressPayload, String) -> Void)?
+    public var onBrainStandingsSync: ((UInt64, MinigameID, [BrainPlayerProgress]) -> Void)?
+    public var onBrainMatchFinished: ((UInt64, MinigameID, [BrainPlayerProgress]) -> Void)?
     public var onReturnToLobby: ((UInt64) -> Void)?
     public var onPlayerDisconnectedDuringMatch: ((String) -> Void)?
     public var onHostDisconnected: (() -> Void)?
@@ -445,6 +445,7 @@ public final class P2PMultiplayerSession: ObservableObject {
             config: matchConfig,
             timberConfig: timberConfig,
             mathleticsConfig: mathleticsConfig,
+            brainConfig: brainConfig,
             players: players,
             deckManifest: deck,
             syncedPlayerIds: Array(syncedPlayerIds)
@@ -557,13 +558,14 @@ public final class P2PMultiplayerSession: ObservableObject {
             startAdvertising()
             broadcastLobbySnapshot()
 
-        case .lobbySnapshot(let code, let game, let config, let tConfig, let mConfig, let roster, let deckManifest, let syncedIds):
+        case .lobbySnapshot(let code, let game, let config, let tConfig, let mConfig, let bConfig, let roster, let deckManifest, let syncedIds):
             guard role == .client else { return }
             self.roomCode = code
             self.selectedGame = game
             self.matchConfig = config
             self.timberConfig = tConfig
             self.mathleticsConfig = mConfig
+            self.brainConfig = bConfig
             self.players = roster
             self.syncedPlayerIds = Set(syncedIds)
             handleClientDeckManifest(deckManifest)
@@ -669,50 +671,20 @@ public final class P2PMultiplayerSession: ObservableObject {
         case .mathleticsMatchFinished(let epoch, let finalStandings):
             onMathleticsMatchFinished?(epoch, finalStandings)
 
-        case .partyMatchStarted(let payload):
+        case .brainMatchStarted(let payload):
             phase = .inMatch
-            onPartyMatchStarted?(payload)
+            onBrainMatchStarted?(payload)
 
-        case .partyTelemetry(let telemetry):
-            let senderId = resolvedSenderId(fallback: telemetry.playerId)
-            onPartyTelemetryReceived?(telemetry, senderId)
-
-        case .snowballInput(let payload):
+        case .brainProgress(let update):
             guard role == .host else { return }
-            let senderId = resolvedSenderId(fallback: payload.playerId)
-            onSnowballInputReceived?(payload, senderId)
+            let senderId = resolvedSenderId(fallback: update.playerId)
+            onBrainProgressReceived?(update, senderId)
 
-        case .snowballWorldSnapshot(let snapshot):
-            guard role == .client else { return }
-            onSnowballWorldSnapshot?(snapshot)
+        case .brainStandingsSync(let epoch, let gameId, let standings):
+            onBrainStandingsSync?(epoch, gameId, standings)
 
-        case .booksquirmInput(let payload):
-            guard role == .host else { return }
-            let senderId = resolvedSenderId(fallback: payload.playerId)
-            onBooksquirmInputReceived?(payload, senderId)
-
-        case .booksquirmWorldSnapshot(let snapshot):
-            guard role == .client else { return }
-            onBooksquirmWorldSnapshot?(snapshot)
-
-        case .hotRopeJumpAction(let payload):
-            guard role == .host else { return }
-            let senderId = resolvedSenderId(fallback: payload.playerId)
-            onHotRopeJumpActionReceived?(payload, senderId)
-
-        case .hotRopeWorldSnapshot(let snapshot):
-            guard role == .client else { return }
-            onHotRopeWorldSnapshot?(snapshot)
-
-        case .partyPlayerEliminated(let epoch, let playerId, let survivedMs, let score):
-            let senderId = (role == .host) ? resolvedSenderId(fallback: playerId) : playerId
-            onPartyPlayerEliminated?(epoch, senderId, survivedMs, score)
-
-        case .partyStandingsSync(let epoch, let standings):
-            onPartyStandingsSync?(epoch, standings)
-
-        case .partyMatchFinished(let epoch, let finalStandings):
-            onPartyMatchFinished?(epoch, finalStandings)
+        case .brainMatchFinished(let epoch, let gameId, let finalStandings):
+            onBrainMatchFinished?(epoch, gameId, finalStandings)
 
         case .returnToLobby(let epoch):
             phase = .inLobby

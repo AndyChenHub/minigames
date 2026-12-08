@@ -160,16 +160,13 @@ def build_source_json(
                 "name": APP_NAME,
                 "bundleIdentifier": BUNDLE_ID,
                 "developerName": DEVELOPER_NAME,
-                "subtitle": "5 Party Minigames • Mario, Luigi, Peach & Yoshi",
+                "subtitle": "15 Party & Brain Training Minigames",
                 "localizedDescription": (
-                    "Local zero-latency multiplayer party minigames built natively for iOS with Mario, Luigi, Peach & Yoshi!\n\n"
-                    "• WANTED! — Classic DS-inspired find-the-face arcade with cluttered stationary piles, "
-                    "calm moving lanes, Blackout spotlights, and Apple Vision custom face cropping.\n"
-                    "• TIMBER! — Endless tree-chopping blitz: tap the safe side opposite each branch or take a 0.5s bonk penalty!\n"
-                    "• HOT ROPE JUMP — Leap over the blazing fireball jump rope with fake-out slowdowns & sudden speedups!\n"
-                    "• SNOWBALL SUMMIT — Pack giant snowballs and blast rivals off the shrinking snowy mountain peak!\n"
-                    "• BOOKSQUIRM — Sprint into glowing shaped cut-outs before the giant storybook page slams flat!\n"
-                    "• Direct P2P Wi-Fi / Bluetooth Multiplayer — Synchronized monotonic clocks & atomic race-free scoring."
+                    "Local zero-latency multiplayer party & brain-training minigames built natively for iOS with Mario, Luigi, Peach & Yoshi!\n\n"
+                    "• ARCADE CLASSICS — WANTED! (custom face cropping), TIMBER! (endless tree chop), and MATHLETICS (60s live math race).\n"
+                    "• LUMOSITY BRAIN GYM — Speed Match, Memory Matrix, Lost in Migration, Color Match, Chalkboard Challenge, and Ebb & Flow.\n"
+                    "• DS BRAIN AGE CLASSICS — Low to High, Head Count, Triangle Math, Connect Maze, Number Cruncher, and Time Lapse with 20–80 Brain Age stamps!\n"
+                    "• Direct P2P Wi-Fi / Bluetooth Multiplayer — Synchronized monotonic clocks, shared deterministic seeds & race-free scoring."
                 ),
                 "iconURL": versioned_icon_url,
                 "tintColor": TINT_COLOR,

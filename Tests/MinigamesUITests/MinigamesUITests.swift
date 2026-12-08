@@ -2,7 +2,7 @@ import XCTest
 
 /// Real iOS Simulator end-to-end UI & non-overlap layout verification suite.
 /// Boots Minigames.app on iPhone Simulator, verifies clear Create a Room / Join a Room / Play Solo separation,
-/// walks through every screen and all 5 minigames, tests Mario/Luigi/Peach/Yoshi selection,
+/// walks through every screen and verifies Arcade, Lumosity Brain Gym & DS Brain Age games, tests Mario/Luigi/Peach/Yoshi selection,
 /// mathematically verifies zero overlapping frames & zero off-screen clipping, and attaches screenshots.
 final class MinigamesUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -81,7 +81,7 @@ final class MinigamesUITests: XCTestCase {
         updaterDoneBtn.tap()
         XCTAssertTrue(createRoomBtn.waitForExistence(timeout: 6))
 
-        // 3. Open CREATE A ROOM directly & verify 4-letter Room Code + 5-game selector + zero overlaps
+        // 3. Open CREATE A ROOM directly & verify 4-letter Room Code + 15-game selector + zero overlaps
         createRoomBtn.tap()
         dismissSystemPermissionAlertIfPresent()
 
@@ -248,111 +248,11 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(timberExit.waitForNonExistence(timeout: 6))
         Thread.sleep(forTimeInterval: 0.45)
 
-        // 8. Launch HOT ROPE JUMP (Mario Party #3), verify ZERO overlapping HUD & Jump Zone, tap jump & exit!
-        let hotRopeSoloBtn = app.buttons["home.hotRopeSoloButton"]
-        scrollUntilHittable(hotRopeSoloBtn, in: screenBounds)
-        XCTAssertTrue(hotRopeSoloBtn.waitForExistence(timeout: 6), "Hot Rope Jump Solo button should exist on Home")
+        // 8. Launch MATHLETICS (Minigame #3), verify ZERO overlapping HUD, Equation, Stopwatch, Track & Number Pad!
+        XCTAssertFalse(app.buttons["home.hotRopeSoloButton"].exists, "Hot Rope Jump must be removed from Home")
+        XCTAssertFalse(app.buttons["home.snowballSoloButton"].exists, "Snowball Bumpers must be removed from Home")
+        XCTAssertFalse(app.buttons["home.booksquirmSoloButton"].exists, "Booksquirm must be removed from Home")
 
-        let ropeExit = app.buttons["hotRope.exitButton"]
-        let ropeJumps = app.descendants(matching: .any)["hotRope.jumpsBadge"].firstMatch
-        let ropeStatus = app.descendants(matching: .any)["hotRope.statusBadge"].firstMatch
-        let ropeZone = app.descendants(matching: .any)["hotRope.jumpZone"].firstMatch
-
-        XCTAssertTrue(tapAndWait(hotRopeSoloBtn, for: ropeExit, timeout: 10), "Hot Rope Jump should open")
-        XCTAssertTrue(ropeZone.waitForExistence(timeout: 6))
-
-        assertNoOverlapsAndInBounds(
-            screen: "HotRopeJump",
-            elements: [
-                ("hotRope.exitButton", ropeExit),
-                ("hotRope.jumpsBadge", ropeJumps),
-                ("hotRope.statusBadge", ropeStatus),
-                ("hotRope.jumpZone", ropeZone)
-            ],
-            screenBounds: screenBounds
-        )
-        attachScreenshot(named: "08_HotRopeJump")
-        ropeZone.tap()
-
-        ropeExit.tap()
-        let leaveRopeConfirm = app.buttons["Leave Game"]
-        XCTAssertTrue(leaveRopeConfirm.waitForExistence(timeout: 5))
-        leaveRopeConfirm.tap()
-        XCTAssertTrue(ropeExit.waitForNonExistence(timeout: 6))
-        Thread.sleep(forTimeInterval: 0.45)
-
-        // 9. Launch SNOWBALL BUMPERS (Mario Party #4), verify ZERO overlapping HUD, Arena & Momentum Dock (no Boost!), and exit!
-        let snowballSoloBtn = app.buttons["home.snowballSoloButton"]
-        scrollUntilHittable(snowballSoloBtn, in: screenBounds)
-        XCTAssertTrue(snowballSoloBtn.waitForExistence(timeout: 6), "Snowball Bumpers Solo button should exist on Home")
-
-        let snowExit = app.buttons["snowball.exitButton"]
-        let snowAlive = app.descendants(matching: .any)["snowball.aliveBadge"].firstMatch
-        let snowTimer = app.descendants(matching: .any)["snowball.timerBadge"].firstMatch
-        let snowArena = app.descendants(matching: .any)["snowball.arenaCanvas"].firstMatch
-        let snowDock = app.descendants(matching: .any)["snowball.statusDock"].firstMatch
-
-        XCTAssertTrue(tapAndWait(snowballSoloBtn, for: snowExit, timeout: 10), "Snowball Bumpers should open")
-        XCTAssertTrue(snowArena.waitForExistence(timeout: 6))
-        XCTAssertTrue(snowDock.exists, "Snowball Bumpers momentum dock should exist")
-        XCTAssertFalse(app.buttons["snowball.throwButton"].exists, "Boost button must be removed from Snowball Bumpers")
-
-        assertNoOverlapsAndInBounds(
-            screen: "SnowballSummit",
-            elements: [
-                ("snowball.exitButton", snowExit),
-                ("snowball.aliveBadge", snowAlive),
-                ("snowball.timerBadge", snowTimer),
-                ("snowball.arenaCanvas", snowArena),
-                ("snowball.statusDock", snowDock)
-            ],
-            screenBounds: screenBounds
-        )
-        attachScreenshot(named: "09_SnowballSummit")
-
-        snowExit.tap()
-        let leaveSnowConfirm = app.buttons["Leave Game"]
-        XCTAssertTrue(leaveSnowConfirm.waitForExistence(timeout: 5))
-        leaveSnowConfirm.tap()
-        XCTAssertTrue(snowExit.waitForNonExistence(timeout: 6))
-        Thread.sleep(forTimeInterval: 0.45)
-
-        // 10. Launch BOOKSQUIRM (Mario Party #5), verify ZERO overlapping HUD, Storybook Canvas & Status Dock, and exit!
-        let bookSoloBtn = app.buttons["home.booksquirmSoloButton"]
-        scrollUntilHittable(bookSoloBtn, in: screenBounds)
-        XCTAssertTrue(bookSoloBtn.waitForExistence(timeout: 6), "Booksquirm Solo button should exist on Home")
-
-        let bookExit = app.buttons["booksquirm.exitButton"]
-        let bookPage = app.descendants(matching: .any)["booksquirm.pageBadge"].firstMatch
-        let bookAlive = app.descendants(matching: .any)["booksquirm.aliveBadge"].firstMatch
-        let bookArena = app.descendants(matching: .any)["booksquirm.arenaCanvas"].firstMatch
-        let bookDock = app.descendants(matching: .any)["booksquirm.statusDock"].firstMatch
-
-        XCTAssertTrue(tapAndWait(bookSoloBtn, for: bookExit, timeout: 10), "Booksquirm should open")
-        XCTAssertTrue(bookArena.waitForExistence(timeout: 6))
-        XCTAssertTrue(bookDock.exists)
-
-        assertNoOverlapsAndInBounds(
-            screen: "Booksquirm",
-            elements: [
-                ("booksquirm.exitButton", bookExit),
-                ("booksquirm.pageBadge", bookPage),
-                ("booksquirm.aliveBadge", bookAlive),
-                ("booksquirm.arenaCanvas", bookArena),
-                ("booksquirm.statusDock", bookDock)
-            ],
-            screenBounds: screenBounds
-        )
-        attachScreenshot(named: "10_Booksquirm")
-
-        bookExit.tap()
-        let leaveBookConfirm = app.buttons["Leave Game"]
-        XCTAssertTrue(leaveBookConfirm.waitForExistence(timeout: 5))
-        leaveBookConfirm.tap()
-        XCTAssertTrue(bookExit.waitForNonExistence(timeout: 6))
-        Thread.sleep(forTimeInterval: 0.45)
-
-        // 11. Launch MATHLETICS (Minigame #6), verify ZERO overlapping HUD, Equation, Stopwatch, Track & Number Pad!
         let mathSoloBtn = app.buttons["home.mathleticsSoloButton"]
         scrollUntilHittable(mathSoloBtn, in: screenBounds)
         XCTAssertTrue(mathSoloBtn.waitForExistence(timeout: 6), "Mathletics Solo button should exist on Home")
@@ -399,13 +299,105 @@ final class MinigamesUITests: XCTestCase {
         keyBack.tap()
         key0.tap()
         keyEnter.tap()
-        attachScreenshot(named: "11_Mathletics")
+        attachScreenshot(named: "08_Mathletics")
 
         mathExit.tap()
         let leaveMathConfirm = app.buttons["Leave Game"]
         XCTAssertTrue(leaveMathConfirm.waitForExistence(timeout: 5))
         leaveMathConfirm.tap()
         XCTAssertTrue(mathExit.waitForNonExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 0.45)
+
+        // 9. Verify Lumosity Brain Gym section + launch Speed Match & Memory Matrix with ZERO overlaps!
+        let speedMatchBtn = app.buttons["home.speedMatchSoloButton"]
+        scrollUntilHittable(speedMatchBtn, in: screenBounds)
+        XCTAssertTrue(speedMatchBtn.waitForExistence(timeout: 6), "Speed Match button should exist in Lumosity Brain Gym")
+        XCTAssertTrue(app.buttons["home.memoryMatrixSoloButton"].exists, "Memory Matrix button should exist")
+        XCTAssertTrue(app.buttons["home.lostInMigrationSoloButton"].exists, "Lost in Migration button should exist")
+        XCTAssertTrue(app.buttons["home.colorMatchSoloButton"].exists, "Color Match button should exist")
+        XCTAssertTrue(app.buttons["home.chalkboardChallengeSoloButton"].exists, "Chalkboard Challenge button should exist")
+        XCTAssertTrue(app.buttons["home.ebbAndFlowSoloButton"].exists, "Ebb & Flow button should exist")
+
+        try verifyBrainGameLaunchAndLayout(
+            button: speedMatchBtn,
+            screenName: "SpeedMatch",
+            screenshotName: "09_SpeedMatch",
+            screenBounds: screenBounds
+        )
+
+        let matrixBtn = app.buttons["home.memoryMatrixSoloButton"]
+        scrollUntilHittable(matrixBtn, in: screenBounds)
+        try verifyBrainGameLaunchAndLayout(
+            button: matrixBtn,
+            screenName: "MemoryMatrix",
+            screenshotName: "10_MemoryMatrix",
+            screenBounds: screenBounds
+        )
+
+        // 10. Verify DS Brain Age Classics section + launch Low to High & Time Lapse with ZERO overlaps!
+        let lowToHighBtn = app.buttons["home.lowToHighSoloButton"]
+        scrollUntilHittable(lowToHighBtn, in: screenBounds)
+        XCTAssertTrue(lowToHighBtn.waitForExistence(timeout: 6), "Low to High button should exist in DS Brain Age")
+        XCTAssertTrue(app.buttons["home.headCountSoloButton"].exists, "Head Count button should exist")
+        XCTAssertTrue(app.buttons["home.triangleMathSoloButton"].exists, "Triangle Math button should exist")
+        XCTAssertTrue(app.buttons["home.connectMazeSoloButton"].exists, "Connect Maze button should exist")
+        XCTAssertTrue(app.buttons["home.numberCruncherSoloButton"].exists, "Number Cruncher button should exist")
+        XCTAssertTrue(app.buttons["home.timeLapseSoloButton"].exists, "Time Lapse button should exist")
+
+        try verifyBrainGameLaunchAndLayout(
+            button: lowToHighBtn,
+            screenName: "LowToHigh",
+            screenshotName: "11_LowToHigh",
+            screenBounds: screenBounds
+        )
+
+        let timeLapseBtn = app.buttons["home.timeLapseSoloButton"]
+        scrollUntilHittable(timeLapseBtn, in: screenBounds)
+        try verifyBrainGameLaunchAndLayout(
+            button: timeLapseBtn,
+            screenName: "TimeLapse",
+            screenshotName: "12_TimeLapse",
+            screenBounds: screenBounds
+        )
+    }
+
+    private func verifyBrainGameLaunchAndLayout(
+        button: XCUIElement,
+        screenName: String,
+        screenshotName: String,
+        screenBounds: CGRect
+    ) throws {
+        let exitBtn = app.buttons["brain.exitButton"]
+        let titleBadge = app.descendants(matching: .any)["brain.titleBadge"].firstMatch
+        let scoreBadge = app.descendants(matching: .any)["brain.scoreBadge"].firstMatch
+        let timerBadge = app.descendants(matching: .any)["brain.timerBadge"].firstMatch
+        let stage = app.descendants(matching: .any)["brain.stage"].firstMatch
+        let controls = app.descendants(matching: .any)["brain.controls"].firstMatch
+
+        XCTAssertTrue(tapAndWait(button, for: exitBtn, timeout: 10), "\(screenName) should open")
+        XCTAssertTrue(stage.waitForExistence(timeout: 6), "\(screenName) stage should render")
+        XCTAssertTrue(controls.waitForExistence(timeout: 6), "\(screenName) controls should render")
+
+        assertNoOverlapsAndInBounds(
+            screen: screenName,
+            elements: [
+                ("brain.exitButton", exitBtn),
+                ("brain.titleBadge", titleBadge),
+                ("brain.scoreBadge", scoreBadge),
+                ("brain.timerBadge", timerBadge),
+                ("brain.stage", stage),
+                ("brain.controls", controls)
+            ],
+            screenBounds: screenBounds
+        )
+        attachScreenshot(named: screenshotName)
+
+        exitBtn.tap()
+        let leaveConfirm = app.buttons["Leave Game"]
+        XCTAssertTrue(leaveConfirm.waitForExistence(timeout: 5), "\(screenName) leave dialog should appear")
+        leaveConfirm.tap()
+        XCTAssertTrue(exitBtn.waitForNonExistence(timeout: 6), "\(screenName) should dismiss cleanly")
+        Thread.sleep(forTimeInterval: 0.45)
     }
 
     // MARK: - Helpers

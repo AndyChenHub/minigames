@@ -4,8 +4,8 @@ import XCTest
 
 /// End-to-end automated multiplayer synchronization test suite!
 /// Wires real Host and Client `P2PMultiplayerSession` + ViewModel pairs together over
-/// actual JSON-encoded `WireMessage` bytes to validate movement visibility, snowball launches,
-/// bot synchronization, page slam sync, jump sync, clock-skew resilience, and out-of-order rejection.
+/// actual JSON-encoded `WireMessage` bytes to validate chop progress sync, target/winner
+/// arbitration, live math score sync, and clock-skew resilience.
 @MainActor
 final class MultiplayerSyncTests: XCTestCase {
 
@@ -74,189 +74,7 @@ final class MultiplayerSyncTests: XCTestCase {
         }
     }
 
-    // MARK: - 1. Snowball Bumpers: Bidirectional Movement, Momentum & Bumper Collision Sync
-
-    func testSnowballSummitMultiplayerMovementAndBumperSync() async throws {
-        let net = LoopbackP2PNetwork()
-        defer { net.teardown() }
-
-        let hostVM = SnowballSummitViewModel(p2pSession: net.hostSession)
-        let clientVM = SnowballSummitViewModel(p2pSession: net.clientSession)
-        defer {
-            hostVM.leaveMatch()
-            clientVM.leaveMatch()
-        }
-
-        net.clientSession.onPartyMatchStarted = { payload in
-            clientVM.attachAsMultiplayerClient(payload)
-        }
-
-        hostVM.startMultiplayerAsHost(leadInMs: 40, seed: 4242)
-
-        // Wait until both Host and Client enter .playing cleanly
-        try await waitUntil(timeoutSeconds: 2.0) {
-            hostVM.phase == .playing && clientVM.phase == .playing
-        }
-
-        XCTAssertTrue(hostVM.engine.projectiles.isEmpty && clientVM.engine.projectiles.isEmpty, "Bumper mode must have zero thrown projectiles")
-
-        guard let hostStartOnClient = clientVM.engine.players.first(where: { $0.id == "host-mario" }),
-              let clientStartOnHost = hostVM.engine.players.first(where: { $0.id == "client-luigi" }) else {
-            return XCTFail("Missing initial players in Snowball Bumpers roster")
-        }
-
-        // Host and Client steer smoothly across the snowy plateau building Mario Party momentum!
-        hostVM.setMoveInput(dx: 0.65, dy: 0.65)
-        clientVM.setMoveInput(dx: -0.65, dy: 0.65)
-
-        // Wait until both have visibly built momentum and moved on the OTHER player's device!
-        try await waitUntil(timeoutSeconds: 2.5) {
-            guard let hostSeenByClient = clientVM.engine.players.first(where: { $0.id == "host-mario" }),
-                  let clientSeenByHost = hostVM.engine.players.first(where: { $0.id == "client-luigi" }) else {
-                return false
-            }
-            let hostMoved = hypot(hostSeenByClient.x - hostStartOnClient.x, hostSeenByClient.y - hostStartOnClient.y) > 0.12
-            let clientMoved = hypot(clientSeenByHost.x - clientStartOnHost.x, clientSeenByHost.y - clientStartOnHost.y) > 0.12
-            return hostMoved && clientMoved
-        }
-
-        let hostSeenByClient = try XCTUnwrap(clientVM.engine.players.first(where: { $0.id == "host-mario" }))
-        let clientSeenByHost = try XCTUnwrap(hostVM.engine.players.first(where: { $0.id == "client-luigi" }))
-
-        // Verify velocity, momentum & rollDistance sync cleanly so riding/rolling animations play on remote devices!
-        XCTAssertGreaterThan(hypot(hostSeenByClient.vx, hostSeenByClient.vy), 0.08, "Client must receive Host's rolling velocity")
-        XCTAssertGreaterThan(hypot(clientSeenByHost.vx, clientSeenByHost.vy), 0.08, "Host must receive Client's rolling velocity")
-        XCTAssertGreaterThan(hostSeenByClient.rollDistance, 0.05, "Client must see Host's bumper ball visibly rolling")
-        XCTAssertGreaterThan(hostVM.localMomentumFraction, 0.15, "Momentum gauge must rise as player builds speed")
-        XCTAssertTrue(hostVM.engine.projectiles.isEmpty && clientVM.engine.projectiles.isEmpty)
-
-        // Verify AI bots stay tightly synchronized between Host and Client (no split-brain bots!)
-        for hostBot in hostVM.engine.players where hostBot.isBot {
-            let clientBot = try XCTUnwrap(clientVM.engine.players.first(where: { $0.id == hostBot.id }))
-            let botDrift = hypot(hostBot.x - clientBot.x, hostBot.y - clientBot.y)
-            XCTAssertLessThan(botDrift, 0.22, "Bot \(hostBot.id) drifted too far between Host and Client: \(botDrift)")
-        }
-
-        // Verify out-of-order stale snapshots (wrong epoch / seq: 1) are cleanly rejected!
-        let posBeforeStale = try XCTUnwrap(clientVM.engine.players.first(where: { $0.id == "host-mario" })).x
-        let bogusSnapshot = SnowballWorldSnapshot(
-            epoch: 999_999,
-            seq: 1,
-            elapsedSeconds: 0,
-            players: [
-                SnowballPlayerSnapshot(
-                    id: "host-mario", x: 99.0, y: 99.0, vx: 0, vy: 0, facingAngle: 0,
-                    snowballRadius: 0.145, isAlive: true, knockouts: 0, survivedMs: 0,
-                    stunRemaining: 0, fallProgress: 0, rollDistance: 0, lastThrowAt: -10
-                )
-            ],
-            projectiles: []
-        )
-        if let bogusData = try? JSONEncoder().encode(WireMessage.snowballWorldSnapshot(snapshot: bogusSnapshot)) {
-            net.clientSession.receiveLoopbackData(bogusData, fromPlayerId: "host-mario")
-        }
-        let posAfterStale = try XCTUnwrap(clientVM.engine.players.first(where: { $0.id == "host-mario" })).x
-        XCTAssertLessThan(abs(posAfterStale - posBeforeStale), 0.15, "Stale/wrong-epoch snapshot must never teleport characters")
-        XCTAssertGreaterThan(net.totalPacketsRouted, 8, "Real WireMessage packets should have flowed between Host and Client")
-    }
-
-    // MARK: - 2. Booksquirm: Bidirectional Movement, Identical Holes & Synced Page Flip
-
-    func testBooksquirmMultiplayerMovementPageAndBotSync() async throws {
-        let net = LoopbackP2PNetwork()
-        defer { net.teardown() }
-
-        let hostVM = BooksquirmViewModel(p2pSession: net.hostSession)
-        let clientVM = BooksquirmViewModel(p2pSession: net.clientSession)
-        defer {
-            hostVM.leaveMatch()
-            clientVM.leaveMatch()
-        }
-
-        net.clientSession.onPartyMatchStarted = { payload in
-            clientVM.attachAsMultiplayerClient(payload)
-        }
-
-        hostVM.startMultiplayerAsHost(leadInMs: 40, seed: 7777)
-
-        try await waitUntil(timeoutSeconds: 2.0) {
-            hostVM.phase == .playing && clientVM.phase == .playing
-        }
-
-        // Identical cut-out holes on Page 1
-        XCTAssertEqual(hostVM.engine.currentPage.holes, clientVM.engine.currentPage.holes, "Host and Client must render identical Booksquirm cut-out holes")
-
-        let hostStartOnClient = try XCTUnwrap(clientVM.engine.players.first(where: { $0.id == "host-mario" }))
-        let clientStartOnHost = try XCTUnwrap(hostVM.engine.players.first(where: { $0.id == "client-luigi" }))
-
-        // Host runs LEFT (-1, 0) and Client runs RIGHT (+1, 0) away from each other with zero jostling!
-        hostVM.setMoveInput(dx: -1.0, dy: 0.0)
-        clientVM.setMoveInput(dx: 1.0, dy: 0.0)
-
-        try await waitUntil(timeoutSeconds: 2.0) {
-            guard let hostSeen = clientVM.engine.players.first(where: { $0.id == "host-mario" }),
-                  let clientSeen = hostVM.engine.players.first(where: { $0.id == "client-luigi" }) else {
-                return false
-            }
-            return (hostStartOnClient.x - hostSeen.x) > 0.12 && (clientSeen.x - clientStartOnHost.x) > 0.12
-        }
-
-        let hostSeen = try XCTUnwrap(clientVM.engine.players.first(where: { $0.id == "host-mario" }))
-        let clientSeen = try XCTUnwrap(hostVM.engine.players.first(where: { $0.id == "client-luigi" }))
-        XCTAssertGreaterThan(hypot(hostSeen.vx, hostSeen.vy), 0.10, "Client must see Host running velocity in Booksquirm")
-        XCTAssertGreaterThan(hypot(clientSeen.vx, clientSeen.vy), 0.10, "Host must see Client running velocity in Booksquirm")
-
-        // Page flip progress stays tightly locked between Host and Client
-        XCTAssertLessThan(abs(hostVM.pageFlipProgress - clientVM.pageFlipProgress), 0.16, "Booksquirm falling page must stay tightly synced")
-
-        // AI Bots stay synced
-        for hostBot in hostVM.engine.players where hostBot.isBot {
-            let clientBot = try XCTUnwrap(clientVM.engine.players.first(where: { $0.id == hostBot.id }))
-            XCTAssertLessThan(hypot(hostBot.x - clientBot.x, hostBot.y - clientBot.y), 0.15, "Booksquirm bots must stay synced across devices")
-        }
-    }
-
-    // MARK: - 3. Hot Rope Jump: Bidirectional Human Jumps + Synced AI Bot Jumps
-
-    func testHotRopeJumpMultiplayerHumanAndBotJumpSync() async throws {
-        let net = LoopbackP2PNetwork()
-        defer { net.teardown() }
-
-        let hostVM = HotRopeJumpViewModel(p2pSession: net.hostSession)
-        let clientVM = HotRopeJumpViewModel(p2pSession: net.clientSession)
-        defer {
-            hostVM.leaveMatch()
-            clientVM.leaveMatch()
-        }
-
-        net.clientSession.onPartyMatchStarted = { payload in
-            clientVM.attachAsMultiplayerClient(payload)
-        }
-
-        hostVM.startMultiplayerAsHost(leadInMs: 40, seed: 8888)
-
-        try await waitUntil(timeoutSeconds: 2.0) {
-            hostVM.phase == .playing && clientVM.phase == .playing
-        }
-
-        // Client taps Jump -> Host must see Client jump cleanly!
-        clientVM.handleJumpTap()
-        // Host taps Jump -> Client must see Host jump cleanly!
-        hostVM.handleJumpTap()
-
-        try await waitUntil(timeoutSeconds: 1.5) {
-            let hostSeesClientJump = (hostVM.jumpers.first(where: { $0.id == "client-luigi" })?.lastJumpAtSeconds ?? -10) >= 0
-            let clientSeesHostJump = (clientVM.jumpers.first(where: { $0.id == "host-mario" })?.lastJumpAtSeconds ?? -10) >= 0
-            return hostSeesClientJump && clientSeesHostJump
-        }
-
-        // Wait for the first rope swing (~0.9s) and verify Client ALSO sees Host's AI Bots jump (no longer frozen statues!)
-        try await waitUntil(timeoutSeconds: 2.5) {
-            clientVM.jumpers.contains { $0.isBot && ($0.lastJumpAtSeconds >= 0 || $0.height > 0.02) }
-        }
-    }
-
-    // MARK: - 4. Timber!: Live Multiplayer Chop Progress & Standings Sync
+    // MARK: - 1. Timber!: Live Multiplayer Chop Progress & Standings Sync
 
     func testTimberMultiplayerProgressSyncsReliably() async throws {
         let net = LoopbackP2PNetwork()
@@ -295,7 +113,7 @@ final class MultiplayerSyncTests: XCTestCase {
         }
     }
 
-    // MARK: - 5. Wanted!: Synchronized Board, Target & Race-Free Winner Resolution
+    // MARK: - 2. Wanted!: Synchronized Board, Target & Race-Free Winner Resolution
 
     func testWantedMultiplayerTargetAndWinnerSync() async throws {
         let net = LoopbackP2PNetwork()
@@ -335,7 +153,7 @@ final class MultiplayerSyncTests: XCTestCase {
         }
     }
 
-    // MARK: - 6. Mathletics: Zero-Latency Live Score Sync & Strictly Joined Players Only
+    // MARK: - 3. Mathletics: Zero-Latency Live Score Sync & Strictly Joined Players Only
 
     func testMathleticsMultiplayerZeroLatencySyncAndOnlyJoinedPlayers() async throws {
         let net = LoopbackP2PNetwork()
@@ -414,7 +232,50 @@ final class MultiplayerSyncTests: XCTestCase {
         }
     }
 
-    // MARK: - 7. Clock Sync Resilience Against Multi-Day Uptime Skew
+    // MARK: - 4. Brain Training: Shared Seed & Zero-Latency Score Sync (Joined Players Only)
+
+    func testBrainTrainingMultiplayerLoopbackSyncAndOnlyJoinedPlayers() async throws {
+        let net = LoopbackP2PNetwork()
+        defer { net.teardown() }
+
+        net.hostSession.brainConfig = BrainMatchConfig(difficulty: 2, durationSeconds: 60.0)
+        let hostVM = BrainSessionViewModel(p2pSession: net.hostSession)
+        let clientVM = BrainSessionViewModel(p2pSession: net.clientSession)
+        defer {
+            hostVM.leaveMatch()
+            clientVM.leaveMatch()
+        }
+
+        net.clientSession.onBrainMatchStarted = { payload in
+            clientVM.attachAsMultiplayerClient(payload)
+        }
+
+        hostVM.startMultiplayerAsHost(gameId: .colorMatch, leadInMs: 40, seed: 0xC010_2026)
+
+        try await waitUntil(timeoutSeconds: 2.0) {
+            hostVM.phase == .playing && clientVM.phase == .playing
+        }
+
+        XCTAssertEqual(hostVM.gameId, .colorMatch)
+        XCTAssertEqual(clientVM.gameId, .colorMatch)
+        XCTAssertEqual(hostVM.seed, clientVM.seed, "Host and Client must receive the exact same deterministic seed")
+        XCTAssertEqual(hostVM.standings.count, 2, "Only joined players must appear in Brain Training race")
+        XCTAssertEqual(clientVM.standings.count, 2)
+
+        clientVM.recordCorrect(points: 100)
+        clientVM.recordCorrect(points: 100)
+        hostVM.recordCorrect(points: 150)
+        hostVM.recordWrong()
+
+        try await waitUntil(timeoutSeconds: 2.0) {
+            let hostSeesClient = (hostVM.standings.first(where: { $0.playerId == "client-luigi" })?.score ?? 0) == 200
+            let clientSeesHost = (clientVM.standings.first(where: { $0.playerId == "host-mario" })?.score ?? 0) == 150
+            let clientSeesHostWrong = (clientVM.standings.first(where: { $0.playerId == "host-mario" })?.wrongCount ?? 0) == 1
+            return hostSeesClient && clientSeesHost && clientSeesHostWrong
+        }
+    }
+
+    // MARK: - 5. Clock Sync Resilience Against Multi-Day Uptime Skew
 
     func testUnsyncedClockWithFiveDayUptimeSkewDoesNotStallClient() async {
         let sync = ClockSynchronizer()

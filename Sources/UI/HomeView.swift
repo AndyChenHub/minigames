@@ -3,12 +3,13 @@ import SwiftUI
 /// Main Minigames Hub with crystal-clear 3-way separation:
 /// 1. Create a Room (Host local Wi-Fi party & pick any minigame)
 /// 2. Join a Room (Scan nearby Wi-Fi rooms or enter 4-letter room code)
-/// 3. Play Solo (Instant solo arcade & CPU matches across all 5 minigames)
+/// 3. Play Solo (Instant solo arcade & brain training matches across all 15 minigames)
 public struct HomeView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var faceStore: FaceStore
     @ObservedObject var updater: GitHubUpdater
     @ObservedObject var p2p: P2PMultiplayerSession
+    @ObservedObject private var brainSession: BrainSessionViewModel
 
     @State private var showFaceStudio = false
     @State private var showUpdater = false
@@ -24,6 +25,7 @@ public struct HomeView: View {
         self.faceStore = faceStore
         self.updater = updater
         self.p2p = p2p
+        self._brainSession = ObservedObject(wrappedValue: appState.brainSession)
     }
 
     public var body: some View {
@@ -57,13 +59,15 @@ public struct HomeView: View {
 
                         featuredTimberCard
 
-                        featuredHotRopeJumpCard
-
-                        featuredSnowballSummitCard
-
-                        featuredBooksquirmCard
-
                         featuredMathleticsCard
+
+                        lumositySectionHeader
+
+                        brainGameGrid(games: MinigameCatalog.lumosityGames, isBrainAgeStyle: false)
+
+                        brainAgeSectionHeader
+
+                        brainGameGrid(games: MinigameCatalog.brainAgeGames, isBrainAgeStyle: true)
 
                         architectureReadyCard
                     }
@@ -93,20 +97,13 @@ public struct HomeView: View {
                     TimberGameView(viewModel: appState.timberViewModel) {
                         appState.dismissGame()
                     }
-                case .hotRopeJump:
-                    HotRopeJumpView(viewModel: appState.hotRopeJumpViewModel) {
-                        appState.dismissGame()
-                    }
-                case .snowballSummit:
-                    SnowballSummitView(viewModel: appState.snowballSummitViewModel) {
-                        appState.dismissGame()
-                    }
-                case .booksquirm:
-                    BooksquirmView(viewModel: appState.booksquirmViewModel) {
-                        appState.dismissGame()
-                    }
                 case .mathletics:
                     MathleticsGameView(viewModel: appState.mathleticsViewModel) {
+                        appState.dismissGame()
+                    }
+                case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow,
+                     .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
+                    BrainGameHostView(session: appState.brainSession) {
                         appState.dismissGame()
                     }
                 }
@@ -510,65 +507,11 @@ public struct HomeView: View {
         )
     }
 
-    // MARK: - Solo HOT ROPE JUMP Card
-
-    private var featuredHotRopeJumpCard: some View {
-        soloGameCard(
-            badge: "★ MARIO PARTY #3 ★",
-            title: "HOT ROPE JUMP",
-            emojiLead: "🔥",
-            emojiTrail: "🦘",
-            summary: "Leap over the blazing fireball jump rope as the rhythm speeds up and throws tricky fake-outs!",
-            gradient: [Color(red: 0.96, green: 0.36, blue: 0.14), Color(red: 0.58, green: 0.09, blue: 0.10)],
-            accentColor: Color(red: 1.0, green: 0.56, blue: 0.20),
-            soloTitle: "Play Solo vs CPU (\(p2p.localCharacter.displayName))",
-            soloBadge: appState.hotRopeJumpViewModel.soloBestJumps > 0 ? "BEST \(appState.hotRopeJumpViewModel.soloBestJumps)" : nil,
-            soloId: "home.hotRopeSoloButton",
-            onSolo: { appState.launchSoloHotRopeJump() }
-        )
-    }
-
-    // MARK: - Solo SNOWBALL BUMPERS Card
-
-    private var featuredSnowballSummitCard: some View {
-        soloGameCard(
-            badge: "★ MARIO PARTY #4 ★",
-            title: "SNOWBALL BUMPERS",
-            emojiLead: "❄️",
-            emojiTrail: "💥",
-            summary: "Ride giant snowy bumper balls and keep ramming Mario, Luigi, Peach & Yoshi off the shrinking icy peak!",
-            gradient: [Color(red: 0.22, green: 0.64, blue: 0.96), Color(red: 0.10, green: 0.26, blue: 0.56)],
-            accentColor: ArcadeTheme.sky,
-            soloTitle: "Play Solo vs CPU (\(p2p.localCharacter.displayName))",
-            soloBadge: appState.snowballSummitViewModel.soloWins > 0 ? "WINS \(appState.snowballSummitViewModel.soloWins)" : nil,
-            soloId: "home.snowballSoloButton",
-            onSolo: { appState.launchSoloSnowballSummit() }
-        )
-    }
-
-    // MARK: - Solo BOOKSQUIRM Card
-
-    private var featuredBooksquirmCard: some View {
-        soloGameCard(
-            badge: "★ MARIO PARTY #5 ★",
-            title: "BOOKSQUIRM",
-            emojiLead: "📖",
-            emojiTrail: "⭐️",
-            summary: "Sprint into the shaped cut-out holes before the giant picture-book page slams flat and squishes you!",
-            gradient: [Color(red: 0.62, green: 0.34, blue: 0.92), Color(red: 0.28, green: 0.14, blue: 0.52)],
-            accentColor: Color(red: 0.80, green: 0.56, blue: 1.0),
-            soloTitle: "Play Solo vs CPU (\(p2p.localCharacter.displayName))",
-            soloBadge: appState.booksquirmViewModel.soloBestPages > 0 ? "BEST \(appState.booksquirmViewModel.soloBestPages)" : nil,
-            soloId: "home.booksquirmSoloButton",
-            onSolo: { appState.launchSoloBooksquirm() }
-        )
-    }
-
     // MARK: - Solo MATHLETICS Card
 
     private var featuredMathleticsCard: some View {
         soloGameCard(
-            badge: "★ MINIGAME #6 ★",
+            badge: "★ MINIGAME #3 ★",
             title: "MATHLETICS",
             emojiLead: "🧮",
             emojiTrail: "⏱️",
@@ -675,6 +618,169 @@ public struct HomeView: View {
         .overlay(RoundedRectangle(cornerRadius: 26).stroke(accentColor.opacity(0.28), lineWidth: 1))
     }
 
+    // MARK: - Lumosity Brain Gym & DS Brain Age Sections
+
+    private var lumositySectionHeader: some View {
+        HStack {
+            Label("LUMOSITY BRAIN GYM", systemImage: "brain.head.profile")
+                .font(.system(size: 12, weight: .black, design: .rounded))
+                .tracking(1.3)
+                .foregroundStyle(Color(hex: 0x2DD4BF))
+            Spacer()
+            Text("6 GAMES • 60s")
+                .font(.system(size: 10, weight: .black, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.62))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.white.opacity(0.08), in: Capsule())
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("home.lumosityHeader")
+    }
+
+    private var brainAgeSectionHeader: some View {
+        HStack {
+            Label("DS BRAIN AGE CLASSICS", systemImage: "book.closed.fill")
+                .font(.system(size: 12, weight: .black, design: .rounded))
+                .tracking(1.3)
+                .foregroundStyle(Color(hex: 0xF59E0B))
+            Spacer()
+            Text("AGE 20–80")
+                .font(.system(size: 10, weight: .black, design: .monospaced))
+                .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.68))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color(red: 0.84, green: 0.16, blue: 0.16).opacity(0.28), in: Capsule())
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("home.brainAgeHeader")
+    }
+
+    private func brainGameGrid(games: [MinigameDefinition], isBrainAgeStyle: Bool) -> some View {
+        let pairIndices = stride(from: 0, to: games.count, by: 2).map { $0 }
+        return VStack(spacing: 12) {
+            ForEach(pairIndices, id: \.self) { startIdx in
+                HStack(spacing: 12) {
+                    compactBrainCard(def: games[startIdx], isBrainAgeStyle: isBrainAgeStyle)
+                    if startIdx + 1 < games.count {
+                        compactBrainCard(def: games[startIdx + 1], isBrainAgeStyle: isBrainAgeStyle)
+                    } else {
+                        Color.clear.frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+    }
+
+    private func compactBrainCard(def: MinigameDefinition, isBrainAgeStyle: Bool) -> some View {
+        let primary = Color(hex: def.primaryHex)
+        let secondary = Color(hex: def.secondaryHex)
+        let bestScore = brainSession.bestScore(for: def.id)
+        let bestAge = brainSession.bestBrainAge(for: def.id)
+
+        return Button {
+            ArcadeFeedback.shared.playButtonTap()
+            appState.launchSoloBrainGame(def.id)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: def.systemImage)
+                        .font(.system(size: 14, weight: .black))
+                        .foregroundStyle(isBrainAgeStyle ? .white : .black)
+                        .frame(width: 28, height: 28)
+                        .background(primary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    Spacer(minLength: 2)
+
+                    Text(def.skillTag)
+                        .font(.system(size: 8.5, weight: .black, design: .rounded))
+                        .tracking(0.6)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .foregroundStyle(isBrainAgeStyle ? secondary : primary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(
+                            (isBrainAgeStyle ? primary.opacity(0.16) : Color.white.opacity(0.10)),
+                            in: Capsule()
+                        )
+                }
+
+                Text(def.title)
+                    .font(.system(size: 14, weight: .black, design: .rounded))
+                    .foregroundStyle(isBrainAgeStyle ? Color(red: 0.14, green: 0.14, blue: 0.18) : .white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+
+                Text(def.subtitle)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(isBrainAgeStyle ? Color(red: 0.30, green: 0.30, blue: 0.35) : .white.opacity(0.76))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                Spacer(minLength: 2)
+
+                HStack(spacing: 6) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 10, weight: .black))
+                    Text("PLAY")
+                        .font(.system(size: 11, weight: .black, design: .rounded))
+                    Spacer(minLength: 2)
+                    if isBrainAgeStyle, let age = bestAge {
+                        Text("AGE \(age)")
+                            .font(.system(size: 9.5, weight: .black, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color(red: 0.84, green: 0.16, blue: 0.16), in: Capsule())
+                    } else if bestScore > 0 {
+                        Text("\(bestScore)")
+                            .font(.system(size: 9.5, weight: .black, design: .monospaced))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.black.opacity(0.22), in: Capsule())
+                    }
+                }
+                .foregroundStyle(isBrainAgeStyle ? .white : .black)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    LinearGradient(
+                        colors: isBrainAgeStyle ? [primary, secondary] : [.white.opacity(0.92), primary],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                )
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity)
+            .frame(height: 152)
+            .background(
+                isBrainAgeStyle
+                    ? AnyShapeStyle(Color(red: 0.97, green: 0.95, blue: 0.89))
+                    : AnyShapeStyle(
+                        LinearGradient(
+                            colors: [secondary.opacity(0.46), Color(red: 0.08, green: 0.09, blue: 0.16)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    ),
+                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(primary.opacity(isBrainAgeStyle ? 0.55 : 0.42), lineWidth: 1.4)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("home.\(def.id.rawValue)SoloButton")
+    }
+
     // MARK: - Footer Info Card
 
     private var architectureReadyCard: some View {
@@ -686,10 +792,10 @@ public struct HomeView: View {
                 .background(ArcadeTheme.sky.opacity(0.16), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("6 Party Minigames • Host-Synced P2P")
+                Text("15 Minigames • Host-Synced P2P")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("Create a room to host all 6 games, join nearby friends, or play solo anytime.")
+                Text("3 arcade games, 6 Lumosity-style games, and 6 DS Brain Age classics — solo or local Wi-Fi.")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.6))
             }

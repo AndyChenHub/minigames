@@ -1,0 +1,374 @@
+import XCTest
+@testable import Minigames
+
+private actor BrainFinishRecorder {
+    private(set) var calls: [(UInt64, MinigameID, [BrainPlayerProgress])] = []
+
+    func record(epoch: UInt64, gameId: MinigameID, standings: [BrainPlayerProgress]) {
+        calls.append((epoch, gameId, standings))
+    }
+
+    func count() -> Int { calls.count }
+    func first() -> (UInt64, MinigameID, [BrainPlayerProgress])? { calls.first }
+}
+
+final class BrainTrainingTests: XCTestCase {
+    // MARK: - Lumosity Engines
+
+    func testSpeedMatchDeterminismAndOneBackMatching() {
+        var a = SpeedMatchEngine(seed: 0x1234_5678, difficulty: 1)
+        var b = SpeedMatchEngine(seed: 0x1234_5678, difficulty: 1)
+        XCTAssertEqual(a.currentSymbol, b.currentSymbol)
+        XCTAssertFalse(a.hasStartedMatching)
+        XCTAssertFalse(a.answer(matchesPrevious: true))
+
+        a.beginMatching()
+        b.beginMatching()
+        XCTAssertTrue(a.hasStartedMatching)
+
+        var matchCount = 0
+        for step in 0..<40 {
+            XCTAssertEqual(a.previousSymbol, b.previousSymbol)
+            XCTAssertEqual(a.currentSymbol, b.currentSymbol)
+            let expected = (a.previousSymbol == a.currentSymbol)
+            if expected { matchCount += 1 }
+            let guess = (step % 5 == 0) ? !expected : expected
+            XCTAssertEqual(a.answer(matchesPrevious: guess), guess == expected)
+            _ = b.answer(matchesPrevious: guess)
+        }
+        XCTAssertGreaterThan(matchCount, 5, "Speed Match should generate a healthy mix of matching cards")
+        XCTAssertLessThan(matchCount, 35, "Speed Match should generate a healthy mix of non-matching cards")
+    }
+
+    func testMemoryMatrixAdaptiveDifficultyAndDeterminism() {
+        var a = MemoryMatrixEngine(seed: 0xABCD_EF01, difficulty: 1)
+        let b = MemoryMatrixEngine(seed: 0xABCD_EF01, difficulty: 1)
+        XCTAssertEqual(a.targetTiles, b.targetTiles)
+        XCTAssertEqual(a.rows, 3)
+        XCTAssertEqual(a.cols, 3)
+        XCTAssertEqual(a.targetTiles.count, 3)
+
+        // Tap all 3 targets to clear board and level up to 4 tiles
+        let targets = Array(a.targetTiles)
+        for (i, coord) in targets.enumerated() {
+            let res = a.tap(coord)
+            if i < targets.count - 1 {
+                XCTAssertEqual(res, .hit(remaining: targets.count - 1 - i))
+            } else {
+                XCTAssertEqual(res, .boardCleared(tileCount: 3, nextTileCount: 4))
+            }
+        }
+        a.advanceToNextBoard()
+        XCTAssertEqual(a.tileCount, 4)
+        XCTAssertEqual(a.targetTiles.count, 4)
+        XCTAssertEqual(a.peakTileCount, 4)
+
+        // Tap a guaranteed non-target cell -> miss steps back down to 3 tiles
+        let nonTarget = (0..<a.rows).flatMap { r in (0..<a.cols).map { MatrixCoord(row: r, col: $0) } }
+            .first { !a.targetTiles.contains($0) }!
+        if case .miss(let expected) = a.tap(nonTarget) {
+            XCTAssertEqual(expected.count, 4)
+        } else {
+            XCTFail("Expected .miss on non-target cell")
+        }
+        XCTAssertEqual(a.tileCount, 3)
+    }
+
+    func testLostInMigrationFlockDeterminismAndCenterDirection() {
+        var a = LostInMigrationEngine(seed: 9001, difficulty: 2)
+        var b = LostInMigrationEngine(seed: 9001, difficulty: 2)
+        for formation in FlockFormation.allCases {
+            XCTAssertEqual(formation.relativeOffsets.count, 5)
+            XCTAssertEqual(formation.relativeOffsets[0].dx, 0)
+            XCTAssertEqual(formation.relativeOffsets[0].dy, 0)
+        }
+        for i in 0..<25 {
+            XCTAssertEqual(a.currentTrial, b.currentTrial)
+            let dir = a.currentTrial.centerDirection
+            let guess = (i % 4 == 0) ? dir.opposite : dir
+            XCTAssertEqual(a.answer(guess), guess == dir)
+            _ = b.answer(guess)
+        }
+    }
+
+    func testColorMatchTwoCardStroopRule() {
+        var engine = ColorMatchEngine(seed: 777_888, difficulty: 2)
+        var trueMatches = 0
+        for _ in 0..<50 {
+            let trial = engine.currentTrial
+            let expected = (trial.meaningWord == trial.colorCardInk)
+            XCTAssertEqual(trial.isMatch, expected)
+            if expected { trueMatches += 1 }
+            XCTAssertTrue(engine.answer(isMatch: expected))
+        }
+        XCTAssertGreaterThan(trueMatches, 10)
+        XCTAssertLessThan(trueMatches, 40)
+    }
+
+    func testChalkboardChallengeComparisonsAcrossAllTiers() {
+        for tier in 1...4 {
+            for idx in 0..<20 {
+                let a = ChalkboardEngine.generateTrial(at: idx, tier: tier, seed: 4242)
+                let b = ChalkboardEngine.generateTrial(at: idx, tier: tier, seed: 4242)
+                XCTAssertEqual(a, b)
+                XCTAssertFalse(a.leftText.isEmpty)
+                XCTAssertFalse(a.rightText.isEmpty)
+                if a.leftValue > a.rightValue {
+                    XCTAssertEqual(a.expected, .left)
+                } else if a.rightValue > a.leftValue {
+                    XCTAssertEqual(a.expected, .right)
+                } else {
+                    XCTAssertEqual(a.expected, .equal)
+                }
+            }
+        }
+    }
+
+    func testEbbAndFlowTaskSwitchingRules() {
+        var engine = EbbAndFlowEngine(seed: 555_111, difficulty: 2)
+        var sawPointing = false
+        var sawMoving = false
+        for _ in 0..<30 {
+            let t = engine.currentTrial
+            XCTAssertEqual(t.leaves.count, 9)
+            for leaf in t.leaves {
+                XCTAssertGreaterThanOrEqual(leaf.baseX, 0.0)
+                XCTAssertLessThan(leaf.baseX, 1.0)
+                XCTAssertGreaterThanOrEqual(leaf.baseY, 0.0)
+                XCTAssertLessThan(leaf.baseY, 1.0)
+            }
+            if t.rule == .pointing {
+                sawPointing = true
+                XCTAssertEqual(t.expectedDirection, t.pointingDirection)
+            } else {
+                sawMoving = true
+                XCTAssertEqual(t.expectedDirection, t.movingDirection)
+            }
+            XCTAssertTrue(engine.answer(t.expectedDirection))
+        }
+        XCTAssertTrue(sawPointing && sawMoving, "Ebb & Flow must alternate between pointing and moving rules")
+    }
+
+    // MARK: - DS Brain Age Engines
+
+    func testLowToHighAscendingOrderAndAdaptation() {
+        var engine = LowToHighEngine(seed: 1337, difficulty: 1)
+        XCTAssertEqual(engine.numberCount, 4)
+        XCTAssertEqual(engine.cellValues.count, 4)
+        XCTAssertEqual(Set(engine.cellValues.values).count, 4, "Numbers must be strictly distinct")
+
+        let orderedCoords = engine.cellValues.sorted { $0.value < $1.value }.map(\.key)
+        for (i, coord) in orderedCoords.enumerated() {
+            let res = engine.tap(coord)
+            if i == orderedCoords.count - 1 {
+                XCTAssertEqual(res, .boardCleared(count: 4, nextCount: 5))
+            } else if case .correct = res {
+                // expected
+            } else {
+                XCTFail("Expected .correct on ascending tap \(i)")
+            }
+        }
+
+        engine.advanceToNextBoard()
+        XCTAssertEqual(engine.numberCount, 5)
+        let highestCoord = engine.cellValues.max { $0.value < $1.value }!.key
+        if case .wrong = engine.tap(highestCoord) {
+            XCTAssertEqual(engine.numberCount, 4)
+        } else {
+            XCTFail("Tapping highest number first must fail")
+        }
+    }
+
+    func testHeadCountRunningTallyNeverNegativeAndMatchesFinalCount() {
+        for diff in 1...2 {
+            for roundIdx in 0..<20 {
+                let r = HeadCountEngine.generateRound(at: roundIdx, seed: 2026, difficulty: diff)
+                let r2 = HeadCountEngine.generateRound(at: roundIdx, seed: 2026, difficulty: diff)
+                XCTAssertEqual(r, r2)
+                var running = r.startCount
+                XCTAssertGreaterThanOrEqual(running, 0)
+                for w in r.waves {
+                    XCTAssertGreaterThanOrEqual(w.peopleCount, 1)
+                    running += w.entering ? w.peopleCount : -w.peopleCount
+                    XCTAssertGreaterThanOrEqual(running, 0, "House tally must never go negative")
+                }
+                XCTAssertEqual(running, r.finalCount)
+                if diff == 2 || roundIdx >= 2 {
+                    XCTAssertTrue(r.usesChimney)
+                }
+            }
+        }
+    }
+
+    func testTriangleMathArithmeticAndNonNegativeInvariant() {
+        for diff in 1...2 {
+            var engine = TriangleMathEngine(seed: 8080, difficulty: diff)
+            for _ in 0..<8 {
+                let p = engine.currentPuzzle
+                XCTAssertEqual(p.values.count, p.tierCount)
+                for r in 0..<(p.tierCount - 1) {
+                    for c in 0..<p.operators[r].count {
+                        let a = p.values[r][c]
+                        let b = p.values[r][c + 1]
+                        let expected = p.operators[r][c] == .add ? (a + b) : (a - b)
+                        XCTAssertEqual(p.values[r + 1][c], expected)
+                        XCTAssertGreaterThanOrEqual(expected, 0)
+                    }
+                }
+                // Solve entire pyramid step-by-step
+                var cleared = false
+                for _ in 0..<10 {
+                    let res = engine.submit(engine.activeExpectedValue)
+                    if case .puzzleCleared = res {
+                        cleared = true
+                        break
+                    }
+                }
+                XCTAssertTrue(cleared, "Solving every active cell must clear the pyramid")
+            }
+        }
+    }
+
+    func testConnectMazeAlternatingSequenceAndCompletion() {
+        var engine = ConnectMazeEngine(seed: 31415, difficulty: 1)
+        XCTAssertEqual(engine.pairCount, 6)
+        XCTAssertEqual(engine.nodes.count, 12)
+        XCTAssertEqual(engine.nodes.map(\.label), ["A", "1", "B", "2", "C", "3", "D", "4", "E", "5", "F", "6"])
+
+        for node in engine.nodes {
+            XCTAssertGreaterThanOrEqual(node.normX, 0.10)
+            XCTAssertLessThanOrEqual(node.normX, 0.90)
+            XCTAssertGreaterThanOrEqual(node.normY, 0.11)
+            XCTAssertLessThanOrEqual(node.normY, 0.89)
+        }
+
+        // Out-of-order tap fails
+        XCTAssertEqual(engine.visit(nodeId: 1), .wrong(tappedLabel: "1", expectedLabel: "A"))
+
+        // Complete sequence, including revisiting node 0 mid-drag (must be ignored)
+        for i in 0..<engine.nodes.count {
+            let res = engine.visit(nodeId: i)
+            if i == 0 {
+                XCTAssertEqual(engine.visit(nodeId: 0), .ignored)
+            }
+            if i == engine.nodes.count - 1 {
+                XCTAssertEqual(res, .boardCleared(pairs: 6, nextPairs: 7))
+            }
+        }
+    }
+
+    func testNumberCruncherAnswersAlwaysSingleDigitAndExact() {
+        for diff in 1...2 {
+            for idx in 0..<30 {
+                let t = NumberCruncherEngine.generateTrial(at: idx, seed: 9988, difficulty: diff)
+                XCTAssertTrue((0...9).contains(t.expectedAnswer), "Answer must fit 1-tap 0-9 strip")
+                switch t.query {
+                case .countColor(let c):
+                    XCTAssertEqual(t.expectedAnswer, t.items.filter { $0.color == c }.count)
+                case .countValue(let v):
+                    XCTAssertEqual(t.expectedAnswer, t.items.filter { $0.value == v }.count)
+                case .countMotion(let m):
+                    XCTAssertEqual(t.expectedAnswer, t.items.filter { $0.motion == m }.count)
+                case .highestValue:
+                    XCTAssertEqual(t.expectedAnswer, t.items.map(\.value).max())
+                }
+            }
+        }
+    }
+
+    func testTimeLapseDualClocksAndUniqueOptions() {
+        for diff in 1...2 {
+            for idx in 0..<25 {
+                let t = TimeLapseEngine.generateTrial(at: idx, seed: 6060, difficulty: diff)
+                XCTAssertEqual(t.options.count, 4)
+                XCTAssertEqual(Set(t.options.map(\.minutes)).count, 4)
+                XCTAssertEqual(Set(t.options.map(\.label)).count, 4)
+                XCTAssertTrue(t.options.contains { $0.minutes == t.elapsedMinutes })
+                XCTAssertEqual(t.endTotalMinutes, (t.startTotalMinutes + t.elapsedMinutes) % 720)
+                XCTAssertEqual(t.isMinimalDial, diff >= 2)
+                let step = diff >= 2 ? 5 : 15
+                XCTAssertEqual(t.elapsedMinutes % step, 0)
+            }
+        }
+    }
+
+    // MARK: - Brain Age Calculator & Arbiter Concurrency
+
+    func testBrainAgeCalculatorBounds() {
+        for id in MinigameID.allCases where id.isBrainTraining {
+            let zeroAge = BrainAgeCalculator.computeAge(gameId: id, correctCount: 0, wrongCount: 0, durationSeconds: 60, difficulty: 1)
+            XCTAssertEqual(zeroAge, 80)
+
+            let peakAge = BrainAgeCalculator.computeAge(gameId: id, correctCount: 200, wrongCount: 0, durationSeconds: 60, difficulty: 2)
+            XCTAssertEqual(peakAge, 20)
+        }
+    }
+
+    func testBrainRaceArbiterConcurrencyAndStaleSeqRejection() async throws {
+        let arbiter = BrainRaceArbiter()
+        let recorder = BrainFinishRecorder()
+        await arbiter.setFinishedHandler { epoch, gameId, standings in
+            await recorder.record(epoch: epoch, gameId: gameId, standings: standings)
+        }
+
+        let players = [
+            PlayerProfile(id: "p1", displayName: "Mario", character: .mario, isHost: true),
+            PlayerProfile(id: "p2", displayName: "Luigi", character: .luigi, isHost: false),
+            PlayerProfile(id: "p3", displayName: "Peach", character: .peach, isHost: false)
+        ]
+        _ = await arbiter.startRace(
+            gameId: .speedMatch,
+            epoch: 99,
+            config: .standard,
+            hostStartUptimeMs: MonotonicClock.nowMs(),
+            players: players,
+            enableAutoTimeout: false
+        )
+
+        await withTaskGroup(of: Void.self) { group in
+            for i in 1...48 {
+                let targetId = players[i % players.count].id
+                let seq = UInt32(i)
+                let score = (targetId == "p2") ? i * 30 : i * 10
+                group.addTask {
+                    _ = await arbiter.submitProgress(
+                        BrainProgressPayload(
+                            gameId: .speedMatch,
+                            epoch: 99,
+                            seq: seq,
+                            playerId: targetId,
+                            score: score,
+                            correctCount: i,
+                            wrongCount: 0,
+                            currentStreak: i,
+                            bestStreak: i,
+                            roundsCompleted: 1
+                        )
+                    )
+                }
+            }
+        }
+
+        // Wrong epoch & wrong gameId must be ignored
+        _ = await arbiter.submitProgress(
+            BrainProgressPayload(gameId: .colorMatch, epoch: 99, seq: 999, playerId: "p1", score: 99_999, correctCount: 999, wrongCount: 0, currentStreak: 1, bestStreak: 1, roundsCompleted: 1)
+        )
+        _ = await arbiter.submitProgress(
+            BrainProgressPayload(gameId: .speedMatch, epoch: 1, seq: 999, playerId: "p1", score: 99_999, correctCount: 999, wrongCount: 0, currentStreak: 1, bestStreak: 1, roundsCompleted: 1)
+        )
+
+        // Concurrent finish calls emit strictly once
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 {
+                group.addTask { await arbiter.finishByTimeout(epoch: 99) }
+            }
+        }
+
+        let finishCount = await recorder.count()
+        XCTAssertEqual(finishCount, 1)
+        let first = try XCTUnwrap(await recorder.first())
+        XCTAssertEqual(first.0, 99)
+        XCTAssertEqual(first.1, .speedMatch)
+        XCTAssertEqual(first.2.first?.playerId, "p2")
+    }
+}

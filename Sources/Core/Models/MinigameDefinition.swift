@@ -1,18 +1,57 @@
 import Foundation
 
+public enum MinigameCategory: String, Codable, Hashable, CaseIterable, Sendable {
+    case arcade = "arcade"
+    case lumosity = "lumosity"
+    case brainAge = "brainAge"
+
+    public var displayTitle: String {
+        switch self {
+        case .arcade: return "Arcade Classics"
+        case .lumosity: return "Lumosity Brain Gym"
+        case .brainAge: return "DS Brain Age"
+        }
+    }
+}
+
 public enum MinigameID: String, Codable, Hashable, CaseIterable, Sendable, Identifiable {
     case wanted = "wanted"
     case timber = "timber"
-    case hotRopeJump = "hotRopeJump"
-    case snowballSummit = "snowballSummit"
-    case booksquirm = "booksquirm"
     case mathletics = "mathletics"
 
+    // Lumosity-inspired cognitive games
+    case speedMatch = "speedMatch"
+    case memoryMatrix = "memoryMatrix"
+    case lostInMigration = "lostInMigration"
+    case colorMatch = "colorMatch"
+    case chalkboardChallenge = "chalkboardChallenge"
+    case ebbAndFlow = "ebbAndFlow"
+
+    // Nintendo DS Brain Age classics
+    case lowToHigh = "lowToHigh"
+    case headCount = "headCount"
+    case triangleMath = "triangleMath"
+    case connectMaze = "connectMaze"
+    case numberCruncher = "numberCruncher"
+    case timeLapse = "timeLapse"
+
     public var id: String { rawValue }
+
+    public var isBrainTraining: Bool {
+        switch self {
+        case .wanted, .timber, .mathletics:
+            return false
+        case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow,
+             .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
+            return true
+        }
+    }
 }
 
 public struct MinigameDefinition: Identifiable, Hashable, Sendable {
     public let id: MinigameID
+    public let category: MinigameCategory
+    public let skillTag: String
     public let title: String
     public let shortTitle: String
     public let subtitle: String
@@ -26,6 +65,8 @@ public struct MinigameDefinition: Identifiable, Hashable, Sendable {
 
     public init(
         id: MinigameID,
+        category: MinigameCategory = .arcade,
+        skillTag: String = "Arcade",
         title: String,
         shortTitle: String,
         subtitle: String,
@@ -38,6 +79,8 @@ public struct MinigameDefinition: Identifiable, Hashable, Sendable {
         supportsCustomFaces: Bool
     ) {
         self.id = id
+        self.category = category
+        self.skillTag = skillTag
         self.title = title
         self.shortTitle = shortTitle
         self.subtitle = subtitle
@@ -52,8 +95,12 @@ public struct MinigameDefinition: Identifiable, Hashable, Sendable {
 }
 
 public enum MinigameCatalog {
+    // MARK: - Arcade Classics
+
     public static let wanted = MinigameDefinition(
         id: .wanted,
+        category: .arcade,
+        skillTag: "Observation",
         title: "WANTED!",
         shortTitle: "Wanted!",
         subtitle: "Find the Target Face",
@@ -68,6 +115,8 @@ public enum MinigameCatalog {
 
     public static let timber = MinigameDefinition(
         id: .timber,
+        category: .arcade,
+        skillTag: "Reflex",
         title: "TIMBER!",
         shortTitle: "Timber!",
         subtitle: "Endless Tree Chop",
@@ -80,50 +129,10 @@ public enum MinigameCatalog {
         supportsCustomFaces: false
     )
 
-    public static let hotRopeJump = MinigameDefinition(
-        id: .hotRopeJump,
-        title: "HOT ROPE JUMP",
-        shortTitle: "Hot Rope",
-        subtitle: "Fiery Jump-Rope Survival",
-        summary: "Leap over the blazing fireball jump rope as the rhythm speeds up and throws tricky fake-outs. Last jumper standing wins!",
-        systemImage: "flame.fill",
-        minPlayers: 1,
-        maxPlayers: 8,
-        primaryHex: 0xFF6B2B,
-        secondaryHex: 0xC91C1C,
-        supportsCustomFaces: false
-    )
-
-    public static let snowballSummit = MinigameDefinition(
-        id: .snowballSummit,
-        title: "SNOWBALL BUMPERS",
-        shortTitle: "Bumpers",
-        subtitle: "Mountaintop Bumper Brawl",
-        summary: "Ride giant snowy bumper balls across the shrinking icy peak and keep bumping rivals until they're knocked off the cliff!",
-        systemImage: "snowflake",
-        minPlayers: 1,
-        maxPlayers: 8,
-        primaryHex: 0x4EC3FF,
-        secondaryHex: 0x1E65C8,
-        supportsCustomFaces: false
-    )
-
-    public static let booksquirm = MinigameDefinition(
-        id: .booksquirm,
-        title: "BOOKSQUIRM",
-        shortTitle: "Booksquirm",
-        subtitle: "Dodge the Flipping Pages",
-        summary: "Sprint into the glowing cut-out holes before the giant picture-book page slams flat and squishes you!",
-        systemImage: "book.pages.fill",
-        minPlayers: 1,
-        maxPlayers: 8,
-        primaryHex: 0xC678FF,
-        secondaryHex: 0x6F33C9,
-        supportsCustomFaces: false
-    )
-
     public static let mathletics = MinigameDefinition(
         id: .mathletics,
+        category: .arcade,
+        skillTag: "Math Speed",
         title: "MATHLETICS",
         shortTitle: "Mathletics",
         subtitle: "60s Live Mental Math Race",
@@ -136,23 +145,245 @@ public enum MinigameCatalog {
         supportsCustomFaces: false
     )
 
-    public static let all: [MinigameDefinition] = [
+    // MARK: - Lumosity-Inspired Brain Gym
+
+    public static let speedMatch = MinigameDefinition(
+        id: .speedMatch,
+        category: .lumosity,
+        skillTag: "SPEED",
+        title: "SPEED MATCH",
+        shortTitle: "Speed Match",
+        subtitle: "1-Back Card Symbol Sprint",
+        summary: "Cards flash one by one. Tap YES if the current symbol matches the card shown right before it, or NO if it differs!",
+        systemImage: "rectangle.on.rectangle.angled",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0xFF8C42,
+        secondaryHex: 0xD6451B,
+        supportsCustomFaces: false
+    )
+
+    public static let memoryMatrix = MinigameDefinition(
+        id: .memoryMatrix,
+        category: .lumosity,
+        skillTag: "MEMORY",
+        title: "MEMORY MATRIX",
+        shortTitle: "Matrix",
+        subtitle: "Spatial Tile Pattern Recall",
+        summary: "A pattern of glowing tiles flashes briefly on a grid. Remember and tap every tile location as the matrix expands!",
+        systemImage: "square.grid.3x3.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0x2DD4BF,
+        secondaryHex: 0x0F766E,
+        supportsCustomFaces: false
+    )
+
+    public static let lostInMigration = MinigameDefinition(
+        id: .lostInMigration,
+        category: .lumosity,
+        skillTag: "ATTENTION",
+        title: "LOST IN MIGRATION",
+        shortTitle: "Migration",
+        subtitle: "Flanker Bird Flock Focus",
+        summary: "Ignore the surrounding flock and swipe or tap the direction the CENTER bird is facing!",
+        systemImage: "bird.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0xFB7185,
+        secondaryHex: 0xBE123C,
+        supportsCustomFaces: false
+    )
+
+    public static let colorMatch = MinigameDefinition(
+        id: .colorMatch,
+        category: .lumosity,
+        skillTag: "FLEXIBILITY",
+        title: "COLOR MATCH",
+        shortTitle: "Color Match",
+        subtitle: "Two-Card Stroop Challenge",
+        summary: "Does the MEANING of the top word match the INK COLOR of the bottom word? Override your reading reflex!",
+        systemImage: "paintpalette.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0xA855F7,
+        secondaryHex: 0x6B21A8,
+        supportsCustomFaces: false
+    )
+
+    public static let chalkboardChallenge = MinigameDefinition(
+        id: .chalkboardChallenge,
+        category: .lumosity,
+        skillTag: "LOGIC",
+        title: "CHALKBOARD",
+        shortTitle: "Chalkboard",
+        subtitle: "Compare Two Expressions",
+        summary: "Rapidly evaluate two chalk equations and tap the greater value — or hit EQUAL if both sides match!",
+        systemImage: "equal.square.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0x4ADE80,
+        secondaryHex: 0x166534,
+        supportsCustomFaces: false
+    )
+
+    public static let ebbAndFlow = MinigameDefinition(
+        id: .ebbAndFlow,
+        category: .lumosity,
+        skillTag: "SWITCHING",
+        title: "EBB & FLOW",
+        shortTitle: "Ebb & Flow",
+        subtitle: "Leaf Rule-Switching Focus",
+        summary: "Green leaves: tap which way they POINT. Orange leaves: tap which way they MOVE across the pond!",
+        systemImage: "leaf.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0x34D399,
+        secondaryHex: 0x0E7490,
+        supportsCustomFaces: false
+    )
+
+    // MARK: - Nintendo DS Brain Age Classics
+
+    public static let lowToHigh = MinigameDefinition(
+        id: .lowToHigh,
+        category: .brainAge,
+        skillTag: "MEMORY",
+        title: "LOW TO HIGH",
+        shortTitle: "Low to High",
+        subtitle: "Ascending Number Recall",
+        summary: "Random numbers flash briefly in boxes before turning blank. Tap every box in order from lowest to highest!",
+        systemImage: "arrow.up.right.square.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0xF59E0B,
+        secondaryHex: 0xB45309,
+        supportsCustomFaces: false
+    )
+
+    public static let headCount = MinigameDefinition(
+        id: .headCount,
+        category: .brainAge,
+        skillTag: "TRACKING",
+        title: "HEAD COUNT",
+        shortTitle: "Head Count",
+        subtitle: "Cottage Crowd Tally",
+        summary: "Watch people walk in and out of the cottage doors and chimney, then enter the exact count left inside!",
+        systemImage: "house.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0xEA580C,
+        secondaryHex: 0x9A3412,
+        supportsCustomFaces: false
+    )
+
+    public static let triangleMath = MinigameDefinition(
+        id: .triangleMath,
+        category: .brainAge,
+        skillTag: "CALCULATION",
+        title: "TRIANGLE MATH",
+        shortTitle: "Triangle",
+        subtitle: "Layered Number Pyramid",
+        summary: "Add and subtract adjacent pairs down the inverted pyramid until you solve the final bottom tip!",
+        systemImage: "triangle.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0x3B82F6,
+        secondaryHex: 0x1D4ED8,
+        supportsCustomFaces: false
+    )
+
+    public static let connectMaze = MinigameDefinition(
+        id: .connectMaze,
+        category: .brainAge,
+        skillTag: "AGILITY",
+        title: "CONNECT MAZE",
+        shortTitle: "Connect",
+        subtitle: "A → 1 → B → 2 Trail Maze",
+        summary: "Link scattered circles in strict alternating order (A-1-B-2-C-3...) by dragging or tapping as fast as possible!",
+        systemImage: "point.topleft.down.to.point.bottomright.curvepath.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0xEC4899,
+        secondaryHex: 0x9D174D,
+        supportsCustomFaces: false
+    )
+
+    public static let numberCruncher = MinigameDefinition(
+        id: .numberCruncher,
+        category: .brainAge,
+        skillTag: "ATTENTION",
+        title: "NUMBER CRUNCHER",
+        shortTitle: "Cruncher",
+        subtitle: "Count Animated Digits",
+        summary: "Scan the jumbled animated digits and answer the prompt: count by color, value, motion, spin, pulse, or highest digit!",
+        systemImage: "textformat.123",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0x06B6D4,
+        secondaryHex: 0x155E75,
+        supportsCustomFaces: false
+    )
+
+    public static let timeLapse = MinigameDefinition(
+        id: .timeLapse,
+        category: .brainAge,
+        skillTag: "TIME LOGIC",
+        title: "TIME LAPSE",
+        shortTitle: "Time Lapse",
+        subtitle: "Analog Clock Difference",
+        summary: "Read two analog clocks and pick the exact elapsed hours and minutes between BEFORE and AFTER!",
+        systemImage: "clock.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0x6366F1,
+        secondaryHex: 0x3730A3,
+        supportsCustomFaces: false
+    )
+
+    public static let arcadeGames: [MinigameDefinition] = [
         wanted,
         timber,
-        hotRopeJump,
-        snowballSummit,
-        booksquirm,
         mathletics
     ]
+
+    public static let lumosityGames: [MinigameDefinition] = [
+        speedMatch,
+        memoryMatrix,
+        lostInMigration,
+        colorMatch,
+        chalkboardChallenge,
+        ebbAndFlow
+    ]
+
+    public static let brainAgeGames: [MinigameDefinition] = [
+        lowToHigh,
+        headCount,
+        triangleMath,
+        connectMaze,
+        numberCruncher,
+        timeLapse
+    ]
+
+    public static let all: [MinigameDefinition] = arcadeGames + lumosityGames + brainAgeGames
 
     public static func definition(for id: MinigameID) -> MinigameDefinition {
         switch id {
         case .wanted: return wanted
         case .timber: return timber
-        case .hotRopeJump: return hotRopeJump
-        case .snowballSummit: return snowballSummit
-        case .booksquirm: return booksquirm
         case .mathletics: return mathletics
+        case .speedMatch: return speedMatch
+        case .memoryMatrix: return memoryMatrix
+        case .lostInMigration: return lostInMigration
+        case .colorMatch: return colorMatch
+        case .chalkboardChallenge: return chalkboardChallenge
+        case .ebbAndFlow: return ebbAndFlow
+        case .lowToHigh: return lowToHigh
+        case .headCount: return headCount
+        case .triangleMath: return triangleMath
+        case .connectMaze: return connectMaze
+        case .numberCruncher: return numberCruncher
+        case .timeLapse: return timeLapse
         }
     }
 }

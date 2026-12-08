@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Vibrant Mario Party-style synchronized `3... 2... 1... GO!` countdown overlay
-/// shared across all 6 minigames. Always `allowsHitTesting(false)` so exit controls stay active.
+/// shared across all 15 minigames. Always `allowsHitTesting(false)` so exit controls stay active.
 public struct GameCountdownOverlay: View {
     public let title: String
     public let subtitle: String

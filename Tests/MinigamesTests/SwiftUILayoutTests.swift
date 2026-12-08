@@ -99,34 +99,7 @@ final class SwiftUILayoutTests: XCTestCase {
             )
             appState.timberViewModel.leaveMatch()
 
-            // 9. HotRopeJumpView (Mario Party fiery rope jump)
-            appState.hotRopeJumpViewModel.startSolo()
-            assertRendersCleanly(
-                HotRopeJumpView(viewModel: appState.hotRopeJumpViewModel, onExit: {}),
-                size: size,
-                label: "HotRopeJumpView-\(deviceName)"
-            )
-            appState.hotRopeJumpViewModel.leaveMatch()
-
-            // 10. SnowballSummitView (Mario Party snowy peak brawl)
-            appState.snowballSummitViewModel.startSolo()
-            assertRendersCleanly(
-                SnowballSummitView(viewModel: appState.snowballSummitViewModel, onExit: {}),
-                size: size,
-                label: "SnowballSummitView-\(deviceName)"
-            )
-            appState.snowballSummitViewModel.leaveMatch()
-
-            // 11. BooksquirmView (Mario Party storybook dodge)
-            appState.booksquirmViewModel.startSolo()
-            assertRendersCleanly(
-                BooksquirmView(viewModel: appState.booksquirmViewModel, onExit: {}),
-                size: size,
-                label: "BooksquirmView-\(deviceName)"
-            )
-            appState.booksquirmViewModel.leaveMatch()
-
-            // 12. MathleticsGameView & MathleticsResultsView (60s Live Mental Math Race)
+            // 9. MathleticsGameView & MathleticsResultsView (60s Live Mental Math Race)
             appState.mathleticsViewModel.startSolo()
             assertRendersCleanly(
                 MathleticsGameView(viewModel: appState.mathleticsViewModel, onExit: {}),
@@ -140,32 +113,31 @@ final class SwiftUILayoutTests: XCTestCase {
             )
             appState.mathleticsViewModel.leaveMatch()
 
-            // 13. PartyResultsView (shared Mario Party podium)
+            // 10. All 12 Lumosity & DS Brain Age minigames render cleanly across phone sizes
+            for id in MinigameID.allCases where id.isBrainTraining {
+                appState.brainSession.startSolo(gameId: id, seed: 4242)
+                assertRendersCleanly(
+                    BrainGameHostView(session: appState.brainSession, onExit: {}),
+                    size: size,
+                    label: "BrainGame-\(id.rawValue)-\(deviceName)"
+                )
+                appState.brainSession.leaveMatch()
+            }
+
+            // 11. BrainResultsView (classic DS Brain Age red ink stamp + podium)
+            appState.brainSession.startSolo(gameId: .timeLapse, leadInMs: 0, seed: 4242)
             assertRendersCleanly(
-                PartyResultsView(
-                    gameTitle: "Booksquirm",
-                    metricLabel: "PAGES",
-                    accentColor: ArcadeTheme.gold,
-                    standings: PlayableCharacter.allCases.enumerated().map { idx, ch in
-                        PartyPlayerStanding(
-                            playerId: "p-\(idx)",
-                            displayName: ch.displayName,
-                            character: ch,
-                            isBot: idx > 0,
-                            isAlive: idx == 0,
-                            score: 10 - idx * 2,
-                            survivedMs: 25_000 - idx * 4_000
-                        )
-                    },
-                    localPlayerId: "p-0",
-                    canRestart: true,
-                    bestRecordText: "BEST RECORD: 10 PAGES",
-                    onPlayAgain: {},
+                BrainResultsView(
+                    session: appState.brainSession,
+                    isLightTheme: true,
+                    accentColor: Color(hex: MinigameCatalog.timeLapse.primaryHex),
+                    onPlayAgain: { _ in },
                     onExit: {}
                 ),
                 size: size,
-                label: "PartyResultsView-\(deviceName)"
+                label: "BrainResultsView-\(deviceName)"
             )
+            appState.brainSession.leaveMatch()
         }
     }
 
