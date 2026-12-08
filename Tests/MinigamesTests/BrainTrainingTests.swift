@@ -366,7 +366,8 @@ final class BrainTrainingTests: XCTestCase {
 
         let finishCount = await recorder.count()
         XCTAssertEqual(finishCount, 1)
-        let first = try XCTUnwrap(await recorder.first())
+        let maybeFirst = await recorder.first()
+        let first = try XCTUnwrap(maybeFirst)
         XCTAssertEqual(first.0, 99)
         XCTAssertEqual(first.1, .speedMatch)
         XCTAssertEqual(first.2.first?.playerId, "p2")
