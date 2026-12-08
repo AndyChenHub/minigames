@@ -13,6 +13,11 @@ public enum CharacterPortraitCache {
         images[character] = rendered
         return rendered
     }
+
+    /// Drops cached portraits so newly hot-updated or reverted OTA sprites take effect immediately.
+    public static func invalidateAll() {
+        images.removeAll()
+    }
 }
 
 /// Sleek tactile 4-character selector dock for Mario, Luigi, Peach, and Yoshi.

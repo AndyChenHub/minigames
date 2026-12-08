@@ -25,15 +25,16 @@ public enum CharacterSpriteRenderer {
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format)
 
-        // Prefer pixel-verified 4x-supersampled 512x512 RGBA sprite bundled in Assets.xcassets
+        // Prefer active in-app OTA portrait override (when synced from GitHub), then pixel-verified Assets.xcassets sprite
         let assetName = "character_\(character.rawValue)"
-        if let bundled = UIImage(named: assetName, in: .main, compatibleWith: nil) {
+        if let sourceImage = OTAAssetStore.shared.portraitImage(for: character)
+            ?? UIImage(named: assetName, in: .main, compatibleWith: nil) {
             return renderer.image { ctx in
                 let cg = ctx.cgContext
                 cg.setAllowsAntialiasing(true)
                 cg.setShouldAntialias(true)
                 cg.interpolationQuality = .high
-                bundled.draw(in: CGRect(x: 0, y: 0, width: size, height: size))
+                sourceImage.draw(in: CGRect(x: 0, y: 0, width: size, height: size))
             }
         }
 

@@ -97,6 +97,13 @@ public final class FaceStore: ObservableObject {
         imageCache[hash] != nil || pngDataCache[hash] != nil
     }
 
+    /// Re-renders built-in mascot portraits immediately after an OTA sprite update or revert.
+    /// Previous builtin hashes stay cached in memory for the session so an already-started
+    /// `Wanted!` round never loses textures if background auto-sync finishes mid-game.
+    public func reloadBuiltinFaces() {
+        loadBuiltins()
+    }
+
     // MARK: - Photo Import & Vision Cropping
 
     public func importImages(_ images: [UIImage]) async -> FaceImportSummary {

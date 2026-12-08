@@ -79,6 +79,23 @@ public struct GitHubUpdateInfo: Equatable, Sendable {
     }
 }
 
+/// Summary of the latest commit on `main`, mirrored from `doggydaycare`'s updater readout.
+public struct GitHubCommitInfo: Equatable, Sendable {
+    public let sha: String
+    public let message: String
+    public let dateString: String?
+
+    public var shortSHA: String {
+        String(sha.prefix(7))
+    }
+
+    public init(sha: String, message: String, dateString: String?) {
+        self.sha = sha
+        self.message = message
+        self.dateString = dateString
+    }
+}
+
 public enum UpdateInstallRoute: Equatable, Sendable {
     /// Native iOS `itms-services://` OTA self-install (available whenever CI signs the `.ipa` with a cert).
     case nativeOTA(URL)
@@ -110,15 +127,43 @@ public final class GitHubUpdater: ObservableObject {
     @Published public private(set) var lastCheckedAt: Date?
     @Published public private(set) var statusMessage: String?
 
+    // Instant raw-GitHub OTA asset/config sync state (mirrors doggydaycare's boot.js / ui.js updater)
+    @Published public private(set) var latestCommit: GitHubCommitInfo?
+    @Published public private(set) var remoteOTAManifest: OTAManifestDTO?
+    @Published public private(set) var activeOTAMetadata: OTABundleMetadata?
+    @Published public private(set) var isOTAUpdateAvailable: Bool = false
+    @Published public private(set) var isApplyingOTA: Bool = false
+    @Published public private(set) var otaProgress: Double = 0.0
+    @Published public private(set) var otaStatusMessage: String?
+    @Published public private(set) var otaRevision: Int = 0
+    @Published public var autoSyncAssetsOnLaunch: Bool {
+        didSet {
+            UserDefaults.standard.set(autoSyncAssetsOnLaunch, forKey: Self.autoSyncDefaultsKey)
+        }
+    }
+
+    /// Invoked whenever hot-updated assets are activated or reverted so portrait caches reload live.
+    public var onOTAAssetsChanged: (() -> Void)?
+
     public let repoSlug: String
     public let pagesBaseURLString: String
     public let installedVersion: String
     public let installedBuild: Int
 
+    private static let autoSyncDefaultsKey = "minigames.autoSyncAssetsOnLaunch"
+    private let otaStore: OTAAssetStore
     private var activeDownloadSession: URLSession?
     private var activeDownloadTask: URLSessionDownloadTask?
     private var activeDownloadDelegate: IPADownloadDelegate?
     private var documentInteractionController: UIDocumentInteractionController?
+
+    public var rawMainBaseURLString: String {
+        "https://raw.githubusercontent.com/\(repoSlug)/main/"
+    }
+
+    public var otaManifestRawURL: URL {
+        URL(string: "\(rawMainBaseURLString)docs/ota-manifest.json")!
+    }
 
     public var sourceJSONURL: URL {
         URL(string: "https://raw.githubusercontent.com/\(repoSlug)/main/docs/source.json")!
@@ -132,13 +177,59 @@ public final class GitHubUpdater: ObservableObject {
         URL(string: "https://github.com/\(repoSlug)/releases")!
     }
 
-    public init() {
+    public var directIPADownloadOrReleasesURL: URL {
+        latestRelease?.ipaDownloadURL ?? repoReleasesURL
+    }
+
+    public var hasAnyUpdateAvailable: Bool {
+        isUpdateAvailable || isOTAUpdateAvailable
+    }
+
+    public var installedBuildDisplayLabel: String {
+        if let meta = activeOTAMetadata {
+            if let sha = meta.shortSHA {
+                return "v\(installedVersion) (Build \(installedBuild) · GitHub #\(sha))"
+            }
+            return "v\(installedVersion) (Build \(installedBuild) · Asset v\(meta.assetVersion))"
+        }
+        return "v\(installedVersion) (Build \(installedBuild) · Bundled IPA)"
+    }
+
+    public var remoteBuildDisplayLabel: String {
+        if isChecking && latestRelease == nil && latestCommit == nil && remoteOTAManifest == nil {
+            return "Checking…"
+        }
+        let base: String
+        if let latest = latestRelease {
+            base = "v\(latest.version)"
+        } else if let manifest = remoteOTAManifest {
+            base = "Asset v\(manifest.assetVersion)"
+        } else if latestCommit != nil {
+            base = "main"
+        } else {
+            return "Offline / unavailable"
+        }
+        if let sha = latestCommit?.shortSHA {
+            return "\(base) · #\(sha)"
+        }
+        return base
+    }
+
+    public var activeBannerMessage: String? {
+        let msg = otaStore.currentConfig()?.bannerMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (msg?.isEmpty == false) ? msg : nil
+    }
+
+    public init(otaStore: OTAAssetStore = .shared) {
         let info = Bundle.main.infoDictionary ?? [:]
+        self.otaStore = otaStore
         self.repoSlug = (info["MinigamesGitHubRepo"] as? String) ?? "AndyChenHub/minigames"
         self.pagesBaseURLString = ((info["MinigamesPagesURL"] as? String) ?? "https://andychenhub.github.io/minigames")
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         self.installedVersion = (info["CFBundleShortVersionString"] as? String) ?? "1.0.0"
         self.installedBuild = Int((info["CFBundleVersion"] as? String) ?? "1") ?? 1
+        self.autoSyncAssetsOnLaunch = (UserDefaults.standard.object(forKey: Self.autoSyncDefaultsKey) as? Bool) ?? true
+        self.activeOTAMetadata = otaStore.activeMetadata()
     }
 
     public var installedSemVer: SemVer {
@@ -288,21 +379,39 @@ public final class GitHubUpdater: ObservableObject {
             lastCheckedAt = Date()
         }
 
-        // 1. Try AltStore/SideStore/FlareStore source.json first (never API rate-limited, carries otaManifestURL).
-        // 2. Also query GitHub Releases API and pick whichever has the newest build, merging otaManifestURL if same version.
+        // Fetch AltStore source.json, GitHub Releases API, live OTA asset manifest, and latest main commit in parallel.
         async let sourceResult = fetchFromAltStoreSource()
         async let apiResult = fetchFromGitHubReleasesAPI()
+        async let otaResult = fetchOTAManifest()
+        async let commitResult = fetchLatestMainCommit()
 
         let srcInfo = await sourceResult
         let apiInfo = await apiResult
+        let manifestInfo = await otaResult
+        let commitInfo = await commitResult
+
+        if let commitInfo {
+            latestCommit = commitInfo
+        }
+        if let manifestInfo {
+            remoteOTAManifest = manifestInfo
+        }
+        activeOTAMetadata = otaStore.activeMetadata()
+        refreshOTAAvailability()
+
         let candidates = [srcInfo, apiInfo].compactMap { $0 }
         guard var best = candidates.max(by: { lhs, rhs in
             let lVer = SemVer(parsing: lhs.version, build: lhs.buildNumber) ?? SemVer(major: 0, minor: 0, patch: 0)
             let rVer = SemVer(parsing: rhs.version, build: rhs.buildNumber) ?? SemVer(major: 0, minor: 0, patch: 0)
             return lVer < rVer
         }) else {
-            if !silent {
-                statusMessage = "Could not reach GitHub Releases yet. Push to main to publish your first release!"
+            if !silent && remoteOTAManifest == nil && latestCommit == nil {
+                statusMessage = "Could not reach GitHub right now — check your internet connection."
+            } else if !silent && isOTAUpdateAvailable, let m = remoteOTAManifest {
+                statusMessage = "Live asset update v\(m.assetVersion) is ready from GitHub!"
+            }
+            if silent && shouldAutoSyncOTA {
+                await runInstantOTAUpdate(silent: true)
             }
             return
         }
@@ -332,10 +441,142 @@ public final class GitHubUpdater: ObservableObject {
         isUpdateAvailable = remoteVer > installedSemVer
 
         if isUpdateAvailable {
-            statusMessage = "Update v\(best.version) (Build \(best.buildNumber)) is ready from GitHub!"
+            statusMessage = "App v\(best.version) (Build \(best.buildNumber)) is ready from GitHub."
+        } else if isOTAUpdateAvailable, let m = remoteOTAManifest {
+            statusMessage = "Instant asset update v\(m.assetVersion) is ready from GitHub."
         } else if !silent {
             statusMessage = "You're up to date on v\(installedVersion) (Build \(installedBuild))."
         }
+
+        if silent && shouldAutoSyncOTA {
+            await runInstantOTAUpdate(silent: true)
+        }
+    }
+
+    private var shouldAutoSyncOTA: Bool {
+        autoSyncAssetsOnLaunch
+            && isOTAUpdateAvailable
+            && !isApplyingOTA
+            && !ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
+    }
+
+    private func refreshOTAAvailability() {
+        guard let manifest = remoteOTAManifest else {
+            isOTAUpdateAvailable = false
+            return
+        }
+        do {
+            try OTAAssetStore.validateManifest(manifest, installedVersion: installedSemVer)
+            isOTAUpdateAvailable = manifest.assetVersion > otaStore.effectiveAssetVersion()
+        } catch {
+            isOTAUpdateAvailable = false
+        }
+    }
+
+    /// Pulls `docs/ota-manifest.json` and every listed portrait/config asset straight from
+    /// `raw.githubusercontent.com/<repo>/main/`, verifies integrity (SHA-256 + PNG/JSON validation),
+    /// swaps atomically into `Application Support`, and reloads portrait caches immediately.
+    public func runInstantOTAUpdate(silent: Bool = false) async {
+        guard !isApplyingOTA else { return }
+        isApplyingOTA = true
+        otaProgress = 0.05
+        if !silent {
+            otaStatusMessage = "Connecting to github.com/\(repoSlug)…"
+        }
+        defer {
+            isApplyingOTA = false
+        }
+
+        let cacheBust = Int64(Date().timeIntervalSince1970 * 1000.0)
+        async let manifestTask = fetchOTAManifest(cacheBust: cacheBust)
+        async let commitTask = fetchLatestMainCommit()
+
+        let fetchedManifest = await manifestTask
+        let fetchedCommit = await commitTask
+        if let fetchedCommit {
+            latestCommit = fetchedCommit
+        }
+
+        guard let manifest = fetchedManifest else {
+            otaProgress = 0.0
+            if !silent {
+                otaStatusMessage = "Could not load ota-manifest.json from GitHub. Check your internet connection."
+            }
+            return
+        }
+
+        remoteOTAManifest = manifest
+
+        do {
+            try OTAAssetStore.validateManifest(manifest, installedVersion: installedSemVer)
+
+            var payloads: [String: Data] = [:]
+            let total = manifest.files.count
+            for (offset, entry) in manifest.files.enumerated() {
+                let step = offset + 1
+                let shortName = entry.path.split(separator: "/").last.map(String.init) ?? entry.key
+                otaProgress = Double(step) / Double(max(1, total)) * 0.90
+                if !silent {
+                    otaStatusMessage = "Syncing (\(step)/\(total)): \(shortName)…"
+                }
+
+                guard let fileURL = makeRawGitHubURL(relativePath: entry.path, cacheBust: cacheBust) else {
+                    throw OTAAssetError.invalidRemotePath(entry.path)
+                }
+                let data = try await fetchRawBytes(from: fileURL)
+                try OTAAssetStore.validatePayload(data, for: entry)
+                payloads[entry.key] = data
+            }
+
+            let activated = try otaStore.stageAndActivate(
+                manifest: manifest,
+                payloads: payloads,
+                commitSHA: latestCommit?.sha,
+                commitMessage: latestCommit?.message,
+                installedVersion: installedSemVer
+            )
+
+            activeOTAMetadata = activated
+            isOTAUpdateAvailable = false
+            otaProgress = 1.0
+            otaRevision &+= 1
+            onOTAAssetsChanged?()
+
+            let shaNote = activated.shortSHA.map { " · #\($0)" } ?? ""
+            otaStatusMessage = "Live assets synced (v\(activated.assetVersion)\(shaNote)) — reloaded in-app!"
+            if !silent {
+                ArcadeFeedback.shared.playButtonTap()
+            }
+        } catch {
+            otaProgress = 0.0
+            if !silent {
+                otaStatusMessage = "Update error: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Clears cached OTA assets and immediately restores the original sprites & tuning bundled in the `.ipa`.
+    public func revertOTAUpdate() {
+        otaStore.clearAll()
+        activeOTAMetadata = nil
+        otaProgress = 0.0
+        otaRevision &+= 1
+        refreshOTAAvailability()
+        onOTAAssetsChanged?()
+        otaStatusMessage = "Reverted to original bundled IPA files."
+    }
+
+    internal func makeRawGitHubURL(relativePath: String, cacheBust: Int64? = nil) -> URL? {
+        guard OTAAssetStore.isValidRemotePath(relativePath) else { return nil }
+        let encodedSegments = relativePath.split(separator: "/").compactMap {
+            String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
+        }
+        guard !encodedSegments.isEmpty else { return nil }
+        var urlString = rawMainBaseURLString + encodedSegments.joined(separator: "/")
+        if let cacheBust {
+            urlString += "?_cb=\(cacheBust)"
+        }
+        return URL(string: urlString)
     }
 
     /// Resolves the best automatic install route for the current device & release signing state.
@@ -731,6 +972,89 @@ public final class GitHubUpdater: ObservableObject {
         } catch {
             return nil
         }
+    }
+
+    private struct GitHubCommitDTO: Decodable {
+        struct InnerCommit: Decodable {
+            struct Committer: Decodable {
+                let date: String?
+            }
+            let message: String
+            let committer: Committer?
+        }
+        let sha: String
+        let commit: InnerCommit
+    }
+
+    private func fetchOTAManifest(cacheBust: Int64? = nil) async -> OTAManifestDTO? {
+        let cb = cacheBust ?? Int64(Date().timeIntervalSince1970 * 1000.0)
+        guard let url = makeRawGitHubURL(relativePath: "docs/ota-manifest.json", cacheBust: cb) else {
+            return nil
+        }
+        var req = URLRequest(url: url)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 10
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                return nil
+            }
+            return try JSONDecoder().decode(OTAManifestDTO.self, from: data)
+        } catch {
+            return nil
+        }
+    }
+
+    private func fetchLatestMainCommit() async -> GitHubCommitInfo? {
+        guard let url = URL(string: "https://api.github.com/repos/\(repoSlug)/commits/main") else {
+            return nil
+        }
+        var req = URLRequest(url: url)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 8
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                return nil
+            }
+            let dto = try JSONDecoder().decode(GitHubCommitDTO.self, from: data)
+            let firstLine = dto.commit.message
+                .split(whereSeparator: \.isNewline)
+                .first
+                .map(String.init)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? "Latest commit"
+            let formattedDate = dto.commit.committer?.date.flatMap(Self.formatCommitDate)
+            return GitHubCommitInfo(sha: dto.sha, message: firstLine, dateString: formattedDate)
+        } catch {
+            return nil
+        }
+    }
+
+    private func fetchRawBytes(from url: URL) async throws -> Data {
+        var req = URLRequest(url: url)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 20
+        let (data, response) = try await URLSession.shared.data(for: req)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw NSError(
+                domain: "GitHubUpdater",
+                code: http.statusCode,
+                userInfo: [NSLocalizedDescriptionKey: "Failed to fetch \(url.lastPathComponent) (HTTP \(http.statusCode))"]
+            )
+        }
+        return data
+    }
+
+    private static func formatCommitDate(_ iso: String) -> String? {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let date = parser.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
+        guard let date else { return nil }
+        let out = DateFormatter()
+        out.dateStyle = .medium
+        out.timeStyle = .short
+        return out.string(from: date)
     }
 
     private func extractBuildNumber(from text: String) -> Int? {

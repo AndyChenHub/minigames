@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "assetVersion": 1,
+  "minAppVersion": "1.0.0",
+  "files": [
+    {
+      "key": "game-config",
+      "kind": "config",
+      "path": "docs/game-config.json",
+      "sha256": "5d6a31df8a5cff0a89b615d10e664c60174ecb59198d76468479d1a86616f3c2"
+    },
+    {
+      "key": "character_mario",
+      "kind": "portrait",
+      "path": "Sources/App/Assets.xcassets/character_mario.imageset/character_mario.png",
+      "sha256": "24115962b0a16740ad1fb2cf902e2f57145d38dc733314be33eba705fd0294e4"
+    },
+    {
+      "key": "character_luigi",
+      "kind": "portrait",
+      "path": "Sources/App/Assets.xcassets/character_luigi.imageset/character_luigi.png",
+      "sha256": "e8fd4f0ee0c7b96e929a29fb6bb34ec72088c06d1a9d348cb1036b3a16b39925"
+    },
+    {
+      "key": "character_peach",
+      "kind": "portrait",
+      "path": "Sources/App/Assets.xcassets/character_peach.imageset/character_peach.png",
+      "sha256": "c743e846b384792615abe402a65b85303fc988f59eaa6250d2b1eb889b9b13ce"
+    },
+    {
+      "key": "character_yoshi",
+      "kind": "portrait",
+      "path": "Sources/App/Assets.xcassets/character_yoshi.imageset/character_yoshi.png",
+      "sha256": "d2a2140c402c13c1f6489b77e84290a845619cfcb84d9c7da874dc125c5022a0"
+    }
+  ]
+}

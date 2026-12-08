@@ -31,7 +31,64 @@ public struct WantedLevelSpec: Sendable, Equatable {
         motionSpeed <= 1e-6
     }
 
+    public func applying(tuning: OTAGameConfig.WantedTuning?) -> WantedLevelSpec {
+        guard let tuning else { return self }
+
+        let tunedDiameter: Double
+        if let d = tuning.faceDiameterNormalized, d.isFinite {
+            tunedDiameter = min(0.30, max(0.15, d))
+        } else {
+            tunedDiameter = faceDiameterNormalized
+        }
+
+        let tunedBonus: Double
+        if let b = tuning.soloTimeBonusSeconds, b.isFinite {
+            tunedBonus = min(15.0, max(1.0, b))
+        } else {
+            tunedBonus = soloTimeBonusSeconds
+        }
+
+        let levelOverride = tuning.levelOverrides?["\(level)"]
+        let tunedTitle: String
+        if let rawTitle = levelOverride?.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawTitle.isEmpty {
+            tunedTitle = String(rawTitle.prefix(28))
+        } else {
+            tunedTitle = title
+        }
+
+        let tunedFaces: Int
+        if let f = levelOverride?.totalFaces {
+            tunedFaces = min(260, max(4, f))
+        } else {
+            tunedFaces = totalFaces
+        }
+
+        let tunedSpeed: Double
+        if let s = levelOverride?.motionSpeed, s.isFinite {
+            tunedSpeed = min(0.35, max(0.0, s))
+        } else {
+            tunedSpeed = motionSpeed
+        }
+
+        return WantedLevelSpec(
+            level: level,
+            title: tunedTitle,
+            pattern: pattern,
+            totalFaces: tunedFaces,
+            faceDiameterNormalized: tunedDiameter,
+            motionSpeed: tunedSpeed,
+            enableSpotlightDarkness: enableSpotlightDarkness,
+            enableHeadTilt: enableHeadTilt,
+            soloTimeBonusSeconds: tunedBonus
+        )
+    }
+
     public static func spec(for rawLevel: Int) -> WantedLevelSpec {
+        baseSpec(for: rawLevel).applying(tuning: OTAAssetStore.shared.currentConfig()?.wanted)
+    }
+
+    private static func baseSpec(for rawLevel: Int) -> WantedLevelSpec {
         let level = max(1, rawLevel)
         let size = uniformFaceDiameterNormalized
 

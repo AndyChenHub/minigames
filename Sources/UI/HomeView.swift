@@ -333,12 +333,12 @@ public struct HomeView: View {
             }
 
             railActionButton(
-                systemImage: updater.isUpdateAvailable ? "arrow.down.circle.fill" : "arrow.down.circle",
+                systemImage: updater.hasAnyUpdateAvailable ? "arrow.down.circle.fill" : "arrow.down.circle",
                 label: "v\(updater.installedVersion)",
-                accessibilityLabel: updater.isUpdateAvailable
+                accessibilityLabel: updater.hasAnyUpdateAvailable
                     ? "Update available, installed version \(updater.installedVersion)"
                     : "App updates, version \(updater.installedVersion)",
-                showBadgeDot: updater.isUpdateAvailable,
+                showBadgeDot: updater.hasAnyUpdateAvailable,
                 isCompact: isCompact,
                 id: "home.updateButton"
             ) {

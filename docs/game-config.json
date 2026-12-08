@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "bannerMessage": null,
+  "wanted": {
+    "faceDiameterNormalized": 0.215,
+    "soloTimeBonusSeconds": 5.0,
+    "levelOverrides": {}
+  },
+  "catalogTaglines": {}
+}

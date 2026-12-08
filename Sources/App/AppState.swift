@@ -39,6 +39,12 @@ public final class AppState: ObservableObject {
         self.mathleticsViewModel = mathleticsVM
         self.brainSession = brainVM
 
+        // Immediately reload in-memory portrait caches when an OTA asset sync or revert completes
+        githubUpdater.onOTAAssetsChanged = { [weak store] in
+            CharacterPortraitCache.invalidateAll()
+            store?.reloadBuiltinFaces()
+        }
+
         // Automatically transition joined peers straight into Wanted! when Host starts
         session.onMatchStarted = { [weak self] epoch, config, deck, standings in
             guard let self else { return }
