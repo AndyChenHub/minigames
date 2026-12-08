@@ -320,7 +320,7 @@ struct MemoryMatrixGameView: View {
             return Color(red: 0.14, green: 0.22, blue: 0.26)
         }()
 
-        let canTap = session.phase == .playing && !isPreviewing && !isRevealingOutcome && !isFound
+        let canTap = session.phase == .playing && !session.isLocalEliminated && !isPreviewing && !isRevealingOutcome && !isFound
 
         return BrainTouchButton(
             accessibilityLabel: "Tile row \(coord.row + 1) column \(coord.col + 1)",
@@ -386,11 +386,12 @@ struct MemoryMatrixGameView: View {
     private func scheduleNextBoard(delayNs: UInt64) {
         isRevealingOutcome = true
         phaseTask?.cancel()
+        guard !session.isLocalEliminated else { return }
         phaseTask = Task {
             try? await Task.sleep(nanoseconds: delayNs)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                guard session.phase == .playing else { return }
+                guard session.phase == .playing, !session.isLocalEliminated else { return }
                 engine.advanceToNextBoard()
                 startPreviewTimer()
             }

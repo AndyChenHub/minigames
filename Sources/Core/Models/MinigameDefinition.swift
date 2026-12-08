@@ -14,6 +14,13 @@ public enum MinigameCategory: String, Codable, Hashable, CaseIterable, Sendable 
     }
 }
 
+public enum BrainSessionRule: Equatable, Hashable, Sendable {
+    /// Countdown speed sprint / attention / calculation drill.
+    case timed
+    /// Untimed memory or tracking challenge — no countdown clock, ends when all lives are lost.
+    case lives(count: Int)
+}
+
 public enum MinigameID: String, Codable, Hashable, CaseIterable, Sendable, Identifiable {
     case wanted = "wanted"
     case timber = "timber"
@@ -45,6 +52,30 @@ public enum MinigameID: String, Codable, Hashable, CaseIterable, Sendable, Ident
              .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
             return true
         }
+    }
+
+    /// Authentic session rule based on each game's genre and original release:
+    /// untimed memory/tracking games (`memoryMatrix`, `lowToHigh`, `headCount`) use 3 lives with no timer;
+    /// speed, reflex, attention, switching, and calculation games keep a countdown timer.
+    public var brainSessionRule: BrainSessionRule {
+        switch self {
+        case .memoryMatrix, .lowToHigh, .headCount:
+            return .lives(count: 3)
+        case .speedMatch, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow,
+             .triangleMath, .connectMaze, .numberCruncher, .timeLapse,
+             .wanted, .timber, .mathletics:
+            return .timed
+        }
+    }
+
+    public var usesLives: Bool {
+        if case .lives = brainSessionRule { return true }
+        return false
+    }
+
+    public var defaultLivesCount: Int {
+        if case .lives(let count) = brainSessionRule { return count }
+        return 0
     }
 }
 
@@ -170,7 +201,7 @@ public enum MinigameCatalog {
         title: "MEMORY MATRIX",
         shortTitle: "Matrix",
         subtitle: "Spatial Tile Pattern Recall",
-        summary: "A pattern of glowing tiles flashes briefly on a grid. Remember and tap every tile location as the matrix expands!",
+        summary: "A pattern of glowing tiles flashes briefly on a grid. Take your time recalling every tile — no timer, 3 lives as the matrix expands!",
         systemImage: "square.grid.3x3.fill",
         minPlayers: 1,
         maxPlayers: 8,
@@ -252,7 +283,7 @@ public enum MinigameCatalog {
         title: "LOW TO HIGH",
         shortTitle: "Low to High",
         subtitle: "Ascending Number Recall",
-        summary: "Sequential numbers starting from 1 stay visible until you tap 1, then flip hidden. Recall and tap every box in order!",
+        summary: "Sequential numbers starting from 1 stay visible until you tap 1, then flip hidden. No timer, 3 lives — tap every box in order!",
         systemImage: "arrow.up.right.square.fill",
         minPlayers: 1,
         maxPlayers: 8,
@@ -268,7 +299,7 @@ public enum MinigameCatalog {
         title: "HEAD COUNT",
         shortTitle: "Head Count",
         subtitle: "Cottage Crowd Tally",
-        summary: "Watch people walk in and out of the cottage doors and chimney, then enter the exact count left inside!",
+        summary: "Watch people walk in and out of the cottage doors and chimney, then enter the exact count left inside. No timer, 3 lives!",
         systemImage: "house.fill",
         minPlayers: 1,
         maxPlayers: 8,

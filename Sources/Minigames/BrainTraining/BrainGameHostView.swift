@@ -61,8 +61,38 @@ public struct BrainGameHostView: View {
 
                     BrainFeedbackStrip(feedback: session.feedback, isLightTheme: isLightTheme)
 
-                    activeGameBody
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ZStack {
+                        activeGameBody
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        if session.mode != .solo,
+                           session.usesLives,
+                           session.isLocalEliminated,
+                           session.phase == .playing,
+                           session.standings.contains(where: { $0.wrongCount < session.maxLives }) {
+                            VStack(spacing: 10) {
+                                Image(systemName: "heart.slash.fill")
+                                    .font(.system(size: 34, weight: .black))
+                                    .foregroundStyle(Color(red: 0.94, green: 0.28, blue: 0.34))
+                                Text("OUT OF LIVES")
+                                    .font(.system(size: 20, weight: .black, design: .rounded))
+                                    .foregroundStyle(.white)
+                                Text("Score: \(session.localScore) • Watching remaining players…")
+                                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.84))
+                                    .multilineTextAlignment(.center)
+                            }
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 20)
+                            .background(Color.black.opacity(0.76), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .stroke(Color.white.opacity(0.24), lineWidth: 1.4)
+                            )
+                            .padding(24)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 6)
@@ -182,13 +212,13 @@ public struct BrainGameHostView: View {
     private func countdownSubtitle(for id: MinigameID) -> String {
         switch id {
         case .speedMatch: return "MATCH EACH CARD TO THE PREVIOUS ONE!"
-        case .memoryMatrix: return "REMEMBER THE GLOWING TILES!"
+        case .memoryMatrix: return "REMEMBER THE GLOWING TILES! (3 LIVES • NO TIMER)"
         case .lostInMigration: return "FOLLOW THE CENTER BIRD!"
         case .colorMatch: return "TOP MEANING = BOTTOM INK COLOR?"
         case .chalkboardChallenge: return "TAP THE GREATER EXPRESSION!"
         case .ebbAndFlow: return "GREEN = POINT • ORANGE = MOVE"
-        case .lowToHigh: return "TAP NUMBERS LOWEST TO HIGHEST!"
-        case .headCount: return "COUNT WHO STAYS IN THE HOUSE!"
+        case .lowToHigh: return "TAP 1 TO HIDE, THEN RECALL! (3 LIVES)"
+        case .headCount: return "COUNT WHO STAYS INSIDE! (3 LIVES)"
         case .triangleMath: return "SOLVE DOWN TO THE BOTTOM TIP!"
         case .connectMaze: return "LINK A → 1 → B → 2 → C → 3!"
         case .numberCruncher: return "READ THE PROMPT & COUNT FAST!"

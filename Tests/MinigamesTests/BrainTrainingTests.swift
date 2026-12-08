@@ -383,4 +383,141 @@ final class BrainTrainingTests: XCTestCase {
         XCTAssertEqual(first.1, .speedMatch)
         XCTAssertEqual(first.2.first?.playerId, "p2")
     }
+
+    func testBrainSessionRulesAndUntimedBrainAgeIndependence() {
+        let livesGames: Set<MinigameID> = [.memoryMatrix, .lowToHigh, .headCount]
+        for id in MinigameID.allCases {
+            if livesGames.contains(id) {
+                XCTAssertEqual(id.brainSessionRule, .lives(count: 3), "\(id) should use 3 lives with no timer")
+                XCTAssertTrue(id.usesLives)
+                XCTAssertEqual(id.defaultLivesCount, 3)
+            } else {
+                XCTAssertEqual(id.brainSessionRule, .timed, "\(id) should keep a countdown timer")
+                XCTAssertFalse(id.usesLives)
+                XCTAssertEqual(id.defaultLivesCount, 0)
+            }
+        }
+
+        // Untimed lives games must never penalize longer thinking duration in Brain Age calculation
+        for id in livesGames {
+            let fastAge = BrainAgeCalculator.computeAge(gameId: id, correctCount: 6, wrongCount: 1, durationSeconds: 25, difficulty: 1)
+            let slowAge = BrainAgeCalculator.computeAge(gameId: id, correctCount: 6, wrongCount: 1, durationSeconds: 300, difficulty: 1)
+            XCTAssertEqual(fastAge, slowAge, "Untimed game \(id) Brain Age should not depend on elapsed duration")
+        }
+    }
+
+    func testBrainRaceArbiterLivesGameEndsOnAllEliminatedOrDisconnect() async throws {
+        let arbiter = BrainRaceArbiter()
+        let recorder = BrainFinishRecorder()
+        await arbiter.setFinishedHandler { epoch, gameId, standings in
+            await recorder.record(epoch: epoch, gameId: gameId, standings: standings)
+        }
+
+        let players = [
+            PlayerProfile(id: "p1", displayName: "Mario", character: .mario, isHost: true),
+            PlayerProfile(id: "p2", displayName: "Luigi", character: .luigi, isHost: false)
+        ]
+
+        // Even with enableAutoTimeout: true, a lives game resolves via lives (3), not countdown timeout
+        _ = await arbiter.startRace(
+            gameId: .lowToHigh,
+            epoch: 201,
+            config: BrainMatchConfig(difficulty: 1, durationSeconds: 30),
+            hostStartUptimeMs: MonotonicClock.nowMs() - 60_000,
+            players: players,
+            enableAutoTimeout: true
+        )
+
+        // p1 scores high then loses all 3 lives — p2 is still alive, so match continues
+        _ = await arbiter.submitProgress(
+            BrainProgressPayload(gameId: .lowToHigh, epoch: 201, seq: 1, playerId: "p1", score: 800, correctCount: 14, wrongCount: 3, currentStreak: 0, bestStreak: 10, roundsCompleted: 3)
+        )
+        let afterP1Out = await recorder.count()
+        XCTAssertEqual(afterP1Out, 0)
+
+        // p2 loses 2 lives — still alive
+        _ = await arbiter.submitProgress(
+            BrainProgressPayload(gameId: .lowToHigh, epoch: 201, seq: 1, playerId: "p2", score: 500, correctCount: 9, wrongCount: 2, currentStreak: 0, bestStreak: 5, roundsCompleted: 2)
+        )
+        let afterP2TwoMisses = await recorder.count()
+        XCTAssertEqual(afterP2TwoMisses, 0)
+
+        // p2 loses 3rd life — all players eliminated, race ends strictly once with p1 winning by score
+        _ = await arbiter.submitProgress(
+            BrainProgressPayload(gameId: .lowToHigh, epoch: 201, seq: 2, playerId: "p2", score: 500, correctCount: 9, wrongCount: 3, currentStreak: 0, bestStreak: 5, roundsCompleted: 3)
+        )
+        let afterAllOut = await recorder.count()
+        XCTAssertEqual(afterAllOut, 1)
+        let maybeFirst = await recorder.first()
+        let first = try XCTUnwrap(maybeFirst)
+        XCTAssertEqual(first.0, 201)
+        XCTAssertEqual(first.1, .lowToHigh)
+        XCTAssertEqual(first.2.first?.playerId, "p1")
+
+        // Second match: p1 eliminated, surviving p2 disconnects -> finishes cleanly without stranding p1
+        let disconnectRecorder = BrainFinishRecorder()
+        await arbiter.setFinishedHandler { epoch, gameId, standings in
+            await disconnectRecorder.record(epoch: epoch, gameId: gameId, standings: standings)
+        }
+        _ = await arbiter.startRace(
+            gameId: .memoryMatrix,
+            epoch: 202,
+            config: .standard,
+            hostStartUptimeMs: MonotonicClock.nowMs(),
+            players: players,
+            enableAutoTimeout: false
+        )
+        _ = await arbiter.submitProgress(
+            BrainProgressPayload(gameId: .memoryMatrix, epoch: 202, seq: 1, playerId: "p1", score: 300, correctCount: 6, wrongCount: 3, currentStreak: 0, bestStreak: 4, roundsCompleted: 2)
+        )
+        let beforeDisconnect = await disconnectRecorder.count()
+        XCTAssertEqual(beforeDisconnect, 0)
+
+        await arbiter.removePlayer(playerId: "p2")
+        let afterDisconnect = await disconnectRecorder.count()
+        XCTAssertEqual(afterDisconnect, 1)
+    }
+
+    @MainActor
+    func testSoloLivesGameEndsAfterThreeMissesAndIgnoresExtraInput() {
+        let store = FaceStore()
+        let session = P2PMultiplayerSession(faceStore: store, customPlayerId: "solo-1", customDisplayName: "SoloAce", customCharacter: .mario)
+        let vm = BrainSessionViewModel(p2pSession: session)
+        vm.eliminationRevealDelayNs = 0
+        defer { vm.leaveMatch() }
+
+        vm.startSolo(gameId: .lowToHigh, leadInMs: 0, seed: 42)
+        XCTAssertTrue(vm.usesLives)
+        XCTAssertEqual(vm.maxLives, 3)
+        XCTAssertEqual(vm.remainingLives, 3)
+        XCTAssertFalse(vm.isLocalEliminated)
+        XCTAssertEqual(vm.phase, .playing)
+
+        vm.recordCorrect(points: 40)
+        vm.recordWrong(feedbackText: "START AT 1!")
+        XCTAssertEqual(vm.remainingLives, 2)
+        XCTAssertEqual(vm.phase, .playing)
+
+        vm.recordWrong(feedbackText: "START AT 1!")
+        XCTAssertEqual(vm.remainingLives, 1)
+        XCTAssertEqual(vm.phase, .playing)
+
+        vm.recordWrong(feedbackText: "START AT 1!")
+        XCTAssertEqual(vm.remainingLives, 0)
+        XCTAssertTrue(vm.isLocalEliminated)
+        XCTAssertEqual(vm.phase, .finished)
+
+        // Post-elimination input must be ignored
+        vm.recordCorrect(points: 500)
+        vm.recordWrong()
+        XCTAssertEqual(vm.localScore, 40)
+        XCTAssertEqual(vm.localWrong, 3)
+
+        // Switching to a timed game resets usesLives back to false
+        vm.startSolo(gameId: .speedMatch, leadInMs: 0, seed: 43)
+        XCTAssertFalse(vm.usesLives)
+        XCTAssertEqual(vm.maxLives, 0)
+        XCTAssertEqual(vm.remainingLives, 0)
+        XCTAssertFalse(vm.isLocalEliminated)
+    }
 }

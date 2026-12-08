@@ -32,6 +32,10 @@ public final class BrainSessionViewModel: ObservableObject {
     @Published public private(set) var matchInstanceId: UInt64 = 0
     @Published public private(set) var config: BrainMatchConfig = .standard
     @Published public private(set) var remainingSeconds: Double = 60.0
+    @Published public private(set) var usesLives: Bool = false
+    @Published public private(set) var maxLives: Int = 0
+    @Published public private(set) var remainingLives: Int = 0
+    @Published public private(set) var isLocalEliminated: Bool = false
     @Published public private(set) var standings: [BrainPlayerProgress] = []
     @Published public private(set) var localScore: Int = 0
     @Published public private(set) var localCorrect: Int = 0
@@ -60,6 +64,10 @@ public final class BrainSessionViewModel: ObservableObject {
     private var leadInTask: Task<Void, Never>?
     private var feedbackClearTask: Task<Void, Never>?
     private var goFlashTask: Task<Void, Never>?
+    private var eliminationFinishTask: Task<Void, Never>?
+
+    /// Reveal delay before showing final results when a player spends their last life.
+    public var eliminationRevealDelayNs: UInt64 = 950_000_000
 
     public init(p2pSession: P2PMultiplayerSession) {
         self.p2pSession = p2pSession
@@ -118,6 +126,7 @@ public final class BrainSessionViewModel: ObservableObject {
         self.seed = overrideSeed ?? UInt64.random(in: 1...UInt64.max)
         self.currentEpoch &+= 1
         self.matchInstanceId &+= 1
+        configureSessionRule(for: gameId)
         resetLocalStats()
         self.remainingSeconds = config.durationSeconds
         self.standings = [
@@ -149,6 +158,7 @@ public final class BrainSessionViewModel: ObservableObject {
         self.currentEpoch = UInt64(Date().timeIntervalSince1970 * 1000) ^ UInt64.random(in: 1...UInt64.max)
         self.seed = overrideSeed ?? UInt64.random(in: 1...UInt64.max)
         self.matchInstanceId &+= 1
+        configureSessionRule(for: gameId)
         resetLocalStats()
 
         p2pSession.markMatchPhase(true)
@@ -178,7 +188,8 @@ public final class BrainSessionViewModel: ObservableObject {
                 config: configCopy,
                 hostStartUptimeMs: hostStartMs,
                 players: joinedRoster,
-                enableAutoTimeout: true
+                enableAutoTimeout: !gameId.usesLives,
+                maxLives: gameId.defaultLivesCount
             )
             guard !Task.isCancelled, self.currentEpoch == epochCopy, self.mode == .multiplayerHost else { return }
             let payload = BrainMatchStartPayload(
@@ -208,6 +219,7 @@ public final class BrainSessionViewModel: ObservableObject {
         self.matchInstanceId &+= 1
         self.remainingSeconds = payload.config.durationSeconds
         self.standings = payload.standings
+        configureSessionRule(for: payload.gameId)
         resetLocalStats()
         bindMultiplayerCallbacks()
         ArcadeFeedback.shared.prepareHaptics()
@@ -252,7 +264,7 @@ public final class BrainSessionViewModel: ObservableObject {
         feedbackText: String? = nil,
         playSound: Bool = true
     ) {
-        guard case .playing = phase else { return }
+        guard case .playing = phase, !isLocalEliminated else { return }
         localCorrect += 1
         localStreak += 1
         localBestStreak = max(localBestStreak, localStreak)
@@ -279,20 +291,44 @@ public final class BrainSessionViewModel: ObservableObject {
         feedbackText: String? = nil,
         roundCompleted: Bool = false
     ) {
-        guard case .playing = phase else { return }
+        guard case .playing = phase, !isLocalEliminated else { return }
         localWrong += 1
         localStreak = 0
         if roundCompleted {
             localRoundsCompleted += 1
         }
+
+        var didLoseFinalLife = false
+        if usesLives {
+            remainingLives = max(0, maxLives - localWrong)
+            if remainingLives == 0 {
+                isLocalEliminated = true
+                didLoseFinalLife = true
+            }
+        }
+
         shakeTrigger += 1
         ArcadeFeedback.shared.playWrong()
-        if let text = feedbackText {
-            flashFeedback(.wrong(text: text), durationNs: 680_000_000)
+
+        let resolvedFeedback: String? = {
+            guard usesLives else { return feedbackText }
+            let lifeCue = didLoseFinalLife
+                ? "OUT OF LIVES!"
+                : "\(remainingLives) \(remainingLives == 1 ? "LIFE" : "LIVES") LEFT"
+            if let text = feedbackText, !text.isEmpty {
+                return "\(text) • \(lifeCue)"
+            }
+            return lifeCue
+        }()
+        if let text = resolvedFeedback {
+            flashFeedback(.wrong(text: text), durationNs: didLoseFinalLife ? 950_000_000 : 760_000_000)
         }
+
         applyLocalProgressImmediately()
         if mode != .solo {
             sendProgressImmediately()
+        } else if didLoseFinalLife {
+            scheduleSoloEliminationFinish()
         }
     }
 
@@ -312,6 +348,14 @@ public final class BrainSessionViewModel: ObservableObject {
 
     // MARK: - Private Clock & Sync Helpers
 
+    private func configureSessionRule(for id: MinigameID) {
+        let lives = id.defaultLivesCount
+        usesLives = id.usesLives
+        maxLives = lives
+        remainingLives = lives
+        isLocalEliminated = false
+    }
+
     private func resetLocalStats() {
         localScore = 0
         localCorrect = 0
@@ -319,10 +363,28 @@ public final class BrainSessionViewModel: ObservableObject {
         localStreak = 0
         localBestStreak = 0
         localRoundsCompleted = 0
+        remainingLives = maxLives
+        isLocalEliminated = false
         feedback = nil
         disconnectBanner = nil
         progressSeq = 0
         lastCountdownTickSecond = -1
+    }
+
+    private func scheduleSoloEliminationFinish() {
+        eliminationFinishTask?.cancel()
+        let epochCopy = currentEpoch
+        let delayNs = eliminationRevealDelayNs
+        if delayNs == 0 {
+            finishSolo()
+            return
+        }
+        eliminationFinishTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delayNs)
+            guard !Task.isCancelled, let self else { return }
+            guard self.currentEpoch == epochCopy, self.mode == .solo, case .playing = self.phase else { return }
+            self.finishSolo()
+        }
     }
 
     private func applySynchronizedStart(_ payload: BrainMatchStartPayload, localStartMs: Int64) {
@@ -384,6 +446,8 @@ public final class BrainSessionViewModel: ObservableObject {
 
     private func startClockLoop() {
         clockTickTask?.cancel()
+        // Untimed lives-based games have no countdown clock or timeout sound.
+        guard !usesLives else { return }
         let sleepNs: UInt64 = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
             ? 1_000_000_000
             : 50_000_000
@@ -492,7 +556,7 @@ public final class BrainSessionViewModel: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             let synced = await self.arbiter.submitProgress(update)
-            guard epochCopy == self.currentEpoch, activeId == self.gameId else { return }
+            guard epochCopy == self.currentEpoch, activeId == self.gameId, self.phase != .finished else { return }
             self.standings = synced
             self.p2pSession.broadcast(
                 .brainStandingsSync(epoch: epochCopy, gameId: activeId, standings: synced),
@@ -503,6 +567,21 @@ public final class BrainSessionViewModel: ObservableObject {
 
     private func hostDidFinishRace(epoch: UInt64, gameId finishedGameId: MinigameID, finalStandings: [BrainPlayerProgress]) {
         guard mode == .multiplayerHost, epoch == currentEpoch, finishedGameId == gameId else { return }
+        if usesLives && eliminationRevealDelayNs > 0 {
+            eliminationFinishTask?.cancel()
+            let delayNs = eliminationRevealDelayNs
+            eliminationFinishTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: delayNs)
+                guard !Task.isCancelled, let self else { return }
+                guard self.mode == .multiplayerHost, epoch == self.currentEpoch, finishedGameId == self.gameId else { return }
+                self.p2pSession.broadcast(
+                    .brainMatchFinished(epoch: epoch, gameId: finishedGameId, finalStandings: finalStandings),
+                    reliable: true
+                )
+                self.finishMultiplayer(finalStandings: finalStandings)
+            }
+            return
+        }
         p2pSession.broadcast(
             .brainMatchFinished(epoch: epoch, gameId: finishedGameId, finalStandings: finalStandings),
             reliable: true
@@ -605,6 +684,8 @@ public final class BrainSessionViewModel: ObservableObject {
         feedbackClearTask = nil
         goFlashTask?.cancel()
         goFlashTask = nil
+        eliminationFinishTask?.cancel()
+        eliminationFinishTask = nil
         showGoFlash = false
     }
 }

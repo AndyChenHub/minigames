@@ -124,7 +124,7 @@ struct LowToHighGameView: View {
             let isFlippedHidden = engine.areNumbersHidden && !isRevealed && !isRevealingOutcome && !isWrong
             let showNumber = !isFlippedHidden
             let isStartTile = !engine.areNumbersHidden && !isRevealingOutcome && !isWrong && val == 1
-            let canTap = session.phase == .playing && !isRevealingOutcome && !isRevealed
+            let canTap = session.phase == .playing && !session.isLocalEliminated && !isRevealingOutcome && !isRevealed
 
             let bg: Color = {
                 if isWrong { return Color(red: 0.88, green: 0.22, blue: 0.22) }
@@ -239,11 +239,12 @@ struct LowToHighGameView: View {
             }
         }
         phaseTask?.cancel()
+        guard !session.isLocalEliminated else { return }
         phaseTask = Task {
             try? await Task.sleep(nanoseconds: delayNs)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                guard session.phase == .playing else { return }
+                guard session.phase == .playing, !session.isLocalEliminated else { return }
                 if isUITestQuiesce {
                     isRevealingOutcome = false
                     engine.advanceToNextBoard()
@@ -439,7 +440,7 @@ struct HeadCountGameView: View {
     }
 
     private func submitGuess() {
-        guard session.phase == .playing, isAnswering, let val = Int(typedInput) else { return }
+        guard session.phase == .playing, !session.isLocalEliminated, isAnswering, let val = Int(typedInput) else { return }
         let result = engine.submitAnswer(val)
         stage = .revealed(actual: result.actual, wasCorrect: result.correct)
         if result.correct {
@@ -449,11 +450,12 @@ struct HeadCountGameView: View {
             session.recordWrong(feedbackText: "THERE WERE \(result.actual) INSIDE!", roundCompleted: true)
         }
         transitionTask?.cancel()
+        guard !session.isLocalEliminated else { return }
         transitionTask = Task {
             try? await Task.sleep(nanoseconds: 1_150_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                guard session.phase == .playing else { return }
+                guard session.phase == .playing, !session.isLocalEliminated else { return }
                 engine.advanceToNextRound()
                 beginWatchingCurrentRound()
             }

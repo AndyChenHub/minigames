@@ -522,20 +522,41 @@ public struct LobbyView: View {
                             .frame(width: 156)
                         }
 
-                        HStack {
-                            Text("Time Limit")
-                                .font(.system(size: 15, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                            Spacer(minLength: 8)
-                            Picker("Time Limit", selection: $p2p.brainConfig.durationSeconds) {
-                                Text("45s").tag(45.0)
-                                Text("60s").tag(60.0)
-                                Text("90s").tag(90.0)
+                        if p2p.selectedGame.usesLives {
+                            HStack {
+                                Text("Format")
+                                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                HStack(spacing: 4) {
+                                    Image(systemName: "heart.fill")
+                                        .font(.system(size: 11, weight: .black))
+                                        .foregroundStyle(Color(red: 0.94, green: 0.28, blue: 0.34))
+                                    Text("\(p2p.selectedGame.defaultLivesCount) Lives • No Timer")
+                                        .font(.system(size: 12, weight: .black, design: .rounded))
+                                        .foregroundStyle(.white.opacity(0.92))
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.white.opacity(0.10), in: Capsule())
                             }
-                            .pickerStyle(.segmented)
-                            .frame(width: 156)
+                        } else {
+                            HStack {
+                                Text("Time Limit")
+                                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                Spacer(minLength: 8)
+                                Picker("Time Limit", selection: $p2p.brainConfig.durationSeconds) {
+                                    Text("45s").tag(45.0)
+                                    Text("60s").tag(60.0)
+                                    Text("90s").tag(90.0)
+                                }
+                                .pickerStyle(.segmented)
+                                .frame(width: 156)
+                            }
                         }
 
                         HStack(spacing: 10) {
@@ -603,6 +624,9 @@ public struct LobbyView: View {
              .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
             let def = MinigameCatalog.definition(for: game)
             let diff = p2p.brainConfig.difficulty >= 2 ? "Hard" : "Normal"
+            if game.usesLives {
+                return "\(game.defaultLivesCount) Lives • No Timer • \(diff) • \(def.subtitle) • Same seed for all players"
+            }
             return "\(Int(p2p.brainConfig.durationSeconds))s \(diff) • \(def.subtitle) • Same seed for all players"
         }
     }

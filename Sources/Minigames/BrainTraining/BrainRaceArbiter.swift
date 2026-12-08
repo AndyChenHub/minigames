@@ -76,6 +76,16 @@ public enum BrainAgeCalculator {
         }
     }
 
+    /// Target total `correctCount` corresponding to an ideal Brain Age of 20 for untimed lives-based games.
+    public static func peakCorrectForLivesGame(for gameId: MinigameID) -> Double {
+        switch gameId {
+        case .lowToHigh: return 42.0   // ~clearing boards 1–4 through 1–9+
+        case .headCount: return 8.0    // ~8 escalating cottage rounds
+        case .memoryMatrix: return 42.0
+        default: return peakCorrectPerMinute(for: gameId)
+        }
+    }
+
     public static func computeAge(
         gameId: MinigameID,
         correctCount: Int,
@@ -83,19 +93,26 @@ public enum BrainAgeCalculator {
         durationSeconds: Double,
         difficulty: Int
     ) -> Int {
-        let safeDuration = max(15.0, durationSeconds)
-        let scaledCorrectPerMin = Double(max(0, correctCount)) * (60.0 / safeDuration)
         let difficultyBonus = difficulty >= 2 ? 1.18 : 1.0
-        let target = peakCorrectPerMinute(for: gameId)
-        let speedRatio = min(1.0, (scaledCorrectPerMin * difficultyBonus) / max(1.0, target))
+        let progressRatio: Double
+        if gameId.usesLives {
+            // Untimed memory/tracking games score purely on depth reached + accuracy, never penalizing thinking time.
+            let target = peakCorrectForLivesGame(for: gameId)
+            progressRatio = min(1.0, (Double(max(0, correctCount)) * difficultyBonus) / max(1.0, target))
+        } else {
+            let safeDuration = max(15.0, durationSeconds)
+            let scaledCorrectPerMin = Double(max(0, correctCount)) * (60.0 / safeDuration)
+            let target = peakCorrectPerMinute(for: gameId)
+            progressRatio = min(1.0, (scaledCorrectPerMin * difficultyBonus) / max(1.0, target))
+        }
 
         let totalAttempts = correctCount + wrongCount
         let accuracy: Double = totalAttempts > 0
             ? Double(correctCount) / Double(totalAttempts)
             : 0.0
 
-        // Blend speed (70%) and accuracy (30%), matching classic Brain Age balance
-        let composite = totalAttempts == 0 ? 0.0 : (speedRatio * 0.70 + accuracy * 0.30)
+        // Blend depth/speed (70%) and accuracy (30%), matching classic Brain Age balance
+        let composite = totalAttempts == 0 ? 0.0 : (progressRatio * 0.70 + accuracy * 0.30)
         let rawAge = 80.0 - composite * 60.0
         return max(20, min(80, Int(rawAge.rounded())))
     }
@@ -103,10 +120,10 @@ public enum BrainAgeCalculator {
     public static func comment(for age: Int) -> String {
         switch age {
         case ...22: return "Peak sharpness! Razor-fast recall!"
-        case 23...29: return "Spry prefrontal cortex — awesome pace!"
+        case 23...29: return "Spry prefrontal cortex — awesome job!"
         case 30...39: return "Solid focus and steady accuracy."
-        case 40...52: return "Good warm-up — push speed next round!"
-        case 53...65: return "Room to sharpen — try another 60s sprint!"
+        case 40...52: return "Good warm-up — push even further next round!"
+        case 53...65: return "Room to sharpen — try another round!"
         default: return "Brain waking up — give it another go!"
         }
     }
@@ -119,6 +136,7 @@ public actor BrainRaceArbiter {
 
     private var epoch: UInt64 = 0
     private var gameId: MinigameID = .speedMatch
+    private var maxLives: Int = 0
     private var isFinished: Bool = false
     private var progressByPlayer: [String: BrainPlayerProgress] = [:]
     private var lastSeqByPlayer: [String: UInt32] = [:]
@@ -139,13 +157,16 @@ public actor BrainRaceArbiter {
         config: BrainMatchConfig,
         hostStartUptimeMs: Int64,
         players: [PlayerProfile],
-        enableAutoTimeout: Bool = true
+        enableAutoTimeout: Bool = true,
+        maxLives overrideMaxLives: Int? = nil
     ) -> [BrainPlayerProgress] {
         finishTask?.cancel()
         finishTask = nil
 
+        let resolvedMaxLives = max(0, overrideMaxLives ?? gameId.defaultLivesCount)
         self.gameId = gameId
         self.epoch = epoch
+        self.maxLives = resolvedMaxLives
         self.isFinished = false
         self.lastSeqByPlayer.removeAll()
         self.laneOrder = players.map(\.id)
@@ -160,7 +181,8 @@ public actor BrainRaceArbiter {
         }
         self.progressByPlayer = map
 
-        if enableAutoTimeout {
+        // Only timed games arm a countdown auto-finish task; lives games end once every joined player runs out of lives.
+        if enableAutoTimeout && resolvedMaxLives == 0 {
             let finishAtMs = hostStartUptimeMs + Int64((config.durationSeconds * 1000.0).rounded())
             let waitMs = max(50, finishAtMs - MonotonicClock.nowMs())
             let targetEpoch = epoch
@@ -174,7 +196,7 @@ public actor BrainRaceArbiter {
         return orderedStandings()
     }
 
-    public func submitProgress(_ update: BrainProgressPayload) -> [BrainPlayerProgress] {
+    public func submitProgress(_ update: BrainProgressPayload) async -> [BrainPlayerProgress] {
         guard update.epoch == epoch, update.gameId == gameId, !isFinished else {
             return orderedStandings()
         }
@@ -194,24 +216,46 @@ public actor BrainRaceArbiter {
         entry.roundsCompleted = max(entry.roundsCompleted, update.roundsCompleted)
         progressByPlayer[update.playerId] = entry
 
-        return orderedStandings()
+        let snapshot = orderedStandings()
+        if maxLives > 0 && allPlayersEliminated() {
+            await finishLocked()
+        }
+        return snapshot
     }
 
     public func finishByTimeout(epoch targetEpoch: UInt64) async {
         guard targetEpoch == epoch, !isFinished else { return }
-        isFinished = true
-        finishTask?.cancel()
-        finishTask = nil
-        let final = rankedStandings()
-        if let onFinished {
-            await onFinished(epoch, gameId, final)
-        }
+        await finishLocked()
     }
 
-    public func removePlayer(playerId: String) {
+    public func removePlayer(playerId: String) async {
         progressByPlayer.removeValue(forKey: playerId)
         lastSeqByPlayer.removeValue(forKey: playerId)
         laneOrder.removeAll { $0 == playerId }
+
+        // Prevent surviving/eliminated players from being stranded if the last active player leaves a lives match.
+        if maxLives > 0, !isFinished, !progressByPlayer.isEmpty, allPlayersEliminated() {
+            await finishLocked()
+        }
+    }
+
+    private func allPlayersEliminated() -> Bool {
+        guard maxLives > 0, !progressByPlayer.isEmpty else { return false }
+        return progressByPlayer.values.allSatisfy { $0.wrongCount >= maxLives }
+    }
+
+    private func finishLocked() async {
+        guard !isFinished else { return }
+        isFinished = true
+        finishTask?.cancel()
+        finishTask = nil
+        let finishedEpoch = epoch
+        let finishedGame = gameId
+        let final = rankedStandings()
+        let handler = onFinished
+        if let handler {
+            await handler(finishedEpoch, finishedGame, final)
+        }
     }
 
     public func stop() {

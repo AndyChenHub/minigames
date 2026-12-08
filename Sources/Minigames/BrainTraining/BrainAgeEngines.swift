@@ -57,7 +57,7 @@ public struct LowToHighEngine: Sendable, Equatable {
             let remaining = sortedValues.count - nextIndex
             if remaining == 0 {
                 let cleared = numberCount
-                numberCount = min(12, numberCount + 1)
+                numberCount = min(16, numberCount + 1)
                 peakCount = max(peakCount, numberCount)
                 return .boardCleared(count: cleared, nextCount: numberCount)
             }

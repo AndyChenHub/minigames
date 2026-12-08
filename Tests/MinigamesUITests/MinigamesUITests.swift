@@ -322,6 +322,7 @@ final class MinigamesUITests: XCTestCase {
             button: speedMatchBtn,
             screenName: "SpeedMatch",
             screenshotName: "09_SpeedMatch",
+            usesLives: false,
             screenBounds: screenBounds
         )
 
@@ -331,6 +332,7 @@ final class MinigamesUITests: XCTestCase {
             button: matrixBtn,
             screenName: "MemoryMatrix",
             screenshotName: "10_MemoryMatrix",
+            usesLives: true,
             screenBounds: screenBounds
         )
 
@@ -348,6 +350,7 @@ final class MinigamesUITests: XCTestCase {
             button: lowToHighBtn,
             screenName: "LowToHigh",
             screenshotName: "11_LowToHigh",
+            usesLives: true,
             screenBounds: screenBounds
         )
 
@@ -357,6 +360,7 @@ final class MinigamesUITests: XCTestCase {
             button: timeLapseBtn,
             screenName: "TimeLapse",
             screenshotName: "12_TimeLapse",
+            usesLives: false,
             screenBounds: screenBounds
         )
     }
@@ -365,12 +369,14 @@ final class MinigamesUITests: XCTestCase {
         button: XCUIElement,
         screenName: String,
         screenshotName: String,
+        usesLives: Bool,
         screenBounds: CGRect
     ) throws {
         let exitBtn = app.buttons["brain.exitButton"]
         let titleBadge = app.descendants(matching: .any)["brain.titleBadge"].firstMatch
         let scoreBadge = app.descendants(matching: .any)["brain.scoreBadge"].firstMatch
         let timerBadge = app.descendants(matching: .any)["brain.timerBadge"].firstMatch
+        let livesBadge = app.descendants(matching: .any)["brain.livesBadge"].firstMatch
         let stage = app.descendants(matching: .any)["brain.stage"].firstMatch
         let controls = app.descendants(matching: .any)["brain.controls"].firstMatch
 
@@ -378,13 +384,24 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(stage.waitForExistence(timeout: 6), "\(screenName) stage should render")
         XCTAssertTrue(controls.waitForExistence(timeout: 6), "\(screenName) controls should render")
 
+        let statusBadge: (String, XCUIElement)
+        if usesLives {
+            XCTAssertTrue(livesBadge.waitForExistence(timeout: 4), "\(screenName) should display lives badge")
+            XCTAssertFalse(timerBadge.exists, "\(screenName) should NOT display a countdown timer")
+            statusBadge = ("brain.livesBadge", livesBadge)
+        } else {
+            XCTAssertTrue(timerBadge.waitForExistence(timeout: 4), "\(screenName) should display timer badge")
+            XCTAssertFalse(livesBadge.exists, "\(screenName) should NOT display lives badge")
+            statusBadge = ("brain.timerBadge", timerBadge)
+        }
+
         assertNoOverlapsAndInBounds(
             screen: screenName,
             elements: [
                 ("brain.exitButton", exitBtn),
                 ("brain.titleBadge", titleBadge),
                 ("brain.scoreBadge", scoreBadge),
-                ("brain.timerBadge", timerBadge),
+                statusBadge,
                 ("brain.stage", stage),
                 ("brain.controls", controls)
             ],

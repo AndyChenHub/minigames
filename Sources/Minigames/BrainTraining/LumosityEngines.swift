@@ -138,7 +138,7 @@ public struct MemoryMatrixEngine: Sendable, Equatable {
 
     private static let minTilesNormal = 3
     private static let minTilesHard = 4
-    private static let maxTiles = 12
+    private static let maxTiles = 18
 
     public init(seed: UInt64, difficulty: Int = 1) {
         self.seed = seed

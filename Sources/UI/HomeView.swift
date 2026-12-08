@@ -646,7 +646,7 @@ public struct HomeView: View {
                 .tracking(1.3)
                 .foregroundStyle(Color(hex: 0x2DD4BF))
             Spacer()
-            Text("6 GAMES • 60s")
+            Text("6 GAMES")
                 .font(.system(size: 10, weight: .black, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.62))
                 .padding(.horizontal, 8)
@@ -762,6 +762,16 @@ public struct HomeView: View {
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
                             .background(Color.black.opacity(0.22), in: Capsule())
+                    } else if def.id.usesLives {
+                        HStack(spacing: 2) {
+                            Image(systemName: "heart.fill")
+                                .font(.system(size: 8.5, weight: .black))
+                            Text("\(def.id.defaultLivesCount)")
+                                .font(.system(size: 9.5, weight: .black, design: .monospaced))
+                        }
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.black.opacity(0.18), in: Capsule())
                     }
                 }
                 .foregroundStyle(isBrainAgeStyle ? .white : .black)

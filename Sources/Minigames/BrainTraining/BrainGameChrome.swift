@@ -80,6 +80,8 @@ struct BrainTopHUD: View {
     let accentColor: Color
     let onRequestExit: () -> Void
 
+    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
+
     private var textColor: Color {
         isLightTheme ? Color(red: 0.14, green: 0.14, blue: 0.18) : .white
     }
@@ -148,22 +150,62 @@ struct BrainTopHUD: View {
             .accessibilityIdentifier("brain.scoreBadge")
             .layoutPriority(1)
 
-            HStack(spacing: 4) {
-                Image(systemName: "timer")
-                    .font(.system(size: 11, weight: .black))
-                Text("\(secs)s")
-                    .font(.system(size: 14, weight: .black, design: .monospaced))
-                    .lineLimit(1)
+            if session.usesLives {
+                let isLastLife = session.remainingLives <= 1 && session.phase == .playing
+                HStack(spacing: 3) {
+                    ForEach(Array(0..<session.maxLives), id: \.self) { idx in
+                        let isAlive = idx < session.remainingLives
+                        Image(systemName: isAlive ? "heart.fill" : "heart")
+                            .font(.system(size: 13, weight: .black))
+                            .foregroundStyle(
+                                isAlive
+                                    ? Color(red: 0.92, green: 0.22, blue: 0.28)
+                                    : textColor.opacity(0.28)
+                            )
+                            .scaleEffect(isAlive ? 1.0 : 0.82)
+                    }
+                }
+                .animation(
+                    isUITestQuiesce ? nil : .spring(response: 0.24, dampingFraction: 0.58),
+                    value: session.remainingLives
+                )
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    isLastLife
+                        ? Color.red.opacity(isLightTheme ? 0.16 : 0.30)
+                        : pillBackground,
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule().stroke(
+                        isLastLife ? Color.red.opacity(0.75) : pillBorder,
+                        lineWidth: isLastLife ? 1.4 : 1
+                    )
+                )
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(session.remainingLives) of \(session.maxLives) lives remaining")
+                .accessibilityIdentifier("brain.livesBadge")
+                .layoutPriority(2)
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: "timer")
+                        .font(.system(size: 11, weight: .black))
+                    Text("\(secs)s")
+                        .font(.system(size: 14, weight: .black, design: .monospaced))
+                        .lineLimit(1)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(isUrgent ? .white : textColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(isUrgent ? Color.red.opacity(0.88) : pillBackground, in: Capsule())
+                .overlay(Capsule().stroke(isUrgent ? Color.white.opacity(0.6) : pillBorder, lineWidth: 1))
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("brain.timerBadge")
+                .layoutPriority(2)
             }
-            .fixedSize(horizontal: true, vertical: false)
-            .foregroundStyle(isUrgent ? .white : textColor)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(isUrgent ? Color.red.opacity(0.88) : pillBackground, in: Capsule())
-            .overlay(Capsule().stroke(isUrgent ? Color.white.opacity(0.6) : pillBorder, lineWidth: 1))
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("brain.timerBadge")
-            .layoutPriority(2)
         }
     }
 }
@@ -198,6 +240,16 @@ struct BrainMultiplayerStrip: View {
                                 Text("\(player.score)")
                                     .font(.system(size: 10, weight: .black, design: .monospaced))
                                     .foregroundStyle(accentColor)
+                                if session.usesLives {
+                                    let left = max(0, session.maxLives - player.wrongCount)
+                                    Text(left > 0 ? "♥\(left)" : "OUT")
+                                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                                        .foregroundStyle(
+                                            left > 0
+                                                ? Color(red: 0.92, green: 0.22, blue: 0.28)
+                                                : (isLightTheme ? Color.black.opacity(0.42) : Color.white.opacity(0.45))
+                                        )
+                                }
                             }
                             ZStack(alignment: .leading) {
                                 Capsule()
@@ -717,7 +769,10 @@ public struct BrainResultsView: View {
                             ArcadeFeedback.shared.playButtonTap()
                             onPlayAgain(selectedDifficulty)
                         } label: {
-                            Label("Play Again (\(Int(session.config.durationSeconds))s)", systemImage: "arrow.clockwise")
+                            let retryLabel = session.usesLives
+                                ? "Play Again (\(session.maxLives) Lives)"
+                                : "Play Again (\(Int(session.config.durationSeconds))s)"
+                            Label(retryLabel, systemImage: "arrow.clockwise")
                                 .font(.system(size: 17, weight: .black, design: .rounded))
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
