@@ -161,6 +161,7 @@ public struct WantedGameView: View {
                         .lineLimit(1)
                         .foregroundStyle(Color(red: 0.16, green: 0.06, blue: 0.01))
 
+                    let isMotionOff = isUITestQuiesce || reduceMotion
                     ZStack {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .fill(Color(red: 0.10, green: 0.08, blue: 0.12))
@@ -171,17 +172,23 @@ public struct WantedGameView: View {
                             )
                             .shadow(color: .black.opacity(0.35), radius: 5, y: 2)
 
-                        if let asset = viewModel.targetAsset {
+                        if !isInLeadIn, let asset = viewModel.targetAsset {
                             Image(uiImage: viewModel.faceStore.image(for: asset))
                                 .resizable()
                                 .interpolation(.high)
                                 .scaledToFit()
                                 .frame(width: 80, height: 80)
                                 .id(asset.id)
-                                .transition(.scale(scale: 0.72).combined(with: .opacity))
-                                .animation(.spring(response: 0.28, dampingFraction: 0.65), value: asset.id)
+                                .transition(isMotionOff ? .identity : .scale(scale: 0.84).combined(with: .opacity))
+                        } else if isInLeadIn {
+                            Text("?")
+                                .font(.system(size: 38, weight: .black, design: .rounded))
+                                .foregroundStyle(Color(red: 1.0, green: 0.84, blue: 0.32).opacity(0.75))
+                                .transition(isMotionOff ? .identity : .opacity)
                         }
                     }
+                    .animation(isMotionOff ? nil : .spring(response: 0.24, dampingFraction: 0.72), value: isInLeadIn)
+                    .animation(isMotionOff ? nil : .spring(response: 0.24, dampingFraction: 0.72), value: viewModel.targetAsset?.id)
                 }
                 .fixedSize()
                 .accessibilityElement(children: .combine)
@@ -319,59 +326,64 @@ public struct WantedGameView: View {
                 Color.black
 
                 if let board = viewModel.board {
-                    TimelineView(.animation(minimumInterval: nil, paused: isUITestQuiesce)) { _ in
-                        let nowMono = MonotonicClock.nowSeconds()
-                        let elapsed = viewModel.boardElapsedSeconds(atMonotonicSeconds: nowMono)
-                        let revealAge = max(0.0, nowMono - viewModel.revealStartMonotonic)
-                        let isRevealing: Bool = {
-                            if case .roundReveal = viewModel.phase { return true }
-                            return false
-                        }()
+                    ZStack {
+                        Color(red: 0.02, green: 0.02, blue: 0.04)
 
-                        Canvas { context, size in
-                            renderBoard(
-                                context: &context,
-                                size: size,
-                                board: board,
-                                elapsed: elapsed,
-                                isRevealing: isRevealing,
-                                revealAge: revealAge,
-                                nowMono: nowMono
-                            )
+                        if !isInLeadIn {
+                            TimelineView(.animation(minimumInterval: nil, paused: isUITestQuiesce)) { _ in
+                                let nowMono = MonotonicClock.nowSeconds()
+                                let elapsed = viewModel.boardElapsedSeconds(atMonotonicSeconds: nowMono)
+                                let revealAge = max(0.0, nowMono - viewModel.revealStartMonotonic)
+                                let isRevealing: Bool = {
+                                    if case .roundReveal = viewModel.phase { return true }
+                                    return false
+                                }()
+
+                                Canvas { context, size in
+                                    renderBoard(
+                                        context: &context,
+                                        size: size,
+                                        board: board,
+                                        elapsed: elapsed,
+                                        isRevealing: isRevealing,
+                                        revealAge: revealAge,
+                                        nowMono: nowMono
+                                    )
+                                }
+                            }
                         }
-                        .frame(width: fitted.width, height: fitted.height)
-                        .background(Color(red: 0.02, green: 0.02, blue: 0.04))
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .stroke(
-                                    viewModel.isTapLockedOut ? Color.red.opacity(0.85) : Color.white.opacity(0.12),
-                                    lineWidth: viewModel.isTapLockedOut ? 3 : 1.5
-                                )
-                        )
-                        .contentShape(Rectangle())
-                        .gesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { value in
-                                    guard !activeTouchProcessed else { return }
-                                    activeTouchProcessed = true
-                                    let nx = Double(value.location.x / max(1, fitted.width))
-                                    let ny = Double(value.location.y / max(1, fitted.height))
-                                    if nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1 {
-                                        viewModel.handleBoardTap(normalizedX: nx, normalizedY: ny)
-                                    }
-                                }
-                                .onEnded { _ in
-                                    activeTouchProcessed = false
-                                }
-                        )
-                        .modifier(ShakeEffect(amount: reduceMotion ? 0 : 10, animatableData: CGFloat(viewModel.shakeTrigger)))
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: viewModel.shakeTrigger)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Wanted Crowd Arena")
-                        .accessibilityAddTraits(.allowsDirectInteraction)
-                        .accessibilityIdentifier("wanted.arenaCanvas")
                     }
+                    .frame(width: fitted.width, height: fitted.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(
+                                viewModel.isTapLockedOut ? Color.red.opacity(0.85) : Color.white.opacity(0.12),
+                                lineWidth: viewModel.isTapLockedOut ? 3 : 1.5
+                            )
+                    )
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                guard !activeTouchProcessed else { return }
+                                activeTouchProcessed = true
+                                let nx = Double(value.location.x / max(1, fitted.width))
+                                let ny = Double(value.location.y / max(1, fitted.height))
+                                if nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1 {
+                                    viewModel.handleBoardTap(normalizedX: nx, normalizedY: ny)
+                                }
+                            }
+                            .onEnded { _ in
+                                activeTouchProcessed = false
+                            }
+                    )
+                    .modifier(ShakeEffect(amount: (isUITestQuiesce || reduceMotion) ? 0 : 10, animatableData: CGFloat(viewModel.shakeTrigger)))
+                    .animation((isUITestQuiesce || reduceMotion) ? nil : .easeOut(duration: 0.35), value: viewModel.shakeTrigger)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Wanted Crowd Arena")
+                    .accessibilityAddTraits(.allowsDirectInteraction)
+                    .accessibilityIdentifier("wanted.arenaCanvas")
                 }
 
                 // Ready Lead-In Title / 3-2-1-GO Countdown Overlay
@@ -446,6 +458,11 @@ public struct WantedGameView: View {
         }
     }
 
+    private var isInLeadIn: Bool {
+        if case .readyLeadIn = viewModel.phase { return true }
+        return false
+    }
+
     private var boardHasDarkness: Bool {
         viewModel.board?.levelSpec.enableSpotlightDarkness ?? false
     }
@@ -478,23 +495,26 @@ public struct WantedGameView: View {
         let targetCx = CGFloat(targetPose.x) * size.width
         let targetCy = CGFloat(targetPose.y) * size.height
 
-        // Crisp elastic spring pop-in when a new round opens (completes cleanly in 0.22s!)
+        // Crisp fade-and-pop only after play starts (faces stay hidden during countdown/lead-in).
+        let allowMotion = !isUITestQuiesce && !reduceMotion
+        let entranceDuration = 0.16
+        let entranceU = (!isRevealing && allowMotion && elapsed >= 0 && elapsed < entranceDuration)
+            ? (elapsed / entranceDuration)
+            : 1.0
         let entranceScale: CGFloat = {
-            guard !isRevealing, elapsed >= 0, elapsed < 0.22 else { return 1.0 }
-            let u = elapsed / 0.22
-            // Snappy Nintendo overshoot curve: 0.35 -> 1.07 -> 1.0
-            let overshoot = 1.0 + 0.07 * sin(u * .pi)
-            let ease = 1.0 - pow(1.0 - u, 3.0)
-            return CGFloat((0.35 + 0.65 * ease) * overshoot)
+            guard entranceU < 1.0 else { return 1.0 }
+            let ease = 1.0 - pow(1.0 - entranceU, 3.0)
+            let overshoot = 1.0 + 0.04 * sin(entranceU * .pi)
+            return CGFloat((0.86 + 0.14 * ease) * overshoot)
         }()
+        let entranceOpacity: Double = entranceU < 1.0 ? min(1.0, entranceU / 0.45) : 1.0
 
         if !isRevealing {
             // Single back-to-front pass with subtle depth shadow & organic micro-breathe
-            let allowBreathe = !isUITestQuiesce && !reduceMotion
             for (entityIdx, entity) in board.entities.enumerated() {
                 guard let resolved = resolvedImages[entity.faceId] else { continue }
                 let pose = board.pose(for: entity, at: elapsed)
-                let breathe: CGFloat = allowBreathe
+                let breathe: CGFloat = allowMotion
                     ? CGFloat(1.0 + sin(elapsed * 3.1 + Double(entityIdx) * 0.9) * 0.016)
                     : 1.0
                 let diameterPx = CGFloat(pose.diameter) * size.width * entranceScale * breathe
@@ -505,10 +525,13 @@ public struct WantedGameView: View {
                 let shR = diameterPx * 0.44
                 context.fill(
                     Path(ellipseIn: CGRect(x: cx - shR, y: cy - shR + diameterPx * 0.09, width: shR * 2, height: shR * 2)),
-                    with: .color(Color.black.opacity(0.28))
+                    with: .color(Color.black.opacity(0.28 * entranceOpacity))
                 )
 
                 var faceCtx = context
+                if entranceOpacity < 1.0 {
+                    faceCtx.opacity = entranceOpacity
+                }
                 faceCtx.translateBy(x: cx, y: cy)
                 if abs(pose.rotationRadians) > 0.001 {
                     faceCtx.rotate(by: .radians(pose.rotationRadians))
