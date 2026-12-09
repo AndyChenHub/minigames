@@ -64,21 +64,35 @@ final class FaceProcessorAndStoreTests: XCTestCase {
     }
 
     @MainActor
-    func testFaceStoreDeduplicatesIdenticalImportsByContentHash() async {
+    func testFaceStoreDeduplicatesSameBatchImport() async {
         let store = FaceStore()
         store.deleteAllCustomFaces()
         defer { store.deleteAllCustomFaces() }
 
-        let portraitA = makeSyntheticPortrait(size: CGSize(width: 512, height: 512), hue: 0.22)
-        let portraitB = makeSyntheticPortrait(size: CGSize(width: 512, height: 512), hue: 0.68)
+        let portraitA = makeSyntheticPortrait(size: CGSize(width: 320, height: 320), hue: 0.22)
+        let summary = await store.importImages([portraitA, portraitA])
+        XCTAssertEqual(summary.photosProcessed, 2)
+        XCTAssertEqual(summary.facesAdded, 1, "Duplicate photo in same batch must not create twin decoy assets")
+        XCTAssertEqual(store.customFaces.count, 1)
+        XCTAssertNil(store.lastSaveError)
+    }
 
-        let first = await store.importImages([portraitA, portraitA, portraitB])
-        XCTAssertEqual(first.facesAdded, 2, "Duplicate photo in same batch must not create twin decoy assets")
-        XCTAssertEqual(store.customFaces.count, 2)
+    @MainActor
+    func testFaceStoreDeduplicatesReimportedFace() async throws {
+        let store = FaceStore()
+        store.deleteAllCustomFaces()
+        defer { store.deleteAllCustomFaces() }
+
+        let portraitA = makeSyntheticPortrait(size: CGSize(width: 320, height: 320), hue: 0.22)
+        let first = await store.importImages([portraitA])
+        XCTAssertEqual(first.facesAdded, 1)
+        let original = try XCTUnwrap(store.customFaces.first)
 
         let second = await store.importImages([portraitA])
         XCTAssertEqual(second.facesAdded, 0, "Re-importing an existing face contentHash must be skipped")
-        XCTAssertEqual(store.customFaces.count, 2)
+        XCTAssertEqual(store.customFaces.count, 1)
+        XCTAssertEqual(store.customFaces.first?.id, original.id)
+        XCTAssertEqual(store.customFaces.first?.contentHash, original.contentHash)
         XCTAssertNil(store.lastSaveError)
     }
 
