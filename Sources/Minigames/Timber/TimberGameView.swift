@@ -7,6 +7,9 @@ public struct TimberGameView: View {
     let onExit: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @GestureState private var isLeftDragActive = false
+    @GestureState private var isRightDragActive = false
     @State private var showExitConfirm = false
     @State private var leftTouchActive = false
     @State private var rightTouchActive = false
@@ -218,6 +221,9 @@ public struct TimberGameView: View {
                         .contentShape(Rectangle())
                         .gesture(
                             DragGesture(minimumDistance: 0)
+                                .updating($isLeftDragActive) { _, state, _ in
+                                    state = true
+                                }
                                 .onChanged { _ in
                                     guard !leftTouchActive else { return }
                                     leftTouchActive = true
@@ -236,6 +242,9 @@ public struct TimberGameView: View {
                         .contentShape(Rectangle())
                         .gesture(
                             DragGesture(minimumDistance: 0)
+                                .updating($isRightDragActive) { _, state, _ in
+                                    state = true
+                                }
                                 .onChanged { _ in
                                     guard !rightTouchActive else { return }
                                     rightTouchActive = true
@@ -249,6 +258,32 @@ public struct TimberGameView: View {
                         .accessibilityLabel("Chop Right Side")
                         .accessibilityAddTraits(.isButton)
                         .accessibilityIdentifier("timber.rightTapZone")
+                }
+                .onChange(of: isLeftDragActive) { _, active in
+                    if !active { leftTouchActive = false }
+                }
+                .onChange(of: isRightDragActive) { _, active in
+                    if !active { rightTouchActive = false }
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase != .active {
+                        leftTouchActive = false
+                        rightTouchActive = false
+                    }
+                }
+                .onChange(of: showExitConfirm) { _, showing in
+                    if showing {
+                        leftTouchActive = false
+                        rightTouchActive = false
+                    }
+                }
+                .onChange(of: viewModel.phase) { _, _ in
+                    leftTouchActive = false
+                    rightTouchActive = false
+                }
+                .onDisappear {
+                    leftTouchActive = false
+                    rightTouchActive = false
                 }
 
                 VStack {

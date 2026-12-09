@@ -1,18 +1,35 @@
 import SwiftUI
 
 /// Dedicated Create Room (Host) & Join Room (Client) local multiplayer lobby.
-/// Matches the tactile cobalt tabletop console language with embedded character selection,
-/// crisp room-code plaque, color-coded game selector pills, and physical 3D start keycap.
+/// Follows the obsidian party-stage grammar with embedded character selection,
+/// crisp room-code plaque, validated code/name entry, and soft-elevated actions.
 public struct LobbyView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var p2p: P2PMultiplayerSession
     @ObservedObject var faceStore: FaceStore
 
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var focusedField: LobbyField?
     @State private var roomCodeInput = ""
     @State private var showFaceStudio = false
 
+    private enum LobbyField: Hashable {
+        case roomCode
+        case displayName
+    }
+
     private let emojiChoices = ["⚡️", "🔥", "👑", "🚀", "🎯", "🦊", "👾", "🌟"]
+
+    private var sanitizedRoomCode: String {
+        let allowed = roomCodeInput.uppercased().unicodeScalars.filter { scalar in
+            (scalar >= "A" && scalar <= "Z") || (scalar >= "0" && scalar <= "9")
+        }
+        return String(String.UnicodeScalarView(allowed).prefix(4))
+    }
+
+    private var canSubmitRoomCode: Bool {
+        sanitizedRoomCode.count == 4 && p2p.phase != .connecting
+    }
 
     public init(appState: AppState, p2p: P2PMultiplayerSession, faceStore: FaceStore) {
         self.appState = appState
@@ -61,7 +78,8 @@ public struct LobbyView: View {
                                 Text(err)
                                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                                     .foregroundStyle(ArcadeTheme.textPrimary)
-                                Spacer()
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 4)
                             }
                             .padding(12)
                             .background(Color(hex: 0x3D2812), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -69,12 +87,14 @@ public struct LobbyView: View {
                                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                                     .strokeBorder(ArcadeTheme.gold.opacity(0.45), lineWidth: 1)
                             )
+                            .accessibilityElement(children: .combine)
                         }
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 12)
                     .padding(.bottom, 28)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
             .navigationTitle(navigationHeaderTitle)
             .navigationBarTitleDisplayMode(.inline)
@@ -122,22 +142,15 @@ public struct LobbyView: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "antenna.radiowaves.left.and.right")
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.system(size: 17, weight: .bold))
                 Text("Start hosting room")
-                    .font(.system(size: 16, weight: .black, design: .rounded))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
             }
-            .foregroundStyle(ArcadeTheme.inkOnGold)
+            .foregroundStyle(ArcadeTheme.stageInk)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
+            .frame(minHeight: 52)
         }
-        .buttonStyle(
-            TactileKeycapStyle(
-                fill: ArcadeTheme.goldButtonGradient,
-                lipColor: ArcadeTheme.goldLip,
-                cornerRadius: 18,
-                lipHeight: 4
-            )
-        )
+        .buttonStyle(StageActionButtonStyle(variant: .primaryWhite, cornerRadius: 14))
         .accessibilityIdentifier("lobby.hostRoomButton")
     }
 
@@ -159,52 +172,103 @@ public struct LobbyView: View {
                     p2p.startBrowsing()
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(ArcadeTheme.sky)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 34, height: 34)
                         .background(ArcadeTheme.sky.opacity(0.16), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .disabled(p2p.phase == .connecting)
                 .accessibilityLabel("Refresh nearby rooms")
                 .accessibilityIdentifier("lobby.refreshScanButton")
             }
 
             HStack(spacing: 10) {
                 TextField("4-letter code", text: $roomCodeInput)
+                    .focused($focusedField, equals: .roomCode)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
+                    .submitLabel(.join)
+                    .onChange(of: roomCodeInput) { _, newValue in
+                        let cleaned = String(
+                            String.UnicodeScalarView(
+                                newValue.uppercased().unicodeScalars.filter { scalar in
+                                    (scalar >= "A" && scalar <= "Z") || (scalar >= "0" && scalar <= "9")
+                                }
+                            ).prefix(4)
+                        )
+                        if cleaned != newValue {
+                            roomCodeInput = cleaned
+                        }
+                    }
+                    .onSubmit {
+                        guard canSubmitRoomCode else { return }
+                        focusedField = nil
+                        ArcadeFeedback.shared.playButtonTap()
+                        p2p.tryJoinByCode(sanitizedRoomCode)
+                    }
                     .font(.system(size: 17, weight: .black, design: .monospaced))
                     .tracking(2.0)
                     .foregroundStyle(ArcadeTheme.textPrimary)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
+                    .frame(minHeight: 46)
                     .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .strokeBorder(ArcadeTheme.cardBorder, lineWidth: 1)
+                            .strokeBorder(
+                                focusedField == .roomCode ? ArcadeTheme.sky.opacity(0.75) : ArcadeTheme.cardBorder,
+                                lineWidth: 1.1
+                            )
                     )
                     .accessibilityIdentifier("lobby.roomCodeField")
 
                 Button {
+                    focusedField = nil
                     ArcadeFeedback.shared.playButtonTap()
-                    p2p.tryJoinByCode(roomCodeInput)
+                    p2p.tryJoinByCode(sanitizedRoomCode)
                 } label: {
-                    Text("Join")
-                        .font(.system(size: 15, weight: .black, design: .rounded))
-                        .foregroundStyle(ArcadeTheme.stageInk)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 12)
+                    Group {
+                        if p2p.phase == .connecting {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(ArcadeTheme.stageInk)
+                        } else {
+                            Text("Join")
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                        }
+                    }
+                    .foregroundStyle(ArcadeTheme.stageInk)
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 46)
                 }
-                .buttonStyle(
-                    TactileKeycapStyle(
-                        fill: ArcadeTheme.skyButtonGradient,
-                        lipColor: ArcadeTheme.skyLip,
-                        cornerRadius: 13,
-                        lipHeight: 3
-                    )
-                )
-                .disabled(roomCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .opacity(roomCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.50 : 1.0)
+                .buttonStyle(StageActionButtonStyle(variant: .tintedAccent(ArcadeTheme.sky), cornerRadius: 13))
+                .disabled(!canSubmitRoomCode)
+                .opacity(canSubmitRoomCode ? 1.0 : 0.45)
                 .accessibilityIdentifier("lobby.joinByCodeButton")
+            }
+
+            if !sanitizedRoomCode.isEmpty && sanitizedRoomCode.count < 4 {
+                Text("Enter all 4 characters of your friend's room code.")
+                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(ArcadeTheme.textTertiary)
+            } else if p2p.phase == .connecting {
+                HStack(spacing: 8) {
+                    Text("Connecting to room \(p2p.roomCode)…")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.sky)
+                    Spacer()
+                    Button("Cancel") {
+                        ArcadeFeedback.shared.playButtonTap()
+                        p2p.startBrowsing()
+                    }
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(ArcadeTheme.textPrimary)
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
             }
 
             Rectangle()
@@ -252,19 +316,24 @@ public struct LobbyView: View {
                                 .background(ArcadeTheme.gold, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                             VStack(alignment: .leading, spacing: 1) {
-                                Text("\(room.hostName)'s room")
+                                Text("\(room.hostName.isEmpty ? "Host" : room.hostName)'s room")
                                     .font(.system(size: 14.5, weight: .heavy, design: .rounded))
                                     .foregroundStyle(ArcadeTheme.textPrimary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
                                 Text("\(MinigameCatalog.definition(for: room.gameId).shortTitle), \(room.playerCount) player\(room.playerCount == 1 ? "" : "s")")
                                     .font(.system(size: 12, weight: .medium, design: .rounded))
                                     .foregroundStyle(ArcadeTheme.textSecondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
                             }
-                            Spacer()
+                            Spacer(minLength: 6)
                             Image(systemName: "arrow.right.circle.fill")
                                 .font(.system(size: 22))
                                 .foregroundStyle(ArcadeTheme.mint)
                         }
                         .padding(11)
+                        .frame(minHeight: 54)
                         .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -272,6 +341,7 @@ public struct LobbyView: View {
                         )
                     }
                     .buttonStyle(CartridgePressStyle(depth: 1.5))
+                    .disabled(p2p.phase == .connecting)
                 }
             }
         }
@@ -332,10 +402,13 @@ public struct LobbyView: View {
                     Text(p2p.role == .host ? "Close room" : "Leave room")
                         .font(.system(size: 12.5, weight: .bold, design: .rounded))
                         .foregroundStyle(Color(hex: 0xFF8C82))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 9)
                         .background(ArcadeTheme.coral.opacity(0.14), in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("lobby.leaveRoomButton")
             }
         }
@@ -362,14 +435,21 @@ public struct LobbyView: View {
                         showFaceStudio = true
                     } label: {
                         Label("Faces (\(faceStore.activeLocalDeck.count))", systemImage: "face.smiling")
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
                             .foregroundStyle(ArcadeTheme.gold)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
             }
 
             VStack(spacing: 7) {
                 ForEach(p2p.players) { player in
+                    let shownName = player.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "Player"
+                        : player.displayName
                     HStack(spacing: 10) {
                         Image(uiImage: CharacterPortraitCache.portrait(for: player.character))
                             .resizable()
@@ -381,16 +461,17 @@ public struct LobbyView: View {
 
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 6) {
-                                Text(player.displayName)
+                                Text(shownName)
                                     .font(.system(size: 14.5, weight: .bold, design: .rounded))
                                     .foregroundStyle(ArcadeTheme.textPrimary)
                                     .lineLimit(1)
+                                    .truncationMode(.tail)
                                 if player.isHost {
                                     Text("Host")
-                                        .font(.system(size: 10, weight: .heavy, design: .rounded))
+                                        .font(.system(size: 11, weight: .heavy, design: .rounded))
                                         .foregroundStyle(ArcadeTheme.inkOnGold)
                                         .fixedSize(horizontal: true, vertical: false)
-                                        .padding(.horizontal, 6)
+                                        .padding(.horizontal, 7)
                                         .padding(.vertical, 2)
                                         .background(ArcadeTheme.gold, in: Capsule())
                                 }
@@ -462,8 +543,8 @@ public struct LobbyView: View {
                                         .lineLimit(1)
                                 }
                                 .foregroundStyle(isSelected ? selectedFg : ArcadeTheme.textPrimary)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
+                                .padding(.horizontal, 13)
+                                .frame(minHeight: 44)
                                 .background(
                                     isSelected ? selectedBg : ArcadeTheme.surfaceWell,
                                     in: Capsule()
@@ -476,6 +557,7 @@ public struct LobbyView: View {
                                 )
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                             .accessibilityIdentifier("lobby.gamePill.\(item.id.rawValue)")
                         }
                     }
@@ -495,6 +577,8 @@ public struct LobbyView: View {
             .consolePanel(cornerRadius: 21, fill: ArcadeTheme.surfaceRaised, borderColor: gameColor.opacity(0.32))
 
             Button {
+                guard !appState.isTransitioningToMatch else { return }
+                focusedField = nil
                 ArcadeFeedback.shared.playButtonTap()
                 appState.launchHostMultiplayerGame()
             } label: {
@@ -506,20 +590,14 @@ public struct LobbyView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                 }
-                .font(.system(size: 17, weight: .black, design: .rounded))
-                .foregroundStyle(ArcadeTheme.inkOnGold)
+                .font(.system(size: 16.5, weight: .bold, design: .rounded))
+                .foregroundStyle(ArcadeTheme.stageInk)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
+                .frame(minHeight: 54)
             }
-            .buttonStyle(
-                TactileKeycapStyle(
-                    fill: ArcadeTheme.goldButtonGradient,
-                    lipColor: ArcadeTheme.goldLip,
-                    cornerRadius: 18,
-                    lipHeight: 4,
-                    topRimOpacity: 0.45
-                )
-            )
+            .buttonStyle(StageActionButtonStyle(variant: .primaryWhite, cornerRadius: 15))
+            .disabled(appState.isTransitioningToMatch)
+            .opacity(appState.isTransitioningToMatch ? 0.65 : 1.0)
             .accessibilityIdentifier("lobby.startMatchButton")
         } else {
             let def = MinigameCatalog.definition(for: p2p.selectedGame)
@@ -662,23 +740,37 @@ public struct LobbyView: View {
                 } label: {
                     Text(p2p.localBadgeEmoji)
                         .font(.system(size: 22))
-                        .frame(width: 44, height: 44)
+                        .frame(width: 46, height: 46)
                         .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .strokeBorder(ArcadeTheme.cardBorder, lineWidth: 1)
                         )
                 }
+                .accessibilityLabel("Choose player badge")
 
                 TextField("Your name", text: $p2p.localDisplayName)
+                    .focused($focusedField, equals: .displayName)
+                    .submitLabel(.done)
+                    .onChange(of: p2p.localDisplayName) { _, newValue in
+                        if newValue.count > 24 {
+                            p2p.localDisplayName = String(newValue.prefix(24))
+                        }
+                    }
+                    .onSubmit {
+                        focusedField = nil
+                    }
                     .font(.system(size: 15.5, weight: .bold, design: .rounded))
                     .foregroundStyle(ArcadeTheme.textPrimary)
                     .padding(.horizontal, 13)
-                    .padding(.vertical, 11)
+                    .frame(minHeight: 46)
                     .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(ArcadeTheme.cardBorder, lineWidth: 1)
+                            .strokeBorder(
+                                focusedField == .displayName ? ArcadeTheme.gold.opacity(0.65) : ArcadeTheme.cardBorder,
+                                lineWidth: 1.1
+                            )
                     )
             }
 

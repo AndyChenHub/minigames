@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// Post-match summary screen for Timber! with high-contrast dark matte cards over the woodland sky.
 public struct TimberResultsView: View {
     @ObservedObject var viewModel: TimberViewModel
     let onPlayAgain: () -> Void
@@ -15,140 +16,155 @@ public struct TimberResultsView: View {
         self.onExit = onExit
     }
 
-    public var body: some View {
-        ScrollView {
-            VStack(spacing: 20) {
-                VStack(spacing: 8) {
-                    Text(viewModel.mode == .soloSprint ? "TIMBER! BLITZ COMPLETE" : "RACE RESULTS")
-                        .font(.system(size: 13, weight: .black, design: .rounded))
-                        .tracking(2)
-                        .foregroundStyle(ArcadeTheme.mint)
+    private func safeName(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Player" : trimmed
+    }
 
+    public var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 20) {
+                VStack(spacing: 6) {
                     if let winner = viewModel.standings.first {
                         Text(
                             viewModel.mode == .soloSprint
-                                ? "🪓 \(viewModel.engine.chops) CHOPS"
-                                : "🏆 \(winner.displayName) WINS!"
+                                ? "\(viewModel.engine.chops) chops"
+                                : "\(safeName(winner.displayName)) wins"
                         )
-                        .font(.system(size: 32, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 34, weight: .black))
+                        .fontWidth(.condensed)
+                        .monospacedDigit()
+                        .foregroundStyle(ArcadeTheme.stageWhite)
+                        .shadow(color: Color.black.opacity(0.42), radius: 6, y: 2)
                         .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.76)
+                    } else {
+                        Text("Timber!")
+                            .font(.system(size: 34, weight: .black))
+                            .fontWidth(.condensed)
+                            .foregroundStyle(ArcadeTheme.stageWhite)
                     }
+
+                    Text(viewModel.mode == .soloSprint ? "Timber! blitz complete" : "Final race standings")
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.stageWhite.opacity(0.92))
+                        .shadow(color: Color.black.opacity(0.35), radius: 4, y: 1)
                 }
-                .padding(.top, 18)
+                .padding(.top, 20)
 
                 // Standings cards
                 VStack(spacing: 10) {
                     ForEach(Array(viewModel.standings.enumerated()), id: \.element.id) { index, stat in
+                        let isLeader = (index == 0)
                         HStack(spacing: 12) {
-                            Text(rankBadge(index))
-                                .font(.system(size: 20, weight: .black, design: .rounded))
-                                .frame(width: 36)
+                            rankMedallion(index)
 
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     Text(stat.badgeEmoji)
-                                    Text(stat.displayName)
-                                        .font(.system(size: 17, weight: .black, design: .rounded))
-                                        .foregroundStyle(.white)
+                                        .accessibilityHidden(true)
+                                    Text(safeName(stat.displayName))
+                                        .font(.system(size: 16.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(ArcadeTheme.textPrimary)
                                         .lineLimit(1)
+                                        .truncationMode(.tail)
                                     if stat.playerId == viewModel.localPlayerId {
-                                        Text("YOU")
-                                            .font(.system(size: 10, weight: .black, design: .rounded))
-                                            .foregroundStyle(.black)
+                                        Text("You")
+                                            .font(.system(size: 11, weight: .heavy, design: .rounded))
+                                            .foregroundStyle(ArcadeTheme.stageInk)
                                             .fixedSize(horizontal: true, vertical: false)
-                                            .padding(.horizontal, 6)
+                                            .padding(.horizontal, 7)
                                             .padding(.vertical, 2)
                                             .background(ArcadeTheme.mint, in: Capsule())
                                     }
                                 }
                                 HStack(spacing: 8) {
-                                    Label("\(stat.chops) chops", systemImage: "hammer.fill")
+                                    Label("\(stat.chops) chop\(stat.chops == 1 ? "" : "s")", systemImage: "hammer.fill")
                                     if stat.bestStreak >= 3 {
                                         Label("\(stat.bestStreak)x", systemImage: "flame.fill")
                                     }
                                     if stat.penalties > 0 {
-                                        Label("\(stat.penalties) bonks", systemImage: "exclamationmark.triangle.fill")
+                                        Label("\(stat.penalties) hit\(stat.penalties == 1 ? "" : "s")", systemImage: "exclamationmark.triangle.fill")
                                     }
                                 }
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                                .foregroundStyle(.white.opacity(0.74))
+                                .minimumScaleFactor(0.80)
+                                .foregroundStyle(ArcadeTheme.textSecondary)
                             }
 
-                            Spacer()
+                            Spacer(minLength: 6)
 
                             VStack(alignment: .trailing, spacing: 2) {
                                 Text("\(stat.score)")
                                     .font(.system(size: 20, weight: .black, design: .monospaced))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.72)
                                     .foregroundStyle(ArcadeTheme.gold)
                                 if let ms = stat.finishedElapsedMs {
                                     Text(String(format: "%.2fs", Double(ms) / 1000.0))
-                                        .font(.system(size: 11, weight: .black, design: .monospaced))
+                                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                        .monospacedDigit()
                                         .foregroundStyle(ArcadeTheme.mint)
                                 }
                             }
                         }
                         .padding(14)
-                        .background(
-                            index == 0 ? ArcadeTheme.mint.opacity(0.16) : Color.white.opacity(0.07),
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .stroke(
-                                    index == 0 ? ArcadeTheme.mint.opacity(0.65) : Color.white.opacity(0.10),
-                                    lineWidth: 1.5
-                                )
+                        .consolePanel(
+                            cornerRadius: 17,
+                            fill: ArcadeTheme.ink.opacity(isLeader ? 0.88 : 0.78),
+                            borderColor: isLeader ? ArcadeTheme.mint.opacity(0.72) : Color.white.opacity(0.20)
                         )
                     }
                 }
                 .padding(.horizontal, 18)
 
                 if viewModel.mode == .soloSprint {
-                    HStack(spacing: 12) {
-                        statTile(title: "BEST CHOPS", value: "\(viewModel.soloBestChops)")
-                        statTile(title: "HIGH SCORE", value: "\(viewModel.soloHighScore)")
-                        statTile(title: "SPEED", value: String(format: "%.1f/s", viewModel.chopsPerSecond))
+                    HStack(spacing: 10) {
+                        statTile(title: "Best chops", value: "\(viewModel.soloBestChops)")
+                        statTile(title: "High score", value: "\(viewModel.soloHighScore)")
+                        statTile(title: "Speed", value: String(format: "%.1f/s", viewModel.chopsPerSecond))
                     }
                     .padding(.horizontal, 18)
                 }
 
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     if viewModel.mode == .soloSprint || viewModel.isHost {
-                        Button(action: onPlayAgain) {
+                        Button {
+                            ArcadeFeedback.shared.playButtonTap()
+                            onPlayAgain()
+                        } label: {
                             Label(
-                                viewModel.mode == .soloSprint ? "Chop Again" : "Rematch Everyone",
+                                viewModel.mode == .soloSprint ? "Chop again" : "Rematch everyone",
                                 systemImage: "arrow.counterclockwise"
                             )
-                            .font(.system(size: 18, weight: .black, design: .rounded))
-                            .foregroundStyle(.black)
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .foregroundStyle(ArcadeTheme.stageInk)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                            .background(
-                                LinearGradient(
-                                    colors: [ArcadeTheme.mint, Color(red: 0.14, green: 0.68, blue: 0.42)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            )
+                            .frame(minHeight: 52)
                         }
+                        .buttonStyle(StageActionButtonStyle(variant: .primaryWhite, cornerRadius: 14))
                     } else {
-                        Text("Waiting for host to start a rematch...")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.72))
+                        Text("Waiting for host to start a rematch…")
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(ArcadeTheme.stageWhite.opacity(0.90))
+                            .padding(.vertical, 8)
                     }
 
-                    Button(action: onExit) {
-                        Text("Back to Hub")
-                            .font(.system(size: 16, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
+                    Button {
+                        ArcadeFeedback.shared.playButtonTap()
+                        onExit()
+                    } label: {
+                        Text(viewModel.mode == .soloSprint ? "Back to Home" : "Back to Room")
+                            .font(.system(size: 15.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(ArcadeTheme.stageWhite)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .frame(minHeight: 50)
                     }
+                    .buttonStyle(StageActionButtonStyle(variant: .secondaryBordered, cornerRadius: 14))
                 }
                 .padding(.horizontal, 18)
                 .padding(.bottom, 32)
@@ -156,26 +172,53 @@ public struct TimberResultsView: View {
         }
     }
 
-    private func rankBadge(_ index: Int) -> String {
-        switch index {
-        case 0: return "🥇"
-        case 1: return "🥈"
-        case 2: return "🥉"
-        default: return "#\(index + 1)"
+    private func rankMedallion(_ index: Int) -> some View {
+        let ring: Color = {
+            switch index {
+            case 0: return ArcadeTheme.mint
+            case 1: return Color(hex: 0xD1D5DB)
+            case 2: return Color(hex: 0xD97706)
+            default: return Color.white.opacity(0.24)
+            }
+        }()
+
+        return ZStack {
+            Circle()
+                .fill(index == 0 ? ArcadeTheme.mint.opacity(0.20) : ArcadeTheme.surfaceWell)
+                .frame(width: 36, height: 36)
+                .overlay(Circle().strokeBorder(ring, lineWidth: index < 3 ? 1.8 : 1.0))
+
+            if index == 0 {
+                Image(systemName: "trophy.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(ArcadeTheme.mint)
+            } else {
+                Text("#\(index + 1)")
+                    .font(.system(size: 13, weight: .black, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(index < 3 ? ring : ArcadeTheme.textSecondary)
+            }
         }
+        .accessibilityLabel("Rank \(index + 1)")
     }
 
     private func statTile(title: String, value: String) -> some View {
         VStack(spacing: 4) {
             Text(title)
-                .font(.system(size: 10, weight: .black, design: .rounded))
-                .foregroundStyle(.white.opacity(0.6))
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(ArcadeTheme.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
             Text(value)
                 .font(.system(size: 17, weight: .black, design: .monospaced))
-                .foregroundStyle(.white)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+                .foregroundStyle(ArcadeTheme.textPrimary)
         }
         .frame(maxWidth: .infinity)
+        .padding(.horizontal, 8)
         .padding(.vertical, 12)
-        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .consolePanel(cornerRadius: 14, fill: ArcadeTheme.ink.opacity(0.80), borderColor: Color.white.opacity(0.20))
     }
 }

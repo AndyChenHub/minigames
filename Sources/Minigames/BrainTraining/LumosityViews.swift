@@ -447,6 +447,8 @@ struct MemoryMatrixGameView: View {
 struct LostInMigrationGameView: View {
     @ObservedObject var session: BrainSessionViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @GestureState private var isSwipeActive = false
     @State private var engine: LostInMigrationEngine
     @State private var swipeHandled = false
     @State private var liveDragOffset: CGSize = .zero
@@ -549,6 +551,9 @@ struct LostInMigrationGameView: View {
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 14)
+                .updating($isSwipeActive) { _, state, _ in
+                    state = true
+                }
                 .onChanged { value in
                     guard !swipeHandled, session.phase == .playing else { return }
                     let dx = value.translation.width
@@ -583,10 +588,30 @@ struct LostInMigrationGameView: View {
                     }
                 }
         )
+        .onChange(of: isSwipeActive) { _, active in
+            if !active {
+                swipeHandled = false
+                if liveDragOffset != .zero { liveDragOffset = .zero }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                swipeHandled = false
+                liveDragOffset = .zero
+            }
+        }
+        .onChange(of: session.phase) { _, phase in
+            if phase != .playing {
+                swipeHandled = false
+                liveDragOffset = .zero
+            }
+        }
         .onChange(of: session.matchInstanceId) { _, _ in
             resetState()
         }
         .onDisappear {
+            swipeHandled = false
+            liveDragOffset = .zero
             hintClearTask?.cancel()
         }
     }
@@ -1275,6 +1300,8 @@ struct ChalkboardChallengeGameView: View {
 struct EbbAndFlowGameView: View {
     @ObservedObject var session: BrainSessionViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @GestureState private var isSwipeActive = false
     @State private var engine: EbbAndFlowEngine
     @State private var swipeHandled = false
     @State private var liveDragOffset: CGSize = .zero
@@ -1409,6 +1436,9 @@ struct EbbAndFlowGameView: View {
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 14)
+                .updating($isSwipeActive) { _, state, _ in
+                    state = true
+                }
                 .onChanged { value in
                     guard !swipeHandled, session.phase == .playing else { return }
                     let dx = value.translation.width
@@ -1443,10 +1473,30 @@ struct EbbAndFlowGameView: View {
                     }
                 }
         )
+        .onChange(of: isSwipeActive) { _, active in
+            if !active {
+                swipeHandled = false
+                if liveDragOffset != .zero { liveDragOffset = .zero }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                swipeHandled = false
+                liveDragOffset = .zero
+            }
+        }
+        .onChange(of: session.phase) { _, phase in
+            if phase != .playing {
+                swipeHandled = false
+                liveDragOffset = .zero
+            }
+        }
         .onChange(of: session.matchInstanceId) { _, _ in
             resetState()
         }
         .onDisappear {
+            swipeHandled = false
+            liveDragOffset = .zero
             hintClearTask?.cancel()
             badgePopTask?.cancel()
         }

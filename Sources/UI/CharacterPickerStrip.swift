@@ -27,6 +27,7 @@ public struct CharacterPickerStrip: View {
     var title: String = "Playing as"
     var isEmbedded: Bool = false
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
 
     public init(
@@ -58,7 +59,7 @@ public struct CharacterPickerStrip: View {
                     let isSelected = (character == selected)
                     Button {
                         ArcadeFeedback.shared.playButtonTap()
-                        if isUITestQuiesce {
+                        if isUITestQuiesce || reduceMotion {
                             selected = character
                         } else {
                             withAnimation(.spring(response: 0.24, dampingFraction: 0.72)) {
@@ -117,6 +118,8 @@ public struct CharacterPickerStrip: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Play as \(character.displayName)\(isSelected ? ", selected" : "")")
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                     .accessibilityIdentifier("character.\(character.rawValue)")
                 }
             }

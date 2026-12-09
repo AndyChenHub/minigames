@@ -1,3 +1,4 @@
+import AVFoundation
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -11,6 +12,8 @@ public struct FaceStudioView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedPickerItems: [PhotosPickerItem] = []
     @State private var showCamera = false
+    @State private var showCameraDeniedAlert = false
+    @State private var importErrorMessage: String? = nil
     @State private var renamingFace: FaceAsset? = nil
     @State private var renameDraft: String = ""
     @State private var showClearConfirm = false
@@ -33,7 +36,9 @@ public struct FaceStudioView: View {
                     VStack(spacing: 16) {
                         uploadHeroCard
 
-                        if let summary = faceStore.lastImportSummary, summary.facesAdded > 0 {
+                        if let errorMsg = importErrorMessage {
+                            importErrorBanner(errorMsg)
+                        } else if let summary = faceStore.lastImportSummary, summary.facesAdded > 0 {
                             importSummaryBanner(summary)
                         }
 
@@ -56,7 +61,10 @@ public struct FaceStudioView: View {
                                     Button("Clear all", role: .destructive) {
                                         showClearConfirm = true
                                     }
-                                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                                    .padding(.horizontal, 6)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                                 }
                             }
 
@@ -141,7 +149,7 @@ public struct FaceStudioView: View {
                 }
             }
             .onChange(of: selectedPickerItems) { _, newItems in
-                guard !newItems.isEmpty else { return }
+                guard !newItems.isEmpty, !faceStore.isProcessingPhotos else { return }
                 Task {
                     await processPickerItems(newItems)
                     selectedPickerItems = []
@@ -149,20 +157,40 @@ public struct FaceStudioView: View {
             }
             .sheet(isPresented: $showCamera) {
                 CameraCaptureSheet { capturedImage in
-                    if let img = capturedImage {
+                    if let img = capturedImage, !faceStore.isProcessingPhotos {
                         Task {
-                            _ = await faceStore.importImages([img])
-                            ArcadeFeedback.shared.playFound()
-                            onDeckChanged?()
+                            importErrorMessage = nil
+                            let summary = await faceStore.importImages([img])
+                            if summary.facesAdded > 0 {
+                                ArcadeFeedback.shared.playFound()
+                                onDeckChanged?()
+                            } else {
+                                importErrorMessage = "Couldn't crop a face from that photo. Try brighter light and face the camera."
+                            }
                         }
                     }
                 }
+            }
+            .alert("Camera access is off", isPresented: $showCameraDeniedAlert) {
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Allow camera access in Settings to snap player faces, or pick existing photos from your library.")
             }
             .alert("Rename face", isPresented: Binding(
                 get: { renamingFace != nil },
                 set: { if !$0 { renamingFace = nil } }
             )) {
                 TextField("Name", text: $renameDraft)
+                    .onChange(of: renameDraft) { _, newValue in
+                        if newValue.count > 24 {
+                            renameDraft = String(newValue.prefix(24))
+                        }
+                    }
                 Button("Save") {
                     if let face = renamingFace {
                         faceStore.renameFace(id: face.id, to: renameDraft)
@@ -170,7 +198,10 @@ public struct FaceStudioView: View {
                     }
                     renamingFace = nil
                 }
+                .disabled(renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Cancel", role: .cancel) { renamingFace = nil }
+            } message: {
+                Text("Up to 24 characters.")
             }
             .confirmationDialog("Delete all custom faces?", isPresented: $showClearConfirm, titleVisibility: .visible) {
                 Button("Delete All Custom Faces", role: .destructive) {
@@ -188,11 +219,12 @@ public struct FaceStudioView: View {
     private var uploadHeroCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Image(systemName: "wand.and.stars")
-                    .font(.system(size: 22, weight: .bold))
+                Image(systemName: "person.crop.rectangle.stack")
+                    .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(ArcadeTheme.gold)
                     .frame(width: 44, height: 44)
                     .background(ArcadeTheme.gold.opacity(0.16), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Play Wanted! with your photos")
@@ -239,22 +271,14 @@ public struct FaceStudioView: View {
 
                 if UIImagePickerController.isSourceTypeAvailable(.camera) {
                     Button {
-                        showCamera = true
+                        requestCameraAndPresent()
                     } label: {
                         Image(systemName: "camera.fill")
                             .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(ArcadeTheme.textPrimary)
+                            .foregroundStyle(ArcadeTheme.stageWhite)
                             .frame(width: 52, height: 48)
                     }
-                    .buttonStyle(
-                        TactileKeycapStyle(
-                            fill: ArcadeTheme.surfaceElevated,
-                            lipColor: ArcadeTheme.void,
-                            cornerRadius: 14,
-                            lipHeight: 3,
-                            topRimOpacity: 0.18
-                        )
-                    )
+                    .buttonStyle(StageActionButtonStyle(variant: .secondaryBordered, cornerRadius: 14))
                     .disabled(faceStore.isProcessingPhotos)
                     .accessibilityLabel("Take a photo")
                 }
@@ -265,13 +289,17 @@ public struct FaceStudioView: View {
     }
 
     private func importSummaryBanner(_ summary: FaceImportSummary) -> some View {
-        HStack(spacing: 10) {
+        let partialNote = summary.failures > 0
+            ? " (\(summary.failures) photo\(summary.failures == 1 ? "" : "s") couldn't be cropped)"
+            : ""
+        return HStack(spacing: 10) {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(ArcadeTheme.mint)
-            Text("Added \(summary.facesAdded) face\(summary.facesAdded == 1 ? "" : "s") to your Wanted! deck.")
+            Text("Added \(summary.facesAdded) face\(summary.facesAdded == 1 ? "" : "s") to your Wanted! deck\(partialNote).")
                 .font(.system(size: 13, weight: .bold, design: .rounded))
                 .foregroundStyle(ArcadeTheme.textPrimary)
-            Spacer()
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
         }
         .padding(12)
         .background(Color(hex: 0x13302B), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -279,10 +307,44 @@ public struct FaceStudioView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(ArcadeTheme.mint.opacity(0.45), lineWidth: 1)
         )
+        .accessibilityElement(children: .combine)
+    }
+
+    private func importErrorBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(ArcadeTheme.coral)
+            Text(message)
+                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(ArcadeTheme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button {
+                importErrorMessage = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(ArcadeTheme.textSecondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss import error")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 2)
+        .padding(.vertical, 6)
+        .background(ArcadeTheme.coral.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(ArcadeTheme.coral.opacity(0.45), lineWidth: 1)
+        )
     }
 
     private var activeDeckStrip: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let enabledCustomCount = faceStore.customFaces.filter(\.isEnabled).count
+
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Active deck")
                     .font(.system(size: 13.5, weight: .heavy, design: .rounded))
@@ -292,6 +354,12 @@ public struct FaceStudioView: View {
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(ArcadeTheme.gold)
+            }
+
+            if enabledCustomCount == 1 {
+                Text("Add 1 more custom face to play exclusively with your photos.")
+                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(ArcadeTheme.textSecondary)
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -319,18 +387,6 @@ public struct FaceStudioView: View {
 
     private func customFaceTile(_ face: FaceAsset) -> some View {
         VStack(spacing: 8) {
-            HStack {
-                Spacer()
-                Button {
-                    faceStore.toggleFaceEnabled(id: face.id)
-                    onDeckChanged?()
-                } label: {
-                    Image(systemName: face.isEnabled ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(face.isEnabled ? ArcadeTheme.mint : ArcadeTheme.textTertiary)
-                }
-            }
-
             Image(uiImage: faceStore.image(for: face))
                 .resizable()
                 .interpolation(.high)
@@ -339,29 +395,38 @@ public struct FaceStudioView: View {
                 .opacity(face.isEnabled ? 1.0 : 0.35)
                 .padding(6)
                 .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(alignment: .topTrailing) {
+                    Button {
+                        ArcadeFeedback.shared.playButtonTap()
+                        faceStore.toggleFaceEnabled(id: face.id)
+                        onDeckChanged?()
+                    } label: {
+                        Image(systemName: face.isEnabled ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(face.isEnabled ? ArcadeTheme.mint : ArcadeTheme.textTertiary)
+                            .background(ArcadeTheme.surfaceWell, in: Circle())
+                            .frame(width: 44, height: 44, alignment: .topTrailing)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: 6, y: -6)
+                    .accessibilityLabel(face.isEnabled ? "Exclude \(face.name) from deck" : "Include \(face.name) in deck")
+                }
 
             Text(face.name)
                 .font(.system(size: 12.5, weight: .bold, design: .rounded))
                 .foregroundStyle(ArcadeTheme.textPrimary)
                 .lineLimit(1)
+                .truncationMode(.tail)
 
-            HStack(spacing: 5) {
-                Text(face.sourceKind == .customVisionCrop ? "Auto crop" : "Centered")
-                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(face.sourceKind == .customVisionCrop ? ArcadeTheme.sky : ArcadeTheme.gold)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(ArcadeTheme.surfaceWell, in: Capsule())
-
-                if face.hadPersonSegmentation {
-                    Text("Cutout")
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(ArcadeTheme.mint)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(ArcadeTheme.surfaceWell, in: Capsule())
-                }
-            }
+            Text(face.hadPersonSegmentation ? "Cutout" : (face.sourceKind == .customVisionCrop ? "Auto crop" : "Centered"))
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.84)
+                .foregroundStyle(face.hadPersonSegmentation ? ArcadeTheme.mint : (face.sourceKind == .customVisionCrop ? ArcadeTheme.sky : ArcadeTheme.gold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(ArcadeTheme.surfaceWell, in: Capsule())
         }
         .padding(10)
         .frame(maxWidth: .infinity)
@@ -392,19 +457,52 @@ public struct FaceStudioView: View {
         }
     }
 
+    private func requestCameraAndPresent() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            showCamera = true
+        case .notDetermined:
+            Task { @MainActor in
+                let granted = await AVCaptureDevice.requestAccess(for: .video)
+                if granted {
+                    showCamera = true
+                } else {
+                    showCameraDeniedAlert = true
+                }
+            }
+        case .denied, .restricted:
+            showCameraDeniedAlert = true
+        @unknown default:
+            showCameraDeniedAlert = true
+        }
+    }
+
     private func processPickerItems(_ items: [PhotosPickerItem]) async {
+        importErrorMessage = nil
         var loadedImages: [UIImage] = []
+        var loadFailures = 0
         for item in items {
             if let data = try? await item.loadTransferable(type: Data.self),
                let img = UIImage(data: data) {
                 loadedImages.append(img)
+            } else {
+                loadFailures += 1
             }
         }
-        guard !loadedImages.isEmpty else { return }
+        guard !loadedImages.isEmpty else {
+            importErrorMessage = "Could not load the selected photo\(items.count == 1 ? "" : "s"). Check iCloud download status and try again."
+            return
+        }
         let summary = await faceStore.importImages(loadedImages)
         if summary.facesAdded > 0 {
             ArcadeFeedback.shared.playFound()
             onDeckChanged?()
+            if loadFailures > 0 {
+                importErrorMessage = "Added \(summary.facesAdded) face\(summary.facesAdded == 1 ? "" : "s"), but \(loadFailures) photo\(loadFailures == 1 ? "" : "s") couldn't be loaded."
+            }
+        } else {
+            let totalFailed = summary.failures + loadFailures
+            importErrorMessage = "Couldn't detect a usable face in \(totalFailed) photo\(totalFailed == 1 ? "" : "s"). Try a brighter, closer shot."
         }
     }
 }

@@ -7,6 +7,8 @@ public struct WantedGameView: View {
     let onExit: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @GestureState private var isBoardDragActive = false
     @State private var showExitConfirm = false
     @State private var activeTouchProcessed = false
     private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
@@ -365,6 +367,9 @@ public struct WantedGameView: View {
                     .contentShape(Rectangle())
                     .gesture(
                         DragGesture(minimumDistance: 0)
+                            .updating($isBoardDragActive) { _, state, _ in
+                                state = true
+                            }
                             .onChanged { value in
                                 guard !activeTouchProcessed else { return }
                                 activeTouchProcessed = true
@@ -378,6 +383,21 @@ public struct WantedGameView: View {
                                 activeTouchProcessed = false
                             }
                     )
+                    .onChange(of: isBoardDragActive) { _, active in
+                        if !active { activeTouchProcessed = false }
+                    }
+                    .onChange(of: scenePhase) { _, phase in
+                        if phase != .active { activeTouchProcessed = false }
+                    }
+                    .onChange(of: showExitConfirm) { _, showing in
+                        if showing { activeTouchProcessed = false }
+                    }
+                    .onChange(of: viewModel.phase) { _, _ in
+                        activeTouchProcessed = false
+                    }
+                    .onDisappear {
+                        activeTouchProcessed = false
+                    }
                     .modifier(ShakeEffect(amount: (isUITestQuiesce || reduceMotion) ? 0 : 10, animatableData: CGFloat(viewModel.shakeTrigger)))
                     .animation((isUITestQuiesce || reduceMotion) ? nil : .easeOut(duration: 0.35), value: viewModel.shakeTrigger)
                     .accessibilityElement(children: .ignore)

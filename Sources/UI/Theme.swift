@@ -123,6 +123,7 @@ public struct ConsoleBackdropView: View {
             StageFilmGrainOverlay(opacity: 0.032)
         }
         .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 }
 
@@ -160,6 +161,7 @@ public struct StageFilmGrainOverlay: View {
         }
         .drawingGroup()
         .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

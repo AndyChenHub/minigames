@@ -13,6 +13,8 @@ public struct UpdateSheetView: View {
 
     @State private var didCopyIPAURL = false
     @State private var didCopyRepoURL = false
+    @State private var copyIPATask: Task<Void, Never>? = nil
+    @State private var copyRepoTask: Task<Void, Never>? = nil
 
     public init(updater: GitHubUpdater) {
         self.updater = updater
@@ -74,6 +76,10 @@ public struct UpdateSheetView: View {
                 await updater.checkForUpdates(silent: true)
             }
         }
+        .onDisappear {
+            copyIPATask?.cancel()
+            copyRepoTask?.cancel()
+        }
     }
 
     // MARK: - 1. GitHub Status Readout & Instant In-App OTA Card
@@ -95,9 +101,9 @@ public struct UpdateSheetView: View {
                 Spacer(minLength: 4)
                 if hasLiveOTA {
                     Text("OTA ACTIVE")
-                        .font(.system(size: 10, weight: .black, design: .rounded))
+                        .font(.system(size: 11, weight: .black, design: .rounded))
                         .foregroundStyle(ArcadeTheme.stageInk)
-                        .padding(.horizontal, 7)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(ArcadeTheme.mint, in: Capsule())
                 }
@@ -168,11 +174,33 @@ public struct UpdateSheetView: View {
             )
 
             if let msg = updater.otaStatusMessage ?? updater.statusMessage {
-                Text(msg)
-                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(ArcadeTheme.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .lineLimit(3)
+                let isErr = msg.hasPrefix("Update error:") || msg.hasPrefix("Could not") || msg.hasPrefix("Download failed")
+                let isSuccess = msg.hasPrefix("Live assets synced") || msg.hasPrefix("Downloaded v")
+                let tint: Color = isErr ? ArcadeTheme.coral : (isSuccess ? ArcadeTheme.mint : ArcadeTheme.textTertiary)
+                let icon = isErr ? "exclamationmark.triangle.fill" : (isSuccess ? "checkmark.circle.fill" : "info.circle")
+
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: icon)
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(tint)
+                        .padding(.top, 1)
+                    Text(msg)
+                        .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(isErr ? ArcadeTheme.textPrimary : ArcadeTheme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    (isErr ? ArcadeTheme.coral.opacity(0.13) : (isSuccess ? ArcadeTheme.mint.opacity(0.12) : ArcadeTheme.surfaceWell.opacity(0.6))),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(isErr || isSuccess ? tint.opacity(0.40) : Color.clear, lineWidth: 1)
+                )
+                .accessibilityElement(children: .combine)
             }
 
             if let banner = updater.activeBannerMessage {
@@ -212,22 +240,14 @@ public struct UpdateSheetView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                 }
-                .font(.system(size: 15, weight: .black, design: .rounded))
-                .foregroundStyle(ArcadeTheme.inkOnGold)
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .foregroundStyle(ArcadeTheme.stageInk)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(
-                    LinearGradient(
-                        colors: [ArcadeTheme.goldTop, ArcadeTheme.gold],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                )
-                .shadow(color: ArcadeTheme.gold.opacity(0.32), radius: 10, y: 4)
+                .frame(minHeight: 48)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StageActionButtonStyle(variant: .primaryWhite, cornerRadius: 13))
             .disabled(updater.isApplyingOTA)
+            .opacity(updater.isApplyingOTA ? 0.72 : 1.0)
             .accessibilityIdentifier("updater.actionButton")
 
             Text("Syncs portraits & game tuning live from GitHub with no reinstall. Native Swift code updates require the .ipa below.")
@@ -260,14 +280,14 @@ public struct UpdateSheetView: View {
                     }
                     .foregroundStyle(ArcadeTheme.textSecondary)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
+                    .frame(minHeight: 44)
                     .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(CartridgePressStyle(depth: 1))
                 .disabled(updater.isApplyingOTA)
                 .accessibilityIdentifier("updater.revertOTAButton")
             }
@@ -294,9 +314,9 @@ public struct UpdateSheetView: View {
                 Spacer()
                 if let latestVer, updater.isUpdateAvailable {
                     Text("v\(latestVer) NEW")
-                        .font(.system(size: 10, weight: .black, design: .rounded))
+                        .font(.system(size: 11, weight: .black, design: .rounded))
                         .foregroundStyle(ArcadeTheme.stageInk)
-                        .padding(.horizontal, 7)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(ArcadeTheme.gold, in: Capsule())
                 }
@@ -332,10 +352,10 @@ public struct UpdateSheetView: View {
                         .font(.system(size: 14, weight: .heavy, design: .rounded))
                         .foregroundStyle(ArcadeTheme.textPrimary)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
+                        .frame(minHeight: 44)
                         .background(ArcadeTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(CartridgePressStyle(depth: 1))
                 .accessibilityIdentifier("updater.ipaActionButton")
             } else {
                 Button {
@@ -356,7 +376,7 @@ public struct UpdateSheetView: View {
                     .font(.system(size: 14, weight: .heavy, design: .rounded))
                     .foregroundStyle(ArcadeTheme.textPrimary)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                    .frame(minHeight: 46)
                     .background(
                         (updater.isUpdateAvailable ? Color.white.opacity(0.16) : ArcadeTheme.surfaceWell),
                         in: RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -369,7 +389,7 @@ public struct UpdateSheetView: View {
                             )
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(CartridgePressStyle(depth: 1))
                 .accessibilityIdentifier("updater.ipaActionButton")
 
                 Text(updater.activeInstallMethodLabel)
@@ -401,8 +421,10 @@ public struct UpdateSheetView: View {
             ) {
                 UIPasteboard.general.string = updater.directIPADownloadOrReleasesURL.absoluteString
                 didCopyIPAURL = true
-                Task {
+                copyIPATask?.cancel()
+                copyIPATask = Task {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    guard !Task.isCancelled else { return }
                     didCopyIPAURL = false
                 }
             }
@@ -415,8 +437,10 @@ public struct UpdateSheetView: View {
             ) {
                 UIPasteboard.general.string = updater.sourceJSONURL.absoluteString
                 didCopyRepoURL = true
-                Task {
+                copyRepoTask?.cancel()
+                copyRepoTask = Task {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    guard !Task.isCancelled else { return }
                     didCopyRepoURL = false
                 }
             }
@@ -474,15 +498,16 @@ public struct UpdateSheetView: View {
             }
             .foregroundStyle(ArcadeTheme.textPrimary)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 9)
+            .frame(minHeight: 44)
             .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CartridgePressStyle(depth: 1))
         .disabled(url == nil)
+        .accessibilityLabel("Open update in \(title)")
     }
 
     private func copyRowButton(
@@ -510,14 +535,14 @@ public struct UpdateSheetView: View {
             }
             .foregroundStyle(isCopied ? ArcadeTheme.mint : ArcadeTheme.textPrimary)
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .frame(minHeight: 44)
             .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .strokeBorder(isCopied ? ArcadeTheme.mint.opacity(0.55) : Color.white.opacity(0.08), lineWidth: 1)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CartridgePressStyle(depth: 1))
         .accessibilityIdentifier(id)
     }
 

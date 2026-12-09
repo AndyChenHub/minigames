@@ -231,6 +231,7 @@ public struct HomeView: View {
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .allowsHitTesting(false)
+                    .accessibilityHidden(true)
 
                     floatingRightActionRail(isCompact: isCompact)
                         .padding(.leading, 4)
@@ -294,6 +295,8 @@ public struct HomeView: View {
                     .font(.system(size: 11.5, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(ArcadeTheme.stageWhite)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
@@ -471,6 +474,7 @@ public struct HomeView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Play as \(character.displayName)\(isSelected ? ", selected" : "")")
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                     .accessibilityIdentifier("character.\(character.rawValue)")
                 }
             }
@@ -533,7 +537,7 @@ public struct HomeView: View {
                             .font(.system(size: 12, weight: .medium))
                             .monospacedDigit()
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                     }
                     .foregroundStyle(ArcadeTheme.sand)
                 }
@@ -582,6 +586,7 @@ public struct HomeView: View {
                     .monospacedDigit()
                     .foregroundStyle(ArcadeTheme.stageInk)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.82)
 
                 Spacer(minLength: 4)
 
@@ -614,6 +619,8 @@ public struct HomeView: View {
                     .monospacedDigit()
                     .foregroundStyle(ArcadeTheme.stageWhite)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                    .truncationMode(.tail)
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))

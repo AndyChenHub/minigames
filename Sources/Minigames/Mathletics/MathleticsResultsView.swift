@@ -25,18 +25,18 @@ public struct MathleticsResultsView: View {
         }
     }
 
+    private func safeName(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Player" : trimmed
+    }
+
     public var body: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(spacing: 18) {
                 let winner = rankedPlayers.first
                 let localWon = (winner?.playerId == viewModel.localPlayerId)
 
                 VStack(spacing: 8) {
-                    Text(viewModel.mode == .solo ? "TIME'S UP!" : (localWon ? "CHAMPION!" : "RACE COMPLETE!"))
-                        .font(.system(size: 13, weight: .black, design: .rounded))
-                        .tracking(2.2)
-                        .foregroundStyle(Color(red: 0.06, green: 0.34, blue: 0.68))
-
                     if let winner {
                         Image(uiImage: CharacterPortraitCache.portrait(for: winner.character))
                             .resizable()
@@ -47,19 +47,29 @@ public struct MathleticsResultsView: View {
                             .overlay(Circle().stroke(ArcadeTheme.gold, lineWidth: 3))
                             .shadow(color: Color.black.opacity(0.22), radius: 8, y: 4)
 
-                        Text(viewModel.mode == .solo ? "\(winner.score) CORRECT!" : "\(winner.displayName) WINS!")
-                            .font(.system(size: 30, weight: .black, design: .rounded))
+                        Text(viewModel.mode == .solo ? "\(winner.score) correct" : "\(safeName(winner.displayName)) wins")
+                            .font(.system(size: 32, weight: .black))
+                            .fontWidth(.condensed)
+                            .monospacedDigit()
                             .foregroundStyle(.white)
-                            .shadow(color: Color(red: 0.04, green: 0.28, blue: 0.56).opacity(0.75), radius: 3, y: 2)
+                            .shadow(color: Color(red: 0.04, green: 0.28, blue: 0.56).opacity(0.75), radius: 4, y: 2)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.76)
                     }
 
+                    Text(viewModel.mode == .solo ? "Time's up · 60s arithmetic sprint" : (localWon ? "First across the finish" : "Race complete"))
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color(red: 0.05, green: 0.28, blue: 0.54))
+
                     if viewModel.soloBestScore > 0 {
-                        Text("PERSONAL BEST: \(viewModel.soloBestScore) IN 60s")
-                            .font(.system(size: 12, weight: .black, design: .monospaced))
-                            .foregroundStyle(Color(red: 0.06, green: 0.30, blue: 0.58))
+                        Text("Personal best: \(viewModel.soloBestScore) in 60s")
+                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(Color(red: 0.05, green: 0.26, blue: 0.52))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 5)
-                            .background(Color.white.opacity(0.72), in: Capsule())
+                            .background(Color.white.opacity(0.78), in: Capsule())
                     }
                 }
                 .padding(.top, 16)
@@ -67,25 +77,26 @@ public struct MathleticsResultsView: View {
                 // Local performance quick stats
                 if let me = rankedPlayers.first(where: { $0.playerId == viewModel.localPlayerId }) {
                     HStack(spacing: 10) {
-                        statCard(title: "SCORE", value: "\(me.score)", accent: Color(red: 0.08, green: 0.44, blue: 0.90))
-                        statCard(title: "ACCURACY", value: "\(me.accuracyPercent)%", accent: Color(red: 0.08, green: 0.62, blue: 0.14))
-                        statCard(title: "STREAK", value: "\(me.bestStreak)", accent: Color(red: 0.90, green: 0.46, blue: 0.04))
+                        statCard(title: "Score", value: "\(me.score)", accent: Color(red: 0.06, green: 0.36, blue: 0.78))
+                        statCard(title: "Accuracy", value: "\(me.accuracyPercent)%", accent: Color(red: 0.06, green: 0.48, blue: 0.12))
+                        statCard(title: "Streak", value: "\(me.bestStreak)", accent: Color(red: 0.64, green: 0.27, blue: 0.01))
                     }
                 }
 
                 // Ranked leaderboard (strictly only joined players!)
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("FINAL STANDINGS")
-                        .font(.system(size: 11, weight: .black, design: .rounded))
-                        .tracking(1.6)
-                        .foregroundStyle(Color(red: 0.06, green: 0.30, blue: 0.58))
+                    Text("Final standings")
+                        .font(.system(size: 13, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Color(red: 0.05, green: 0.26, blue: 0.52))
 
                     ForEach(Array(rankedPlayers.enumerated()), id: \.element.playerId) { idx, player in
                         let isMe = (player.playerId == viewModel.localPlayerId)
+                        let shownName = safeName(player.displayName)
                         HStack(spacing: 12) {
                             Text("#\(idx + 1)")
-                                .font(.system(size: 16, weight: .black, design: .monospaced))
-                                .foregroundStyle(idx == 0 ? Color(red: 0.84, green: 0.54, blue: 0.0) : Color(red: 0.08, green: 0.30, blue: 0.56))
+                                .font(.system(size: 15, weight: .black, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(idx == 0 ? Color(red: 0.56, green: 0.32, blue: 0.0) : Color(red: 0.08, green: 0.30, blue: 0.56))
                                 .frame(width: 30, alignment: .leading)
 
                             Image(uiImage: CharacterPortraitCache.portrait(for: player.character))
@@ -96,26 +107,33 @@ public struct MathleticsResultsView: View {
                                 .background(Color.white, in: Circle())
 
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(isMe ? "\(player.displayName) (You)" : player.displayName)
+                                Text(isMe ? "\(shownName) (You)" : shownName)
                                     .font(.system(size: 15, weight: .black, design: .rounded))
                                     .foregroundStyle(Color(red: 0.06, green: 0.22, blue: 0.44))
                                     .lineLimit(1)
-                                Text("\(player.accuracyPercent)% accuracy • \(player.wrongCount) missed")
-                                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                                    .foregroundStyle(Color(red: 0.12, green: 0.36, blue: 0.60))
+                                    .truncationMode(.tail)
+                                Text("\(player.accuracyPercent)% accuracy · \(player.wrongCount) missed")
+                                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.82)
+                                    .foregroundStyle(Color(red: 0.10, green: 0.32, blue: 0.56))
                             }
 
                             Spacer(minLength: 4)
 
                             Text("\(player.score)")
-                                .font(.system(size: 22, weight: .black, design: .monospaced))
+                                .font(.system(size: 20, weight: .black, design: .monospaced))
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 5)
-                                .background(Color(red: 0.10, green: 0.48, blue: 0.92), in: Capsule())
+                                .background(Color(red: 0.08, green: 0.42, blue: 0.84), in: Capsule())
                         }
                         .padding(10)
-                        .background(Color.white.opacity(isMe ? 0.88 : 0.68), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Color.white.opacity(isMe ? 0.90 : 0.72), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .stroke(isMe ? ArcadeTheme.gold : Color.white, lineWidth: isMe ? 2 : 1.2)
@@ -123,8 +141,11 @@ public struct MathleticsResultsView: View {
                     }
                 }
                 .padding(14)
-                .background(Color.white.opacity(0.32), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.8), lineWidth: 1.5))
+                .background(Color.white.opacity(0.34), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(Color.white.opacity(0.8), lineWidth: 1.5)
+                )
 
                 VStack(spacing: 10) {
                     if viewModel.canRestart {
@@ -134,22 +155,27 @@ public struct MathleticsResultsView: View {
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "arrow.clockwise")
-                                Text("Play Again (60s)")
+                                Text("Play again (60s)")
                             }
-                            .font(.system(size: 17, weight: .black, design: .rounded))
+                            .font(.system(size: 16.5, weight: .black, design: .rounded))
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 15)
+                            .frame(minHeight: 52)
                             .background(
                                 LinearGradient(
-                                    colors: [Color(red: 0.24, green: 0.84, blue: 0.22), Color(red: 0.08, green: 0.58, blue: 0.10)],
+                                    colors: [Color(red: 0.07, green: 0.52, blue: 0.14), Color(red: 0.04, green: 0.39, blue: 0.09)],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 ),
-                                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                in: RoundedRectangle(cornerRadius: 15, style: .continuous)
                             )
-                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.85), lineWidth: 1.5))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                    .stroke(Color.white.opacity(0.85), lineWidth: 1.5)
+                            )
+                            .shadow(color: Color.black.opacity(0.20), radius: 8, y: 4)
                         }
+                        .buttonStyle(CartridgePressStyle(depth: 1.5))
                         .accessibilityIdentifier("mathletics.playAgainButton")
                     }
 
@@ -158,12 +184,14 @@ public struct MathleticsResultsView: View {
                         onExit()
                     } label: {
                         Text(viewModel.mode == .solo ? "Back to Home" : "Back to Room")
-                            .font(.system(size: 15, weight: .black, design: .rounded))
-                            .foregroundStyle(Color(red: 0.06, green: 0.28, blue: 0.56))
+                            .font(.system(size: 15.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color(red: 0.05, green: 0.26, blue: 0.52))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(Color.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .frame(minHeight: 50)
+                            .background(Color.white.opacity(0.88), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                            .shadow(color: Color.black.opacity(0.12), radius: 6, y: 3)
                     }
+                    .buttonStyle(CartridgePressStyle(depth: 1.5))
                     .accessibilityIdentifier("mathletics.backButton")
                 }
             }
@@ -174,16 +202,24 @@ public struct MathleticsResultsView: View {
     private func statCard(title: String, value: String, accent: Color) -> some View {
         VStack(spacing: 3) {
             Text(title)
-                .font(.system(size: 10, weight: .black, design: .rounded))
-                .tracking(1.1)
-                .foregroundStyle(Color(red: 0.10, green: 0.30, blue: 0.54))
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+                .foregroundStyle(Color(red: 0.08, green: 0.28, blue: 0.52))
             Text(value)
-                .font(.system(size: 22, weight: .black, design: .monospaced))
+                .font(.system(size: 21, weight: .black, design: .monospaced))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
                 .foregroundStyle(accent)
         }
         .frame(maxWidth: .infinity)
+        .padding(.horizontal, 6)
         .padding(.vertical, 10)
-        .background(Color.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white, lineWidth: 1.4))
+        .background(Color.white.opacity(0.86), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.white, lineWidth: 1.4)
+        )
     }
 }
