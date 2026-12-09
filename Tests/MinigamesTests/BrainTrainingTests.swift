@@ -525,7 +525,7 @@ final class BrainTrainingTests: XCTestCase {
     }
 
     func testBrainSessionRulesAndUntimedBrainAgeIndependence() {
-        let livesGames: Set<MinigameID> = [.memoryMatrix, .lowToHigh, .headCount]
+        let livesGames: Set<MinigameID> = [.memoryMatrix, .lowToHigh, .headCount, .echoPulse]
         for id in MinigameID.allCases {
             if livesGames.contains(id) {
                 XCTAssertEqual(id.brainSessionRule, .lives(count: 3), "\(id) should use 3 lives with no timer")
@@ -695,5 +695,250 @@ final class BrainTrainingTests: XCTestCase {
         vm.recordWrong()
         vm.recordWrong()
         XCTAssertEqual(vm.phase, .playing)
+    }
+
+    // MARK: - Phase 2 Regression & Echo Pulse Tests
+
+    func testTimeLapseDeterministicSortedOptions() {
+        for diff in 1...2 {
+            for idx in 0..<25 {
+                let first = TimeLapseEngine.generateTrial(at: idx, seed: 0x71AE_5047, difficulty: diff)
+                let second = TimeLapseEngine.generateTrial(at: idx, seed: 0x71AE_5047, difficulty: diff)
+                XCTAssertEqual(first, second, "Time Lapse trials must match deterministically including option order")
+                XCTAssertEqual(first.options.map(\.minutes), second.options.map(\.minutes))
+                XCTAssertEqual(Set(first.options.map(\.minutes)).count, 4)
+                XCTAssertTrue(first.options.contains { $0.minutes == first.elapsedMinutes })
+            }
+        }
+    }
+
+    func testConnectMazeBoundsAndNonOverlappingSeparation() {
+        for diff in 1...2 {
+            for seed: UInt64 in [101, 202, 303, 404] {
+                var engine = ConnectMazeEngine(seed: seed, difficulty: diff)
+                for _ in 0..<5 {
+                    let nodes = engine.nodes
+                    let rows = max(3, (nodes.count + 3) / 4)
+                    let minDx = (1.0 - 0.28) * (1.0 - 0.18) / 4.0 - 1e-6
+                    let minDy = (1.0 - 0.24) * (1.0 - 0.20) / Double(rows) - 1e-6
+                    for node in nodes {
+                        XCTAssertGreaterThanOrEqual(node.normX, 0.10)
+                        XCTAssertLessThanOrEqual(node.normX, 0.90)
+                        XCTAssertGreaterThanOrEqual(node.normY, 0.11)
+                        XCTAssertLessThanOrEqual(node.normY, 0.89)
+                    }
+                    for i in 0..<nodes.count {
+                        for j in (i + 1)..<nodes.count {
+                            let dx = abs(nodes[i].normX - nodes[j].normX)
+                            let dy = abs(nodes[i].normY - nodes[j].normY)
+                            XCTAssertTrue(
+                                dx >= minDx || dy >= minDy,
+                                "Adjacent nodes \(nodes[i].label) and \(nodes[j].label) are too close (dx=\(dx), dy=\(dy))"
+                            )
+                        }
+                    }
+                    for order in 0..<nodes.count {
+                        _ = engine.visit(nodeId: order)
+                    }
+                    engine.advanceToNextBoard()
+                }
+            }
+        }
+    }
+
+    func testNumberCruncherGridBoundsAndBalancedTriangleSubtraction() {
+        for diff in 1...2 {
+            for idx in 0..<30 {
+                let trial = NumberCruncherEngine.generateTrial(at: idx, seed: 0xC400_1234, difficulty: diff)
+                XCTAssertTrue((0...9).contains(trial.expectedAnswer))
+                for item in trial.items {
+                    XCTAssertGreaterThanOrEqual(item.normX, 0.11)
+                    XCTAssertLessThanOrEqual(item.normX, 0.89)
+                    XCTAssertGreaterThanOrEqual(item.normY, 0.11)
+                    XCTAssertLessThanOrEqual(item.normY, 0.89)
+                }
+            }
+        }
+
+        var totalOps = 0
+        var subOps = 0
+        for idx in 0..<60 {
+            let puzzle = TriangleMathEngine.generatePuzzle(at: idx, seed: 0x741A_9999, difficulty: 1)
+            for row in puzzle.operators {
+                for op in row {
+                    totalOps += 1
+                    if op == .subtract { subOps += 1 }
+                }
+            }
+        }
+        XCTAssertGreaterThan(Double(subOps) / Double(max(1, totalOps)), 0.25, "Triangle Math should keep subtraction well represented")
+    }
+
+    func testBrainAgeCalculatorSoloLivesReachesAgeTwenty() {
+        let livesGames: [MinigameID] = [.lowToHigh, .headCount, .memoryMatrix, .echoPulse]
+        for id in livesGames {
+            let zeroNoMiss = BrainAgeCalculator.computeAge(
+                gameId: id,
+                correctCount: 0,
+                wrongCount: 0,
+                durationSeconds: 60,
+                difficulty: 1,
+                usesLivesOverride: true
+            )
+            XCTAssertEqual(zeroNoMiss, 80)
+
+            let zeroEliminated = BrainAgeCalculator.computeAge(
+                gameId: id,
+                correctCount: 0,
+                wrongCount: 3,
+                durationSeconds: 60,
+                difficulty: 1,
+                usesLivesOverride: true
+            )
+            XCTAssertEqual(zeroEliminated, 80)
+
+            let peakTarget = Int(BrainAgeCalculator.peakCorrectForLivesGame(for: id))
+            let peakEliminated = BrainAgeCalculator.computeAge(
+                gameId: id,
+                correctCount: peakTarget,
+                wrongCount: 3,
+                durationSeconds: 60,
+                difficulty: 1,
+                usesLivesOverride: true
+            )
+            XCTAssertEqual(peakEliminated, 20, "\(id) reaching peak target with 3 terminal misses should earn Brain Age 20")
+
+            let superPeak = BrainAgeCalculator.computeAge(
+                gameId: id,
+                correctCount: 200,
+                wrongCount: 0,
+                durationSeconds: 60,
+                difficulty: 2,
+                usesLivesOverride: true
+            )
+            XCTAssertEqual(superPeak, 20)
+
+            let fast = BrainAgeCalculator.computeAge(
+                gameId: id,
+                correctCount: max(1, peakTarget / 2),
+                wrongCount: 2,
+                durationSeconds: 25,
+                difficulty: 1,
+                usesLivesOverride: true
+            )
+            let slow = BrainAgeCalculator.computeAge(
+                gameId: id,
+                correctCount: max(1, peakTarget / 2),
+                wrongCount: 2,
+                durationSeconds: 300,
+                difficulty: 1,
+                usesLivesOverride: true
+            )
+            XCTAssertEqual(fast, slow, "\(id) lives Brain Age must stay independent of duration")
+        }
+
+        // Timed Head Count calibration target lowered to 4.0 rounds/min.
+        XCTAssertEqual(BrainAgeCalculator.peakCorrectPerMinute(for: .headCount), 4.0)
+        let timedHeadCountPeak = BrainAgeCalculator.computeAge(
+            gameId: .headCount,
+            correctCount: 4,
+            wrongCount: 0,
+            durationSeconds: 60,
+            difficulty: 1,
+            usesLivesOverride: false
+        )
+        XCTAssertEqual(timedHeadCountPeak, 20)
+    }
+
+    func testEchoPulseEngineDeterminismCadenceAndReplayModes() {
+        // Determinism across equal seeds for Normal (4 pads) and Hard (6 pads)
+        for diff in 1...2 {
+            var a = EchoPulseEngine(seed: 0xEC40_5555, difficulty: diff)
+            var b = EchoPulseEngine(seed: 0xEC40_5555, difficulty: diff)
+            let expectedPads = diff == 2 ? 6 : 4
+            let expectedStart = diff == 2 ? 3 : 2
+            XCTAssertEqual(a.padCount, expectedPads)
+            XCTAssertEqual(a.startingLength, expectedStart)
+            XCTAssertEqual(a.peakLength, expectedStart)
+            XCTAssertEqual(a.sequence, b.sequence)
+
+            for wave in 0..<24 {
+                XCTAssertEqual(a.sequence, b.sequence)
+                // Enforce valid pad indices and at most 2 consecutive identical notes
+                for i in 0..<a.sequence.count {
+                    XCTAssertTrue((0..<expectedPads).contains(a.sequence[i]))
+                    if i >= 2 {
+                        XCTAssertFalse(
+                            a.sequence[i] == a.sequence[i - 1] && a.sequence[i - 1] == a.sequence[i - 2],
+                            "Echo Pulse must cap consecutive identical notes at 2 (diff=\(diff), wave=\(wave))"
+                        )
+                    }
+                }
+                for (step, pad) in a.sequence.enumerated() {
+                    let res = a.tap(pad: pad)
+                    _ = b.tap(pad: pad)
+                    if step < a.sequence.count - 1 {
+                        XCTAssertEqual(res, .correct(stepIndex: step, remaining: a.sequence.count - 1 - step))
+                    } else {
+                        XCTAssertEqual(
+                            res,
+                            .waveCleared(
+                                completedWave: wave + 1,
+                                completedLength: a.sequence.count,
+                                nextLength: a.sequence.count + 1
+                            )
+                        )
+                    }
+                }
+                // Extra tap prior to advancing is safely ignored
+                XCTAssertEqual(a.tap(pad: 0), .ignored)
+                a.advanceToNextWave()
+                b.advanceToNextWave()
+            }
+            XCTAssertEqual(a.peakLength, expectedStart + 24)
+        }
+
+        // Cadence interpolation bounds: Wave 1 -> Wave 7+ floor
+        let normalStart = EchoPulseEngine.cadence(forWaveIndex: 0, difficulty: 1)
+        let normalFloor = EchoPulseEngine.cadence(forWaveIndex: 6, difficulty: 1)
+        let normalBeyond = EchoPulseEngine.cadence(forWaveIndex: 12, difficulty: 1)
+        XCTAssertEqual(normalStart.litSeconds, 0.38, accuracy: 1e-6)
+        XCTAssertEqual(normalStart.gapSeconds, 0.12, accuracy: 1e-6)
+        XCTAssertEqual(normalFloor.litSeconds, 0.26, accuracy: 1e-6)
+        XCTAssertEqual(normalFloor.gapSeconds, 0.08, accuracy: 1e-6)
+        XCTAssertEqual(normalBeyond, normalFloor)
+
+        let hardStart = EchoPulseEngine.cadence(forWaveIndex: 0, difficulty: 2)
+        let hardFloor = EchoPulseEngine.cadence(forWaveIndex: 6, difficulty: 2)
+        XCTAssertEqual(hardStart.litSeconds, 0.30, accuracy: 1e-6)
+        XCTAssertEqual(hardStart.gapSeconds, 0.09, accuracy: 1e-6)
+        XCTAssertEqual(hardFloor.litSeconds, 0.21, accuracy: 1e-6)
+        XCTAssertEqual(hardFloor.gapSeconds, 0.06, accuracy: 1e-6)
+
+        // Mistake replay: lives keeps full sequence; timed trims by 1 down to startingLength preserving peakLength
+        var replayEngine = EchoPulseEngine(seed: 0xBEEF_1234, difficulty: 1)
+        for _ in 0..<2 {
+            for pad in replayEngine.sequence { _ = replayEngine.tap(pad: pad) }
+            replayEngine.advanceToNextWave()
+        }
+        XCTAssertEqual(replayEngine.sequence.count, 4)
+        XCTAssertEqual(replayEngine.peakLength, 4)
+        let savedSequence = replayEngine.sequence
+        let wrongPad = (savedSequence[0] + 1) % replayEngine.padCount
+        XCTAssertEqual(replayEngine.tap(pad: wrongPad), .wrong(expectedPad: savedSequence[0], tappedPad: wrongPad))
+
+        replayEngine.prepareReplayAfterMistake(usesLives: true)
+        XCTAssertEqual(replayEngine.sequence, savedSequence)
+        XCTAssertEqual(replayEngine.inputIndex, 0)
+
+        replayEngine.prepareReplayAfterMistake(usesLives: false)
+        XCTAssertEqual(replayEngine.sequence, Array(savedSequence.prefix(3)))
+        XCTAssertEqual(replayEngine.peakLength, 4)
+
+        replayEngine.prepareReplayAfterMistake(usesLives: false)
+        XCTAssertEqual(replayEngine.sequence.count, 2)
+        replayEngine.prepareReplayAfterMistake(usesLives: false)
+        XCTAssertEqual(replayEngine.sequence.count, 2, "Timed trim must not drop below startingLength")
+        XCTAssertEqual(replayEngine.peakLength, 4)
     }
 }

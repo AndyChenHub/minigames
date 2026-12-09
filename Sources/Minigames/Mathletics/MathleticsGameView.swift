@@ -1,15 +1,24 @@
 import SwiftUI
 
-/// Classic Live Mathletics 60-second arithmetic race UI adapted cleanly for portrait iPhone:
-/// Glossy sky-blue aqua backdrop, equation + white black-bordered answer box, animated analog stopwatch,
-/// live racing glossy chevron arrow bars (strictly only joined players!), and a 0ms touch-down number pad.
+/// Classic Live Mathletics arithmetic race UI adapted for portrait iPhone:
+/// Luminous aqua sky-stage backdrop, animated equation + answer box, rasterized metallic stopwatch,
+/// live chevron arrow bars with isolated runner animation, checkered finish ribbon, and 0ms deadlock-free keypad.
 public struct MathleticsGameView: View {
     @ObservedObject var viewModel: MathleticsViewModel
     let onExit: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showExitConfirm = false
-    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
+    @State private var keypadResetToken: Int = 0
+
+    private var isMotionOff: Bool {
+        ArcadeTheme.isUITestQuiesce || reduceMotion
+    }
+
+    private var durationSecondsInt: Int {
+        max(1, Int(viewModel.maxDurationSeconds.rounded()))
+    }
 
     public init(viewModel: MathleticsViewModel, onExit: @escaping () -> Void) {
         self.viewModel = viewModel
@@ -18,24 +27,15 @@ public struct MathleticsGameView: View {
 
     public var body: some View {
         ZStack {
-            // Classic Live Mathletics bright sky-blue aqua gradient
-            LinearGradient(
-                colors: [
-                    Color(red: 0.25, green: 0.72, blue: 0.99),
-                    Color(red: 0.44, green: 0.85, blue: 1.00),
-                    Color(red: 0.62, green: 0.92, blue: 1.00)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
             if case .finished = viewModel.phase {
                 MathleticsResultsView(
                     viewModel: viewModel,
                     onPlayAgain: {
+                        guard viewModel.phase == .finished else { return }
                         if viewModel.mode == .solo {
-                            viewModel.startSolo(config: MathleticsConfig(level: viewModel.level, durationSeconds: viewModel.maxDurationSeconds))
+                            viewModel.startSolo(
+                                config: MathleticsConfig(level: viewModel.level, durationSeconds: viewModel.maxDurationSeconds)
+                            )
                         } else if viewModel.isHost {
                             viewModel.startMultiplayerAsHost()
                         }
@@ -45,33 +45,54 @@ public struct MathleticsGameView: View {
                         onExit()
                     }
                 )
+                .transition(isMotionOff ? .identity : .opacity.combined(with: .scale(scale: 0.97)))
             } else {
-                VStack(spacing: 8) {
+                // Luminous sky-aqua daylight backdrop
+                ZStack {
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.21, green: 0.68, blue: 0.98),
+                            Color(red: 0.40, green: 0.82, blue: 1.00),
+                            Color(red: 0.58, green: 0.90, blue: 1.00)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    RadialGradient(
+                        colors: [Color.white.opacity(0.32), Color.clear],
+                        center: UnitPoint(x: 0.5, y: 0.06),
+                        startRadius: 10,
+                        endRadius: 340
+                    )
+                }
+                .ignoresSafeArea()
+
+                VStack(spacing: 7) {
                     topInfoBar
                     liveRaceTrackPanel
                     equationAndStopwatchBanner
                     zeroLatencyNumberPad
                 }
                 .padding(.horizontal, 12)
-                .padding(.top, 4)
+                .padding(.top, 2)
                 .padding(.bottom, 8)
             }
 
             if case .readyLeadIn = viewModel.phase {
                 GameCountdownOverlay(
                     title: "LIVE MATHLETICS",
-                    subtitle: "SOLVE AS MANY AS YOU CAN IN 60s!",
-                    accentColor: Color(red: 0.14, green: 0.54, blue: 0.96),
+                    subtitle: "Solve as many as you can in \(durationSecondsInt)s",
+                    accentColor: ArcadeTheme.sky,
                     countdownNumber: viewModel.countdownNumber,
-                    isLightBackdrop: true
+                    isLightBackdrop: false
                 )
             } else if viewModel.showGoFlash {
                 GameCountdownOverlay(
                     title: "LIVE MATHLETICS",
                     subtitle: "SOLVE!",
-                    accentColor: Color(red: 0.14, green: 0.54, blue: 0.96),
+                    accentColor: ArcadeTheme.sky,
                     countdownNumber: 0,
-                    isLightBackdrop: true
+                    isLightBackdrop: false
                 )
             }
 
@@ -80,6 +101,26 @@ public struct MathleticsGameView: View {
             }
         }
         .statusBarHidden(true)
+        .defersSystemGestures(on: .bottom)
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase != .active {
+                keypadResetToken &+= 1
+            }
+            viewModel.handleScenePhase(newPhase)
+        }
+        .onChange(of: showExitConfirm) { _, showing in
+            if showing {
+                keypadResetToken &+= 1
+            }
+            viewModel.setExitConfirmationPaused(showing)
+        }
+        .onChange(of: viewModel.phase) { _, _ in
+            keypadResetToken &+= 1
+        }
+        .onDisappear {
+            keypadResetToken &+= 1
+            viewModel.cancelActiveMatch()
+        }
         .confirmationDialog("Leave Mathletics?", isPresented: $showExitConfirm, titleVisibility: .visible) {
             Button("Leave Game", role: .destructive) {
                 viewModel.leaveMatch()
@@ -92,34 +133,37 @@ public struct MathleticsGameView: View {
     // MARK: - Top Info Bar (Exit, Level, Joined Player Count)
 
     private var topInfoBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
             Button {
                 showExitConfirm = true
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .black))
-                    .foregroundStyle(Color(red: 0.06, green: 0.28, blue: 0.56))
+                    .foregroundStyle(Color(red: 0.05, green: 0.24, blue: 0.50))
                     .frame(width: 32, height: 32)
-                    .background(Color.white.opacity(0.75), in: Circle())
+                    .background(Color.white.opacity(0.82), in: Circle())
                     .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
             }
+            .accessibilityLabel("Leave Mathletics")
             .accessibilityIdentifier("mathletics.exitButton")
             .layoutPriority(2)
 
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Text("Level: \(viewModel.level)")
                     .font(.system(size: 13, weight: .black, design: .rounded))
-                    .foregroundStyle(Color(red: 0.06, green: 0.28, blue: 0.56))
+                    .foregroundStyle(Color(red: 0.05, green: 0.24, blue: 0.50))
                 Text(viewModel.mode == .solo ? "Solo Sprint" : "Players: \(viewModel.standings.count)")
                     .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color(red: 0.06, green: 0.28, blue: 0.56).opacity(0.85))
+                    .foregroundStyle(Color(red: 0.05, green: 0.24, blue: 0.50).opacity(0.88))
             }
             .lineLimit(1)
             .minimumScaleFactor(0.85)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(Color.white.opacity(0.45), in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.75), lineWidth: 1))
+            .background(Color.white.opacity(0.50), in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.78), lineWidth: 1))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("mathletics.levelBadge")
 
@@ -127,43 +171,49 @@ public struct MathleticsGameView: View {
 
             if viewModel.engine.currentStreak >= 3 {
                 HStack(spacing: 4) {
-                    Text("🔥")
-                        .font(.system(size: 12))
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 12, weight: .black))
+                        .foregroundStyle(Color(hex: 0xFFE66D))
                     Text("\(viewModel.engine.currentStreak)")
                         .font(.system(size: 13, weight: .black, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(.white)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color(red: 0.96, green: 0.44, blue: 0.12), in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.8), lineWidth: 1.2))
+                .padding(.vertical, 6)
+                .background(Color(red: 0.88, green: 0.34, blue: 0.08), in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.82), lineWidth: 1.2))
                 .fixedSize()
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Streak \(viewModel.engine.currentStreak)")
             } else {
                 Text("MATHLETICS")
                     .font(.system(size: 11, weight: .black, design: .rounded))
-                    .tracking(1.1)
+                    .tracking(1.0)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(Color(red: 0.08, green: 0.44, blue: 0.86).opacity(0.85), in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.7), lineWidth: 1))
+                    .background(Color(red: 0.07, green: 0.40, blue: 0.82).opacity(0.90), in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.72), lineWidth: 1))
                     .fixedSize()
             }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    // MARK: - Glossy Equation Banner + Iconic Analog Stopwatch
+    // MARK: - Glossy Equation Banner + Analog Stopwatch
 
     private var equationAndStopwatchBanner: some View {
+        let isCorrectFlash = (viewModel.answerFeedback == .correct)
+        let motionOff = isMotionOff
         let feedbackBorderColor: Color = {
             switch viewModel.answerFeedback {
             case .correct:
-                return Color(red: 0.12, green: 0.78, blue: 0.24)
+                return Color(red: 0.09, green: 0.72, blue: 0.22)
             case .wrong:
-                return Color(red: 0.94, green: 0.18, blue: 0.18)
+                return Color(red: 0.88, green: 0.14, blue: 0.16)
             case nil:
-                return Color(red: 0.10, green: 0.16, blue: 0.24)
+                return Color(red: 0.08, green: 0.16, blue: 0.28)
             }
         }()
 
@@ -172,15 +222,14 @@ public struct MathleticsGameView: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.32, green: 0.77, blue: 1.00),
-                            Color(red: 0.46, green: 0.86, blue: 1.00)
+                            Color(red: 0.29, green: 0.75, blue: 1.00),
+                            Color(red: 0.45, green: 0.85, blue: 1.00)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
                 )
                 .overlay(
-                    // Glossy Aqua upper reflection sheen
                     VStack(spacing: 0) {
                         RoundedRectangle(cornerRadius: 17, style: .continuous)
                             .fill(Color.white.opacity(0.22))
@@ -191,73 +240,100 @@ public struct MathleticsGameView: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(Color.white.opacity(0.85), lineWidth: 2)
+                        .stroke(Color.white.opacity(0.86), lineWidth: 1.8)
                 )
-                .shadow(color: Color(red: 0.04, green: 0.34, blue: 0.66).opacity(0.22), radius: 6, y: 3)
+                .shadow(color: Color(red: 0.04, green: 0.30, blue: 0.62).opacity(0.24), radius: 8, y: 4)
 
             HStack(spacing: 10) {
                 VStack(alignment: .center, spacing: 3) {
                     HStack(spacing: 10) {
-                        Text(viewModel.engine.currentQuestion.promptText)
-                            .font(.system(size: 32, weight: .black, design: .rounded))
-                            .foregroundStyle(.white)
-                            .shadow(color: Color(red: 0.06, green: 0.34, blue: 0.64).opacity(0.75), radius: 2, x: 0, y: 2)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                            .accessibilityIdentifier("mathletics.questionText")
-
-                        // Iconic white rectangular Live Mathletics answer box
                         ZStack {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.white)
+                            Text(viewModel.engine.currentQuestion.promptText)
+                                .font(.system(size: 32, weight: .black, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                                .shadow(color: Color(red: 0.04, green: 0.26, blue: 0.56).opacity(0.78), radius: 2, x: 0, y: 2)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.65)
+                                .id(viewModel.engine.currentQuestion.id)
+                                .transition(
+                                    motionOff
+                                        ? .identity
+                                        : .asymmetric(
+                                            insertion: .move(edge: .bottom).combined(with: .opacity),
+                                            removal: .move(edge: .top).combined(with: .opacity)
+                                        )
+                                )
+                                .accessibilityIdentifier("mathletics.questionText")
+                        }
+                        .clipped()
+                        .animation(motionOff ? nil : .easeOut(duration: 0.11), value: viewModel.engine.currentQuestion.id)
+
+                        // White rectangular Live Mathletics answer box with crisp green pop on correct submit
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(isCorrectFlash ? Color(red: 0.90, green: 1.00, blue: 0.92) : Color.white)
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
                                         .stroke(feedbackBorderColor, lineWidth: viewModel.answerFeedback == nil ? 2.0 : 3.2)
                                 )
-                                .shadow(color: Color.black.opacity(0.14), radius: 2, y: 1)
+                                .shadow(
+                                    color: isCorrectFlash
+                                        ? Color(red: 0.08, green: 0.64, blue: 0.20).opacity(0.32)
+                                        : Color.black.opacity(0.14),
+                                    radius: isCorrectFlash ? 6 : 3,
+                                    y: 1
+                                )
 
                             if viewModel.typedInput.isEmpty {
                                 Text("?")
                                     .font(.system(size: 24, weight: .bold, design: .rounded))
-                                    .foregroundStyle(Color.gray.opacity(0.32))
+                                    .foregroundStyle(Color(red: 0.24, green: 0.34, blue: 0.46).opacity(0.38))
                             } else {
                                 Text(viewModel.typedInput)
                                     .font(.system(size: 28, weight: .black, design: .rounded))
-                                    .foregroundStyle(Color(red: 0.08, green: 0.14, blue: 0.24))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color(red: 0.06, green: 0.14, blue: 0.24))
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.75)
                             }
                         }
                         .frame(width: 86, height: 48)
-                        .modifier(MathShakeEffect(animatableData: (isUITestQuiesce || reduceMotion) ? 0 : CGFloat(viewModel.shakeTrigger)))
-                        .animation((isUITestQuiesce || reduceMotion) ? nil : .easeOut(duration: 0.25), value: viewModel.shakeTrigger)
+                        .scaleEffect(isCorrectFlash && !motionOff ? 1.06 : 1.0)
+                        .animation(motionOff ? nil : .spring(response: 0.18, dampingFraction: 0.58), value: isCorrectFlash)
+                        .modifier(MathShakeEffect(animatableData: motionOff ? 0 : CGFloat(viewModel.shakeTrigger)))
+                        .animation(motionOff ? nil : .easeOut(duration: 0.25), value: viewModel.shakeTrigger)
                         .accessibilityElement(children: .combine)
+                        .accessibilityLabel(viewModel.typedInput.isEmpty ? "Answer blank" : "Answer \(viewModel.typedInput)")
                         .accessibilityIdentifier("mathletics.answerBox")
                     }
 
-                    // Brief non-blocking correction or nice-job caption
                     Group {
                         if case .wrong(let correction) = viewModel.answerFeedback {
-                            Text("✗ \(correction)")
+                            Label(correction, systemImage: "xmark.circle.fill")
                                 .font(.system(size: 11, weight: .black, design: .rounded))
-                                .foregroundStyle(Color(red: 0.78, green: 0.08, blue: 0.08))
+                                .foregroundStyle(Color(red: 0.62, green: 0.04, blue: 0.06))
                         } else if case .correct = viewModel.answerFeedback {
-                            Text("✓ CORRECT!")
+                            Label("CORRECT!", systemImage: "checkmark.circle.fill")
                                 .font(.system(size: 11, weight: .black, design: .rounded))
-                                .foregroundStyle(Color(red: 0.04, green: 0.48, blue: 0.14))
+                                .foregroundStyle(Color(red: 0.02, green: 0.38, blue: 0.11))
                         } else {
                             Text("Type answer & tap ENTER")
                                 .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundStyle(Color(red: 0.05, green: 0.30, blue: 0.58).opacity(0.8))
+                                .foregroundStyle(Color(red: 0.04, green: 0.22, blue: 0.46))
                         }
                     }
                     .lineLimit(1)
+                    .minimumScaleFactor(0.84)
                 }
                 .frame(maxWidth: .infinity)
 
                 MathleticsAnalogStopwatch(
-                    remainingSeconds: viewModel.remainingSeconds,
-                    totalSeconds: viewModel.maxDurationSeconds
+                    fallbackRemainingSeconds: viewModel.remainingSeconds,
+                    totalSeconds: viewModel.maxDurationSeconds,
+                    raceStartMonotonicSeconds: viewModel.raceStartMonotonicSeconds,
+                    isRunning: viewModel.phase == .playing && !viewModel.isSoloClockPaused,
+                    isMotionOff: motionOff
                 )
                 .frame(width: 72, height: 76)
                 .accessibilityElement(children: .combine)
@@ -265,105 +341,130 @@ public struct MathleticsGameView: View {
                 .accessibilityIdentifier("mathletics.timerBadge")
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.vertical, 9)
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    // MARK: - Live Race Track Panel (Strictly Only Joined Players + Glossy Chevron Bars!)
+    // MARK: - Live Race Track Panel (Strictly Only Joined Players, SE-Safe Layout, Isolated Runner Timeline)
+
+    private var raceTrackAccessibilityValue: String {
+        let sorted = viewModel.standings.sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            if lhs.wrongCount != rhs.wrongCount { return lhs.wrongCount < rhs.wrongCount }
+            return lhs.playerId < rhs.playerId
+        }
+        let localScore = viewModel.localProgress?.score ?? viewModel.engine.score
+        let rank = (sorted.firstIndex(where: { $0.playerId == viewModel.localPlayerId }) ?? 0) + 1
+        if viewModel.mode == .solo {
+            return "Score \(localScore), track scale \(viewModel.trackMaxScore)"
+        }
+        return "Rank \(rank) of \(max(1, sorted.count)), score \(localScore)"
+    }
 
     private var liveRaceTrackPanel: some View {
         let trackMax = max(10, viewModel.trackMaxScore)
         let players = viewModel.standings
+        let motionOff = isMotionOff
+        let isPlaying = (viewModel.phase == .playing && !viewModel.isSoloClockPaused)
 
         return GeometryReader { geo in
+            let profileColW: CGFloat = min(132, max(112, geo.size.width * 0.33))
+            let trackOriginX = profileColW + 10
+            let trackW = max(76, geo.size.width - trackOriginX - 10)
+            let isCompact = players.count >= 4 && geo.size.height < 304
+            let rowGap: CGFloat = isCompact ? 6 : 8
+            let footerH: CGFloat = 20
+            let topPad: CGFloat = 8
+            let bottomPad: CGFloat = 4
+            let availableRowsH = max(44, geo.size.height - topPad - bottomPad - footerH)
+            let fittedRowH: CGFloat = {
+                guard players.count > 0 else { return 60 }
+                let raw = (availableRowsH - rowGap * CGFloat(players.count - 1)) / CGFloat(players.count)
+                return min(isCompact ? 54 : 62, max(44, floor(raw)))
+            }()
+            let neededRowsH = fittedRowH * CGFloat(players.count) + rowGap * CGFloat(max(0, players.count - 1))
+            let needsScroll = players.count > 4 || neededRowsH > availableRowsH + 1
+
             ZStack {
-                // Vertical white gridlines across the right race track area (just like Live Mathletics!)
-                let profileColW: CGFloat = min(124, max(106, geo.size.width * 0.31))
-                let trackOriginX = profileColW + 8
-                let trackW = max(80, geo.size.width - trackOriginX - 8)
+                // Static rasterized vertical gridlines & checkered finish-line ribbon at trackMax
+                MathleticsTrackGridCanvas(trackOriginX: trackOriginX, trackW: trackW)
+                    .allowsHitTesting(false)
 
-                Canvas { context, size in
-                    let gridCount = 5
-                    for i in 0...gridCount {
-                        let gx = trackOriginX + trackW * CGFloat(i) / CGFloat(gridCount)
-                        var line = Path()
-                        line.move(to: CGPoint(x: gx, y: 6))
-                        line.addLine(to: CGPoint(x: gx, y: size.height - 20))
-                        context.stroke(line, with: .color(Color.white.opacity(0.65)), lineWidth: 1.5)
-                    }
-                }
-
-                let isMotionOff = isUITestQuiesce || reduceMotion
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: isMotionOff || viewModel.phase != .playing)) { _ in
-                    let animTime = isMotionOff ? 0.0 : MonotonicClock.nowSeconds()
-                    VStack(spacing: 0) {
-                        if players.count <= 4 {
-                            VStack(spacing: 8) {
+                VStack(spacing: 0) {
+                    if !needsScroll {
+                        VStack(spacing: rowGap) {
+                            ForEach(Array(players.enumerated()), id: \.element.playerId) { idx, player in
+                                raceLaneRow(
+                                    player: player,
+                                    laneIndex: idx,
+                                    profileColW: profileColW,
+                                    rowHeight: fittedRowH,
+                                    trackMax: trackMax,
+                                    compact: isCompact || fittedRowH < 56,
+                                    isPlaying: isPlaying,
+                                    isMotionOff: motionOff
+                                )
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.top, topPad)
+                    } else {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(spacing: 6) {
                                 ForEach(Array(players.enumerated()), id: \.element.playerId) { idx, player in
                                     raceLaneRow(
                                         player: player,
                                         laneIndex: idx,
                                         profileColW: profileColW,
+                                        rowHeight: 50,
                                         trackMax: trackMax,
-                                        compact: players.count >= 4 && geo.size.height < 245,
-                                        animTime: animTime,
-                                        isMotionOff: isMotionOff
+                                        compact: true,
+                                        isPlaying: isPlaying,
+                                        isMotionOff: motionOff
                                     )
                                 }
-                                Spacer(minLength: 0)
                             }
                             .padding(.horizontal, 6)
-                            .padding(.top, 8)
-                        } else {
-                            ScrollView(.vertical, showsIndicators: false) {
-                                VStack(spacing: 7) {
-                                    ForEach(Array(players.enumerated()), id: \.element.playerId) { idx, player in
-                                        raceLaneRow(
-                                            player: player,
-                                            laneIndex: idx,
-                                            profileColW: profileColW,
-                                            trackMax: trackMax,
-                                            compact: true,
-                                            animTime: animTime,
-                                            isMotionOff: isMotionOff
-                                        )
-                                    }
-                                }
-                                .padding(.horizontal, 6)
-                                .padding(.top, 8)
-                            }
+                            .padding(.top, topPad)
                         }
-
-                        // Bottom scale tick labels aligned to gridlines
-                        HStack(spacing: 0) {
-                            Spacer().frame(width: trackOriginX)
-                            HStack {
-                                ForEach(0...5, id: \.self) { step in
-                                    let val = (trackMax * step) / 5
-                                    Text("\(val)")
-                                        .font(.system(size: 10, weight: .black, design: .monospaced))
-                                        .foregroundStyle(Color(red: 0.06, green: 0.30, blue: 0.58).opacity(0.75))
-                                    if step < 5 { Spacer() }
-                                }
-                            }
-                            .padding(.trailing, 8)
-                        }
-                        .padding(.bottom, 4)
                     }
+
+                    // Bottom scale tick labels aligned to gridlines (11pt floor)
+                    HStack(spacing: 0) {
+                        Spacer().frame(width: trackOriginX - 4)
+                        HStack {
+                            ForEach(0...5, id: \.self) { step in
+                                let val = (trackMax * step) / 5
+                                Text("\(val)")
+                                    .font(.system(size: 11, weight: .black, design: .monospaced))
+                                    .monospacedDigit()
+                                    .minimumScaleFactor(0.78)
+                                    .lineLimit(1)
+                                    .foregroundStyle(Color(red: 0.04, green: 0.24, blue: 0.50).opacity(0.86))
+                                if step < 5 { Spacer(minLength: 2) }
+                            }
+                        }
+                        .padding(.trailing, 8)
+                    }
+                    .frame(height: footerH)
+                    .padding(.bottom, bottomPad)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.white.opacity(0.20))
+                    .fill(Color.white.opacity(0.22))
                     .overlay(
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(Color.white.opacity(0.72), lineWidth: 1.5)
+                            .stroke(Color.white.opacity(0.74), lineWidth: 1.5)
                     )
             )
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Mathletics Live Race Track")
+            .accessibilityValue(raceTrackAccessibilityValue)
             .accessibilityIdentifier("mathletics.raceTrack")
         }
         .frame(minHeight: 112)
@@ -373,58 +474,63 @@ public struct MathleticsGameView: View {
         player: MathleticsPlayerProgress,
         laneIndex: Int,
         profileColW: CGFloat,
+        rowHeight: CGFloat,
         trackMax: Int,
         compact: Bool,
-        animTime: Double,
+        isPlaying: Bool,
         isMotionOff: Bool
     ) -> some View {
         let isLocal = (player.playerId == viewModel.localPlayerId)
-        let rowHeight: CGFloat = compact ? 52 : 62
-        let avatarSize: CGFloat = compact ? 30 : 36
+        let avatarSize: CGFloat = compact ? 26 : 34
         let progressFrac = min(1.0, Double(player.score) / Double(max(1, trackMax)))
         let lanePalette = Self.laneColors[laneIndex % Self.laneColors.count]
 
         return HStack(spacing: 8) {
-            // Left Frosted Player Card (matching Live Mathletics avatar + yellow/white name + Score + red X)
-            HStack(spacing: 6) {
+            // Left frosted player card
+            HStack(spacing: 5) {
                 Image(uiImage: CharacterPortraitCache.portrait(for: player.character))
                     .resizable()
+                    .interpolation(.high)
                     .scaledToFit()
                     .frame(width: avatarSize, height: avatarSize)
                     .padding(2)
-                    .background(Color.white.opacity(0.75), in: Circle())
-                    .overlay(Circle().stroke(lanePalette.bottom, lineWidth: 1.8))
+                    .background(Color.white.opacity(0.82), in: Circle())
+                    .overlay(Circle().stroke(lanePalette.bottom, lineWidth: 1.6))
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(isLocal ? "\(player.displayName)" : player.displayName)
-                        .font(.system(size: compact ? 11 : 12, weight: .black, design: .rounded))
+                VStack(alignment: .leading, spacing: 0.5) {
+                    Text(player.displayName)
+                        .font(.system(size: compact ? 11.5 : 12, weight: .black, design: .rounded))
                         .foregroundStyle(isLocal ? Color(red: 1.0, green: 0.94, blue: 0.34) : .white)
-                        .shadow(color: Color(red: 0.04, green: 0.24, blue: 0.50).opacity(0.85), radius: 1, y: 1)
+                        .shadow(color: Color(red: 0.04, green: 0.22, blue: 0.48).opacity(0.88), radius: 1, y: 1)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
 
                     Text("Score: \(player.score)")
-                        .font(.system(size: compact ? 10 : 11, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color(red: 0.05, green: 0.24, blue: 0.48))
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Color(red: 0.04, green: 0.22, blue: 0.46))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
 
-                    if player.wrongCount > 0 {
-                        Text(player.wrongCount <= 4 ? String(repeating: "✕", count: player.wrongCount) : "✕\(player.wrongCount)")
-                            .font(.system(size: 10, weight: .black, design: .rounded))
-                            .foregroundStyle(Color(red: 0.88, green: 0.12, blue: 0.12))
+                    if player.wrongCount > 0 && rowHeight >= 50 {
+                        Text(player.wrongCount <= 3 ? String(repeating: "✕", count: player.wrongCount) : "✕\(player.wrongCount)")
+                            .font(.system(size: 11, weight: .black, design: .rounded))
+                            .foregroundStyle(Color(red: 0.78, green: 0.08, blue: 0.10))
                             .lineLimit(1)
+                            .minimumScaleFactor(0.78)
                     }
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 7)
+            .padding(.horizontal, 6)
             .frame(width: profileColW, height: rowHeight)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(isLocal ? 0.55 : 0.42),
-                                Color(red: 0.46, green: 0.86, blue: 1.0).opacity(0.55)
+                                Color.white.opacity(isLocal ? 0.58 : 0.44),
+                                Color(red: 0.46, green: 0.86, blue: 1.0).opacity(0.54)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
@@ -433,20 +539,20 @@ public struct MathleticsGameView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(isLocal ? Color(red: 1.0, green: 0.92, blue: 0.30) : Color.white.opacity(0.88), lineWidth: isLocal ? 2.0 : 1.4)
+                    .stroke(isLocal ? Color(red: 1.0, green: 0.92, blue: 0.30) : Color.white.opacity(0.88), lineWidth: isLocal ? 2.0 : 1.3)
             )
 
-            // Right Glossy Pointed Chevron Arrow Progress Bar!
+            // Right glossy pointed chevron arrow progress bar + isolated runner animation
             GeometryReader { barGeo in
-                let showRunner = !compact || barGeo.size.width > 165
-                let runnerReserve: CGFloat = showRunner ? 32 : 0
-                let minBarW: CGFloat = 54
+                let showRunner = !compact || barGeo.size.width > 158
+                let runnerReserve: CGFloat = showRunner ? 34 : 0
+                let minBarW: CGFloat = 52
                 let maxBarW = max(minBarW, barGeo.size.width - runnerReserve)
                 let targetW = max(minBarW, minBarW + (maxBarW - minBarW) * CGFloat(progressFrac))
-                let barH = rowHeight - 8
+                let barH = max(32, rowHeight - 8)
 
                 ZStack(alignment: .leading) {
-                    ChevronArrowBarShape(tipLength: 14)
+                    ChevronArrowBarShape(tipLength: 13)
                         .fill(
                             LinearGradient(
                                 colors: [lanePalette.top, lanePalette.bottom],
@@ -455,8 +561,7 @@ public struct MathleticsGameView: View {
                             )
                         )
                         .overlay(
-                            // Glossy top Aqua reflection
-                            ChevronArrowBarShape(tipLength: 14)
+                            ChevronArrowBarShape(tipLength: 13)
                                 .fill(
                                     LinearGradient(
                                         colors: [Color.white.opacity(0.46), Color.white.opacity(0.06)],
@@ -467,56 +572,48 @@ public struct MathleticsGameView: View {
                                 .padding(1.5)
                         )
                         .overlay(
-                            ChevronArrowBarShape(tipLength: 14)
-                                .stroke(Color.white.opacity(0.60), lineWidth: 1.2)
+                            ChevronBarShimmerOverlay(
+                                trigger: viewModel.trackScaleBumpTrigger,
+                                isMotionOff: isMotionOff
+                            )
+                            .clipShape(ChevronArrowBarShape(tipLength: 13))
+                        )
+                        .overlay(
+                            ChevronArrowBarShape(tipLength: 13)
+                                .stroke(Color.white.opacity(0.62), lineWidth: 1.2)
                         )
                         .shadow(color: lanePalette.bottom.opacity(0.35), radius: 3, y: 2)
                         .frame(width: targetW, height: barH)
                         .overlay(alignment: .trailing) {
                             Text("\(player.score)")
-                                .font(.system(size: compact ? 15 : 18, weight: .black, design: .rounded))
+                                .font(.system(size: compact ? 14.5 : 17.5, weight: .black, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(.white)
                                 .shadow(color: Color.black.opacity(0.45), radius: 1.5, y: 1)
                                 .contentTransition(isMotionOff ? .identity : .numericText())
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
-                                .padding(.trailing, 15)
+                                .padding(.trailing, 14)
                         }
-                        .animation(isMotionOff ? nil : .spring(response: 0.22, dampingFraction: 0.72), value: player.score)
+                        .animation(isMotionOff ? nil : .spring(response: 0.22, dampingFraction: 0.72), value: targetW)
 
-                    // Articulated mini sprinting character driven by single hoisted TimelineView (zero score overlap!)
                     if showRunner {
-                        let runnerX = min(barGeo.size.width - 16, targetW + 14)
-                        let isActivelyPlaying = (viewModel.phase == .playing)
-                        let pose: CharacterAnimPose = isActivelyPlaying
-                            ? (progressFrac >= 0.92 ? .celebrating : (player.score > 0 ? .running : .idle))
-                            : .idle
-                        Canvas { ctx, sz in
-                            if pose == .running && !isMotionOff {
-                                let puffPhase = (animTime * 4.5 + Double(laneIndex) * 0.7).truncatingRemainder(dividingBy: 1.0)
-                                CharacterSpriteRenderer.drawDustPuff(
-                                    context: &ctx,
-                                    center: CGPoint(x: sz.width * 0.22 - CGFloat(puffPhase * 6.0), y: sz.height - 5),
-                                    radius: CGFloat(3.2 + puffPhase * 2.6),
-                                    color: .white,
-                                    alpha: (1.0 - puffPhase) * 0.62
-                                )
-                            }
-                            CharacterSpriteRenderer.drawFullBody(
-                                context: &ctx,
-                                character: player.character,
-                                footPoint: CGPoint(x: sz.width * 0.56, y: sz.height - 3),
-                                scale: compact ? 0.34 : 0.41,
-                                facingRight: true,
-                                pose: pose,
-                                time: animTime + Double(laneIndex) * 0.45
-                            )
-                        }
-                        .frame(width: 34, height: barH + 2)
-                        .offset(x: runnerX - 17)
+                        let runnerX = min(barGeo.size.width - 17, targetW + 15)
+                        MathleticsRunnerSpriteView(
+                            character: player.character,
+                            laneIndex: laneIndex,
+                            score: player.score,
+                            progressFrac: progressFrac,
+                            barHeight: barH,
+                            compact: compact,
+                            isPlaying: isPlaying,
+                            isMotionOff: isMotionOff,
+                            lastCorrectAt: isLocal ? viewModel.lastCorrectAtMonotonic : 0,
+                            lastWrongAt: isLocal ? viewModel.lastWrongAtMonotonic : 0
+                        )
+                        .offset(x: runnerX - 22)
                         .allowsHitTesting(false)
-                        .animation(isMotionOff ? nil : .spring(response: 0.22, dampingFraction: 0.72), value: player.score)
+                        .animation(isMotionOff ? nil : .spring(response: 0.22, dampingFraction: 0.72), value: runnerX)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -525,19 +622,18 @@ public struct MathleticsGameView: View {
         }
     }
 
-    // Classic Live Mathletics glossy lane colors: Blue, Purple, Green, Gold (+ Coral, Teal, Pink, Indigo for 5–8)
     private static let laneColors: [(top: Color, bottom: Color)] = [
-        (Color(red: 0.24, green: 0.64, blue: 1.00), Color(red: 0.06, green: 0.36, blue: 0.90)), // Blue
-        (Color(red: 0.74, green: 0.44, blue: 1.00), Color(red: 0.48, green: 0.16, blue: 0.90)), // Purple
-        (Color(red: 0.34, green: 0.88, blue: 0.20), Color(red: 0.08, green: 0.58, blue: 0.06)), // Green
-        (Color(red: 1.00, green: 0.88, blue: 0.20), Color(red: 0.88, green: 0.62, blue: 0.02)), // Gold
-        (Color(red: 1.00, green: 0.48, blue: 0.42), Color(red: 0.86, green: 0.18, blue: 0.18)), // Coral
-        (Color(red: 0.18, green: 0.86, blue: 0.82), Color(red: 0.04, green: 0.56, blue: 0.58)), // Teal
-        (Color(red: 1.00, green: 0.46, blue: 0.80), Color(red: 0.80, green: 0.14, blue: 0.56)), // Pink
-        (Color(red: 0.44, green: 0.54, blue: 1.00), Color(red: 0.22, green: 0.26, blue: 0.82))  // Indigo
+        (Color(red: 0.24, green: 0.64, blue: 1.00), Color(red: 0.06, green: 0.36, blue: 0.90)),
+        (Color(red: 0.74, green: 0.44, blue: 1.00), Color(red: 0.48, green: 0.16, blue: 0.90)),
+        (Color(red: 0.34, green: 0.88, blue: 0.20), Color(red: 0.08, green: 0.58, blue: 0.06)),
+        (Color(red: 1.00, green: 0.86, blue: 0.18), Color(red: 0.84, green: 0.58, blue: 0.02)),
+        (Color(red: 1.00, green: 0.48, blue: 0.42), Color(red: 0.86, green: 0.18, blue: 0.18)),
+        (Color(red: 0.18, green: 0.86, blue: 0.82), Color(red: 0.04, green: 0.56, blue: 0.58)),
+        (Color(red: 1.00, green: 0.46, blue: 0.80), Color(red: 0.80, green: 0.14, blue: 0.56)),
+        (Color(red: 0.44, green: 0.54, blue: 1.00), Color(red: 0.22, green: 0.26, blue: 0.82))
     ]
 
-    // MARK: - Zero-Latency Glossy Phone Number Pad
+    // MARK: - Zero-Latency Glossy Number Pad
 
     private var zeroLatencyNumberPad: some View {
         VStack(spacing: 7) {
@@ -561,10 +657,11 @@ public struct MathleticsGameView: View {
                     label: "⌫",
                     accessibilityLabel: "Backspace",
                     accessibilityId: "mathletics.key.backspace",
-                    topColor: Color(red: 1.00, green: 0.46, blue: 0.44),
-                    bottomColor: Color(red: 0.82, green: 0.18, blue: 0.20),
+                    topColor: Color(red: 0.98, green: 0.40, blue: 0.38),
+                    bottomColor: Color(red: 0.78, green: 0.15, blue: 0.18),
                     textColor: .white,
-                    fontSize: 22
+                    fontSize: 22,
+                    resetToken: keypadResetToken
                 ) {
                     viewModel.tapBackspace()
                 }
@@ -575,22 +672,24 @@ public struct MathleticsGameView: View {
                     label: "ENTER ↵",
                     accessibilityLabel: "Enter",
                     accessibilityId: "mathletics.key.enter",
-                    topColor: Color(red: 0.30, green: 0.88, blue: 0.26),
-                    bottomColor: Color(red: 0.08, green: 0.62, blue: 0.10),
+                    topColor: Color(red: 0.22, green: 0.82, blue: 0.22),
+                    bottomColor: Color(red: 0.06, green: 0.56, blue: 0.09),
                     textColor: .white,
-                    fontSize: 16
+                    fontSize: 16,
+                    resetToken: keypadResetToken
                 ) {
                     viewModel.submitCurrentInput()
                 }
+                .opacity(viewModel.isWrongCooldownActive ? 0.76 : 1.0)
             }
         }
         .padding(8)
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color(red: 0.08, green: 0.36, blue: 0.68).opacity(0.28))
+                .fill(Color(red: 0.08, green: 0.34, blue: 0.66).opacity(0.28))
                 .overlay(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .stroke(Color.white.opacity(0.70), lineWidth: 1.5)
+                        .stroke(Color.white.opacity(0.72), lineWidth: 1.5)
                 )
         )
         .fixedSize(horizontal: false, vertical: true)
@@ -605,60 +704,284 @@ public struct MathleticsGameView: View {
             accessibilityId: "mathletics.key.\(digit)",
             topColor: Color.white,
             bottomColor: Color(red: 0.86, green: 0.94, blue: 1.00),
-            textColor: Color(red: 0.06, green: 0.24, blue: 0.50),
-            fontSize: 24
+            textColor: Color(red: 0.05, green: 0.22, blue: 0.48),
+            fontSize: 24,
+            resetToken: keypadResetToken
         ) {
             viewModel.tapDigit(digit)
         }
     }
 
-    // MARK: - Overlays
-
     private func disconnectOverlay(message: String) -> some View {
         ZStack {
-            Color.black.opacity(0.65).ignoresSafeArea()
+            Color.black.opacity(0.72).ignoresSafeArea()
             VStack(spacing: 16) {
                 Image(systemName: "wifi.exclamationmark")
                     .font(.system(size: 40, weight: .bold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(ArcadeTheme.stageAmber)
                 Text(message)
                     .font(.system(size: 18, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Button("Back to Home") {
+                Button {
                     viewModel.leaveMatch()
                     onExit()
+                } label: {
+                    Text("Back to Home")
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .foregroundStyle(ArcadeTheme.stageInk)
+                        .padding(.horizontal, 24)
+                        .frame(minHeight: 48)
                 }
-                .font(.system(size: 16, weight: .black, design: .rounded))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 12)
-                .background(ArcadeTheme.gold, in: Capsule())
+                .buttonStyle(StageActionButtonStyle(variant: .primaryWhite, cornerRadius: 13))
             }
             .padding(28)
-            .background(Color(red: 0.10, green: 0.18, blue: 0.30), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .consolePanel(cornerRadius: 24, fill: ArcadeTheme.surfaceRaised)
         }
     }
 }
 
-// MARK: - Iconic Metallic Silver & Blue Analog Stopwatch
+// MARK: - Static Rasterized Track Grid + Checkered Finish-Line Ribbon
 
-private struct MathleticsAnalogStopwatch: View {
-    let remainingSeconds: Double
-    let totalSeconds: Double
+private struct MathleticsTrackGridCanvas: View {
+    let trackOriginX: CGFloat
+    let trackW: CGFloat
 
     var body: some View {
-        let clamped = max(0.0, remainingSeconds)
-        let whole = Int(ceil(clamped))
-        let frac = totalSeconds > 0 ? max(0.0, min(1.0, clamped / totalSeconds)) : 0.0
-        let handAngle = (1.0 - frac) * 2.0 * .pi - .pi / 2.0
-        let isUrgent = whole <= 10
+        Canvas { context, size in
+            let bottomY = max(12, size.height - 24)
+            let gridCount = 5
+            for i in 0..<gridCount {
+                let gx = trackOriginX + trackW * CGFloat(i) / CGFloat(gridCount)
+                var line = Path()
+                line.move(to: CGPoint(x: gx, y: 6))
+                line.addLine(to: CGPoint(x: gx, y: bottomY))
+                context.stroke(line, with: .color(Color.white.opacity(0.58)), lineWidth: 1.4)
+            }
 
+            // Two-column checkered finish-line ribbon pinned at trackMax
+            let ribbonX = trackOriginX + trackW - 4
+            let cell: CGFloat = 5
+            let rows = max(1, Int((bottomY - 6) / cell))
+            for r in 0..<rows {
+                let ry = 6 + CGFloat(r) * cell
+                let ch = min(cell, bottomY - ry)
+                for c in 0..<2 {
+                    let isLight = ((r + c) % 2 == 0)
+                    let rect = CGRect(x: ribbonX + CGFloat(c) * cell, y: ry, width: cell, height: ch)
+                    context.fill(
+                        Path(rect),
+                        with: .color(isLight ? Color.white.opacity(0.84) : Color(red: 0.05, green: 0.24, blue: 0.50).opacity(0.55))
+                    )
+                }
+            }
+        }
+        .drawingGroup()
+    }
+}
+
+// MARK: - Isolated 30fps Runner Sprite with Surge-Squash, Confetti & Stumble Puff
+
+private struct MathleticsRunnerSpriteView: View {
+    let character: PlayableCharacter
+    let laneIndex: Int
+    let score: Int
+    let progressFrac: Double
+    let barHeight: CGFloat
+    let compact: Bool
+    let isPlaying: Bool
+    let isMotionOff: Bool
+    let lastCorrectAt: Double
+    let lastWrongAt: Double
+
+    var body: some View {
+        let shouldPause = isMotionOff || !isPlaying
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: shouldPause)) { _ in
+            let now = isMotionOff ? 0.0 : MonotonicClock.nowSeconds()
+            let correctAge = lastCorrectAt > 0 ? (now - lastCorrectAt) : 99.0
+            let wrongAge = lastWrongAt > 0 ? (now - lastWrongAt) : 99.0
+            let isSurging = !isMotionOff && correctAge >= 0 && correctAge < 0.42
+            let isStumbling = !isMotionOff && wrongAge >= 0 && wrongAge < 0.36
+
+            let pose: CharacterAnimPose = {
+                guard isPlaying else { return .idle }
+                if isStumbling { return .eliminated }
+                if isSurging { return .jumping }
+                if progressFrac >= 0.92 { return .celebrating }
+                return score > 0 ? .running : .idle
+            }()
+
+            let surgeU = isSurging ? (correctAge / 0.42) : 0.0
+            let surgeAltitude = isSurging ? CGFloat(sin(surgeU * .pi) * 6.5) : 0
+            let surgeVelY = isSurging ? cos(surgeU * .pi) * 1.4 : 0.0
+            let surgeOffsetX = isSurging ? CGFloat(sin(surgeU * .pi) * 4.5) : 0
+            let landingSquash = isStumbling ? (1.0 - wrongAge / 0.36) * 0.55 : 0.0
+
+            Canvas { ctx, sz in
+                if pose == .running && !isMotionOff {
+                    let puffPhase = (now * 4.5 + Double(laneIndex) * 0.7).truncatingRemainder(dividingBy: 1.0)
+                    CharacterSpriteRenderer.drawDustPuff(
+                        context: &ctx,
+                        center: CGPoint(x: sz.width * 0.24 - CGFloat(puffPhase * 6.0), y: sz.height - 5),
+                        radius: CGFloat(3.0 + puffPhase * 2.5),
+                        color: .white,
+                        alpha: (1.0 - puffPhase) * 0.62
+                    )
+                }
+
+                if isSurging {
+                    CharacterSpriteRenderer.drawConfettiBurst(
+                        context: &ctx,
+                        origin: CGPoint(x: sz.width * 0.44, y: sz.height * 0.48),
+                        progress: surgeU,
+                        spreadRadius: 18,
+                        count: 7,
+                        seed: score &+ laneIndex &* 13
+                    )
+                }
+
+                if isStumbling {
+                    let stumbleU = wrongAge / 0.36
+                    CharacterSpriteRenderer.drawDustPuff(
+                        context: &ctx,
+                        center: CGPoint(x: sz.width * 0.48, y: sz.height - 6),
+                        radius: CGFloat(4.5 + stumbleU * 5.0),
+                        color: Color(red: 1.0, green: 0.86, blue: 0.84),
+                        alpha: (1.0 - stumbleU) * 0.78
+                    )
+                }
+
+                CharacterSpriteRenderer.drawFullBody(
+                    context: &ctx,
+                    character: character,
+                    footPoint: CGPoint(x: sz.width * 0.52 + surgeOffsetX, y: sz.height - 3 - surgeAltitude),
+                    scale: compact ? 0.33 : 0.40,
+                    facingRight: true,
+                    pose: pose,
+                    time: now + Double(laneIndex) * 0.45,
+                    altitude: surgeAltitude,
+                    velocityY: surgeVelY,
+                    landingSquash: landingSquash
+                )
+            }
+            .frame(width: 44, height: barHeight + 6)
+        }
+    }
+}
+
+// MARK: - Chevron Bar Rescale Shimmer Sweep
+
+private struct ChevronBarShimmerOverlay: View {
+    let trigger: Int
+    let isMotionOff: Bool
+
+    @State private var sweepProgress: CGFloat = -0.45
+    @State private var shimmerOpacity: Double = 0.0
+
+    var body: some View {
+        GeometryReader { geo in
+            if shimmerOpacity > 0.01 {
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [.clear, Color.white.opacity(0.65), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: max(28, geo.size.width * 0.34), height: geo.size.height * 1.8)
+                    .rotationEffect(.degrees(18))
+                    .offset(x: sweepProgress * geo.size.width, y: -geo.size.height * 0.4)
+                    .opacity(shimmerOpacity)
+            }
+        }
+        .allowsHitTesting(false)
+        .task(id: trigger) {
+            guard trigger > 0, !isMotionOff else { return }
+            var resetTx = Transaction()
+            resetTx.disablesAnimations = true
+            withTransaction(resetTx) {
+                sweepProgress = -0.45
+                shimmerOpacity = 0.92
+            }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.44)) {
+                sweepProgress = 1.25
+                shimmerOpacity = 0.0
+            }
+        }
+    }
+}
+
+// MARK: - Metallic Silver & Blue Analog Stopwatch (Rasterized Static Dial + Isolated Sweep & Final-10s Urgency)
+
+private struct MathleticsAnalogStopwatch: View {
+    let fallbackRemainingSeconds: Double
+    let totalSeconds: Double
+    let raceStartMonotonicSeconds: Double
+    let isRunning: Bool
+    let isMotionOff: Bool
+
+    var body: some View {
+        let paused = isMotionOff || !isRunning
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: paused)) { _ in
+            let clamped: Double = {
+                guard isRunning, !isMotionOff, raceStartMonotonicSeconds > 0 else {
+                    return max(0.0, fallbackRemainingSeconds)
+                }
+                let elapsed = max(0.0, MonotonicClock.nowSeconds() - raceStartMonotonicSeconds)
+                return max(0.0, totalSeconds - elapsed)
+            }()
+            let whole = Int(ceil(clamped))
+            let frac = totalSeconds > 0 ? max(0.0, min(1.0, clamped / totalSeconds)) : 0.0
+            let handAngle = (1.0 - frac) * 2.0 * .pi - .pi / 2.0
+            let isUrgent = whole <= 10 && whole > 0
+            let beatFrac = isUrgent ? (Double(whole) - clamped) : 1.0 // 0.0 at start of each second -> 1.0 at end
+            let wobbleDeg: Double = (isUrgent && isRunning && !isMotionOff && beatFrac < 0.24)
+                ? sin((beatFrac / 0.24) * .pi * 2.0) * (1.0 - beatFrac / 0.24) * 4.0
+                : 0.0
+
+            ZStack {
+                if isUrgent && isRunning && !isMotionOff {
+                    Circle()
+                        .stroke(ArcadeTheme.coral.opacity(max(0.0, (1.0 - beatFrac) * 0.72)), lineWidth: 2.6)
+                        .frame(width: 60, height: 60)
+                        .scaleEffect(1.0 + CGFloat(beatFrac) * 0.28)
+                        .offset(y: 4)
+                }
+
+                StopwatchStaticDial()
+
+                Canvas { context, size in
+                    let cx = size.width * 0.5
+                    let cy = size.height * 0.55
+                    let r = min(size.width, size.height) * 0.42
+                    let dialR = r * 0.80
+
+                    var needle = Path()
+                    needle.move(to: CGPoint(x: cx, y: cy))
+                    needle.addLine(to: CGPoint(x: cx + CGFloat(cos(handAngle)) * (dialR * 0.76), y: cy + CGFloat(sin(handAngle)) * (dialR * 0.76)))
+                    context.stroke(needle, with: .color(Color(red: 0.92, green: 0.14, blue: 0.12)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+
+                    let label = Text("\(whole)")
+                        .font(.system(size: 21, weight: .black, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(isUrgent ? Color(red: 0.88, green: 0.10, blue: 0.12) : Color(red: 0.08, green: 0.24, blue: 0.48))
+                    context.draw(label, at: CGPoint(x: cx, y: cy + 1))
+                }
+            }
+            .rotationEffect(.degrees(wobbleDeg))
+        }
+    }
+}
+
+private struct StopwatchStaticDial: View {
+    var body: some View {
         Canvas { context, size in
             let cx = size.width * 0.5
             let cy = size.height * 0.55
             let r = min(size.width, size.height) * 0.42
 
-            // Top metallic crown stem & push button
             let stem = CGRect(x: cx - 4.5, y: cy - r - 9, width: 9, height: 8)
             context.fill(Path(roundedRect: stem, cornerRadius: 2), with: .color(Color(red: 0.78, green: 0.84, blue: 0.90)))
             context.stroke(Path(roundedRect: stem, cornerRadius: 2), with: .color(Color(red: 0.25, green: 0.35, blue: 0.45)), lineWidth: 1.2)
@@ -667,14 +990,12 @@ private struct MathleticsAnalogStopwatch: View {
             context.fill(Path(roundedRect: cap, cornerRadius: 3), with: .color(Color(red: 0.86, green: 0.91, blue: 0.96)))
             context.stroke(Path(roundedRect: cap, cornerRadius: 3), with: .color(Color(red: 0.25, green: 0.35, blue: 0.45)), lineWidth: 1.2)
 
-            // Side stopwatch pusher
             let pusherCenter = CGPoint(x: cx + r * 0.72, y: cy - r * 0.72)
             context.fill(
                 Path(ellipseIn: CGRect(x: pusherCenter.x - 4.5, y: pusherCenter.y - 4.5, width: 9, height: 9)),
                 with: .color(Color(red: 0.80, green: 0.86, blue: 0.92))
             )
 
-            // Outer metallic blue bezel
             let outerRect = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
             context.fill(
                 Path(ellipseIn: outerRect),
@@ -690,7 +1011,6 @@ private struct MathleticsAnalogStopwatch: View {
             )
             context.stroke(Path(ellipseIn: outerRect), with: .color(Color(red: 0.08, green: 0.26, blue: 0.48)), lineWidth: 1.8)
 
-            // Inner white/silver stopwatch dial
             let dialR = r * 0.80
             let dialRect = CGRect(x: cx - dialR, y: cy - dialR, width: dialR * 2, height: dialR * 2)
             context.fill(
@@ -704,7 +1024,6 @@ private struct MathleticsAnalogStopwatch: View {
             )
             context.stroke(Path(ellipseIn: dialRect), with: .color(Color(red: 0.35, green: 0.52, blue: 0.70)), lineWidth: 1.2)
 
-            // 12 Stopwatch dial ticks
             for i in 0..<12 {
                 let a = Double(i) * (.pi / 6.0)
                 let innerTick = dialR * (i % 3 == 0 ? 0.72 : 0.82)
@@ -713,23 +1032,12 @@ private struct MathleticsAnalogStopwatch: View {
                 tick.addLine(to: CGPoint(x: cx + CGFloat(cos(a)) * (dialR - 1.5), y: cy + CGFloat(sin(a)) * (dialR - 1.5)))
                 context.stroke(tick, with: .color(Color(red: 0.30, green: 0.38, blue: 0.46)), lineWidth: i % 3 == 0 ? 1.8 : 1.0)
             }
-
-            // Sweeping red stopwatch hand
-            var needle = Path()
-            needle.move(to: CGPoint(x: cx, y: cy))
-            needle.addLine(to: CGPoint(x: cx + CGFloat(cos(handAngle)) * (dialR * 0.76), y: cy + CGFloat(sin(handAngle)) * (dialR * 0.76)))
-            context.stroke(needle, with: .color(Color(red: 0.92, green: 0.14, blue: 0.12)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-
-            // Center bold remaining seconds readout (exact Live Mathletics white-outlined style!)
-            let label = Text("\(whole)")
-                .font(.system(size: 21, weight: .black, design: .rounded))
-                .foregroundStyle(isUrgent ? Color(red: 0.94, green: 0.14, blue: 0.14) : Color(red: 0.08, green: 0.24, blue: 0.48))
-            context.draw(label, at: CGPoint(x: cx, y: cy + 1))
         }
+        .drawingGroup()
     }
 }
 
-// MARK: - Glossy Live Mathletics Chevron Arrow Bar Shape
+// MARK: - Chevron Arrow Bar Shape
 
 private struct ChevronArrowBarShape: Shape {
     var tipLength: CGFloat = 14
@@ -753,7 +1061,7 @@ private struct ChevronArrowBarShape: Shape {
     }
 }
 
-// MARK: - 0ms Touch-Down Glossy Number Pad Key
+// MARK: - 0ms Touch-Down Number Pad Key (Deadlock-Free Cancellation Handling)
 
 private struct ZeroLatencyPadKey: View {
     let label: String
@@ -763,9 +1071,17 @@ private struct ZeroLatencyPadKey: View {
     let bottomColor: Color
     let textColor: Color
     let fontSize: CGFloat
+    let resetToken: Int
     let onTouchDown: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @GestureState private var isDragActive = false
     @State private var isPressed = false
+
+    private var isMotionOff: Bool {
+        ArcadeTheme.isUITestQuiesce || reduceMotion
+    }
 
     var body: some View {
         ZStack {
@@ -779,9 +1095,13 @@ private struct ZeroLatencyPadKey: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color.white.opacity(0.85), lineWidth: 1.4)
+                        .stroke(Color.white.opacity(0.85), lineWidth: 1.3)
                 )
-                .shadow(color: Color(red: 0.04, green: 0.22, blue: 0.44).opacity(isPressed ? 0.12 : 0.28), radius: isPressed ? 1 : 3, y: isPressed ? 1 : 2)
+                .shadow(
+                    color: Color(red: 0.04, green: 0.22, blue: 0.44).opacity(isPressed ? 0.14 : 0.28),
+                    radius: isPressed ? 2 : 5,
+                    y: isPressed ? 1 : 3
+                )
 
             Text(label)
                 .font(.system(size: fontSize, weight: .black, design: .rounded))
@@ -791,10 +1111,13 @@ private struct ZeroLatencyPadKey: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 46)
-        .scaleEffect(isPressed ? 0.95 : 1.0)
+        .scaleEffect(isPressed && !isMotionOff ? 0.95 : 1.0)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
+                .updating($isDragActive) { _, state, _ in
+                    state = true
+                }
                 .onChanged { _ in
                     guard !isPressed else { return }
                     isPressed = true
@@ -804,6 +1127,18 @@ private struct ZeroLatencyPadKey: View {
                     isPressed = false
                 }
         )
+        .onChange(of: isDragActive) { _, active in
+            if !active { isPressed = false }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase != .active { isPressed = false }
+        }
+        .onChange(of: resetToken) { _, _ in
+            isPressed = false
+        }
+        .onDisappear {
+            isPressed = false
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityAddTraits(.isButton)

@@ -63,6 +63,42 @@ final class FaceProcessorAndStoreTests: XCTestCase {
         store.deleteAllCustomFaces()
     }
 
+    @MainActor
+    func testFaceStoreDeduplicatesIdenticalImportsByContentHash() async {
+        let store = FaceStore()
+        store.deleteAllCustomFaces()
+        defer { store.deleteAllCustomFaces() }
+
+        let portraitA = makeSyntheticPortrait(size: CGSize(width: 512, height: 512), hue: 0.22)
+        let portraitB = makeSyntheticPortrait(size: CGSize(width: 512, height: 512), hue: 0.68)
+
+        let first = await store.importImages([portraitA, portraitA, portraitB])
+        XCTAssertEqual(first.facesAdded, 2, "Duplicate photo in same batch must not create twin decoy assets")
+        XCTAssertEqual(store.customFaces.count, 2)
+
+        let second = await store.importImages([portraitA])
+        XCTAssertEqual(second.facesAdded, 0, "Re-importing an existing face contentHash must be skipped")
+        XCTAssertEqual(store.customFaces.count, 2)
+        XCTAssertNil(store.lastSaveError)
+    }
+
+    @MainActor
+    func testIngestRemoteFacePayloadRejectsCorruptDigest() {
+        let store = FaceStore()
+        defer { store.clearRemoteSessionFaces() }
+
+        let badAsset = FaceAsset(
+            id: "remote-bad",
+            name: "Spoof",
+            contentHash: String(repeating: "0", count: 64),
+            sourceKind: .customVisionCrop
+        )
+        let validImg = makeSyntheticPortrait(size: CGSize(width: 256, height: 256), hue: 0.35)
+        let png = validImg.pngData() ?? Data()
+        store.ingestRemoteFacePayload(FaceTransferPayload(asset: badAsset, pngData: png))
+        XCTAssertFalse(store.hasCachedImage(forHash: badAsset.contentHash))
+    }
+
     private func makeSyntheticPortrait(size: CGSize, hue: CGFloat) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0

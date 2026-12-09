@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - 1. Speed Match (1-Back Card Symbol Sprint)
+// MARK: - 1. Speed Match (Ascending N-Back Card Symbol Sprint)
 
 public enum SpeedMatchSymbol: Int, CaseIterable, Codable, Hashable, Sendable {
     case circle = 0
@@ -46,6 +46,18 @@ public enum SpeedMatchSymbol: Int, CaseIterable, Codable, Hashable, Sendable {
         case .hexagon: return 0xEC4899
         }
     }
+
+    public var deepColorHex: UInt32 {
+        switch self {
+        case .circle: return 0xB91C1C
+        case .triangle: return 0xB45309
+        case .square: return 0x1D4ED8
+        case .star: return 0xA16207
+        case .diamond: return 0x047857
+        case .clover: return 0x6D28D9
+        case .hexagon: return 0xBE185D
+        }
+    }
 }
 
 public struct SpeedMatchAnswerOutcome: Equatable, Sendable {
@@ -68,7 +80,7 @@ public struct SpeedMatchEngine: Sendable, Equatable {
     public private(set) var level: Int = 1
     /// Correct answers completed inside the current level (`0..<cardsPerLevel`).
     public private(set) var levelProgress: Int = 0
-    /// Cards dealt within the current level (`history.last` is always `currentSymbol`).
+    /// Recent cards dealt within the current level (`history.last` is always `currentSymbol`).
     public private(set) var history: [SpeedMatchSymbol]
     public private(set) var currentSymbol: SpeedMatchSymbol
     public private(set) var hasStartedMatching: Bool = false
@@ -187,7 +199,7 @@ public struct SpeedMatchEngine: Sendable, Equatable {
     private mutating func dealComparisonCard() {
         let target = history[history.count - nBack]
         cardIndex += 1
-        // ~47% match probability against the N-back card prevents single-button spamming
+        // ~47% match probability against the N-back card prevents single-button spamming.
         let next: SpeedMatchSymbol
         if rng.nextBool(probability: 0.47) {
             next = target
@@ -196,6 +208,10 @@ public struct SpeedMatchEngine: Sendable, Equatable {
             next = others[rng.nextInt(in: 0...(others.count - 1))]
         }
         history.append(next)
+        let maxRetained = max(64, nBack + 8)
+        if history.count > maxRetained {
+            history.removeFirst(history.count - (nBack + 2))
+        }
         currentSymbol = next
     }
 }
@@ -322,14 +338,20 @@ public enum FlockFormation: Int, CaseIterable, Sendable {
     case diamond = 3
     case horizontalLine = 4
     case verticalLine = 5
+    case vLeft = 6
+    case vDown = 7
 
     /// Five normalized offsets relative to flock center; index `0` is ALWAYS the target center bird.
     public var relativeOffsets: [(dx: Double, dy: Double)] {
         switch self {
         case .vRight:
             return [(0, 0), (-0.18, -0.15), (-0.18, 0.15), (-0.34, -0.29), (-0.34, 0.29)]
+        case .vLeft:
+            return [(0, 0), (0.18, -0.15), (0.18, 0.15), (0.34, -0.29), (0.34, 0.29)]
         case .vUp:
             return [(0, 0), (-0.17, 0.16), (0.17, 0.16), (-0.32, 0.30), (0.32, 0.30)]
+        case .vDown:
+            return [(0, 0), (-0.17, -0.16), (0.17, -0.16), (-0.32, -0.30), (0.32, -0.30)]
         case .cross:
             return [(0, 0), (0, -0.22), (0, 0.22), (-0.23, 0), (0.23, 0)]
         case .diamond:
@@ -338,6 +360,34 @@ public enum FlockFormation: Int, CaseIterable, Sendable {
             return [(0, 0), (-0.19, 0), (-0.38, 0), (0.19, 0), (0.38, 0)]
         case .verticalLine:
             return [(0, 0), (0, -0.17), (0, -0.34), (0, 0.17), (0, 0.34)]
+        }
+    }
+
+    /// Precomputed purely spatial `(dy, dx)` draw order so index `0` receives zero layering highlight.
+    public var sortedDrawOrder: [Int] {
+        switch self {
+        case .vRight: return [3, 1, 0, 2, 4]
+        case .vLeft: return [3, 1, 0, 2, 4]
+        case .vUp: return [0, 1, 2, 3, 4]
+        case .vDown: return [3, 4, 1, 2, 0]
+        case .cross: return [1, 3, 0, 4, 2]
+        case .diamond: return [1, 2, 0, 3, 4]
+        case .horizontalLine: return [2, 1, 0, 3, 4]
+        case .verticalLine: return [2, 1, 0, 3, 4]
+        }
+    }
+
+    /// Maximum positive offset extents along each cardinal direction from `(0, 0)` for edge-safe clamping.
+    public var maxExtents: (negX: Double, posX: Double, negY: Double, posY: Double) {
+        switch self {
+        case .vRight: return (0.34, 0.0, 0.29, 0.29)
+        case .vLeft: return (0.0, 0.34, 0.29, 0.29)
+        case .vUp: return (0.32, 0.32, 0.0, 0.30)
+        case .vDown: return (0.32, 0.32, 0.30, 0.0)
+        case .cross: return (0.23, 0.23, 0.22, 0.22)
+        case .diamond: return (0.19, 0.19, 0.19, 0.19)
+        case .horizontalLine: return (0.38, 0.38, 0.0, 0.0)
+        case .verticalLine: return (0.0, 0.0, 0.34, 0.34)
         }
     }
 }
@@ -369,14 +419,37 @@ public struct LostInMigrationEngine: Sendable, Equatable {
 
     @discardableResult
     public mutating func answer(_ guess: CardinalDirection) -> Bool {
-        let correct = (guess == currentTrial.centerDirection)
+        let previous = currentTrial
+        let correct = (guess == previous.centerDirection)
         trialIndex += 1
-        currentTrial = Self.generateTrial(at: trialIndex, seed: seed, difficulty: difficulty)
+        currentTrial = Self.generateTrial(at: trialIndex, seed: seed, difficulty: difficulty, avoiding: previous)
         return correct
     }
 
     public static func generateTrial(at index: Int, seed: UInt64, difficulty: Int) -> BirdFlockTrial {
-        let salt = UInt64(index &+ 1) &* 0x9E37_79B9_7F4A_7C15 ^ 0xB18D_F10C
+        generateTrial(at: index, seed: seed, difficulty: difficulty, attempt: 0)
+    }
+
+    private static func generateTrial(
+        at index: Int,
+        seed: UInt64,
+        difficulty: Int,
+        avoiding previous: BirdFlockTrial
+    ) -> BirdFlockTrial {
+        for attempt in 0..<5 {
+            let candidate = generateTrial(at: index, seed: seed, difficulty: difficulty, attempt: attempt)
+            if candidate.formation != previous.formation
+                || candidate.centerDirection != previous.centerDirection
+                || candidate.flankerDirection != previous.flankerDirection {
+                return candidate
+            }
+        }
+        return generateTrial(at: index, seed: seed, difficulty: difficulty, attempt: 5)
+    }
+
+    private static func generateTrial(at index: Int, seed: UInt64, difficulty: Int, attempt: Int) -> BirdFlockTrial {
+        let attemptSalt = UInt64(attempt) &* 0x517C_C1B7_2722_0A95
+        let salt = UInt64(index &+ 1) &* 0x9E37_79B9_7F4A_7C15 ^ 0xB18D_F10C ^ attemptSalt
         var rng = SplitMix64(seed: SplitMix64.deriveSeed(base: seed, salt: salt))
 
         let dirs = CardinalDirection.allCases
@@ -384,7 +457,7 @@ public struct LostInMigrationEngine: Sendable, Equatable {
         let formations = FlockFormation.allCases
         let formation = formations[rng.nextInt(in: 0...(formations.count - 1))]
 
-        // Escalate incongruent flankers with trial index and difficulty
+        // Escalate incongruent flankers with trial index and difficulty.
         let baseIncongruent = difficulty >= 2 ? 0.78 : 0.58
         let incongruentProb = min(0.88, baseIncongruent + Double(min(index, 25)) * 0.01)
         let flankerDir: CardinalDirection
@@ -395,7 +468,7 @@ public struct LostInMigrationEngine: Sendable, Equatable {
             flankerDir = centerDir
         }
 
-        // Subtle shift inside the sky so the eye must actually relocate the center bird
+        // Subtle shift inside the sky so the eye must relocate the flock center.
         let jitter = difficulty >= 2 ? 0.11 : 0.06
         let ox = rng.nextDouble(in: -jitter...jitter)
         let oy = rng.nextDouble(in: -jitter...jitter)
@@ -430,7 +503,7 @@ public enum StroopColor: Int, CaseIterable, Codable, Hashable, Sendable {
         }
     }
 
-    /// Vibrant high-contrast ink hex optimized for dark sleek cards.
+    /// Vibrant high-contrast ink hex optimized for dark obsidian cards.
     public var inkHex: UInt32 {
         switch self {
         case .red: return 0xFF4D5A
@@ -444,7 +517,7 @@ public enum StroopColor: Int, CaseIterable, Codable, Hashable, Sendable {
 
 public struct ColorMatchTrial: Equatable, Sendable {
     public let index: Int
-    /// Top card: player reads its written MEANING (ignores its ink).
+    /// Top card: player reads its written MEANING (neutral on Normal, double-Stroop tinted on Hard).
     public let meaningWord: StroopColor
     public let meaningCardInk: StroopColor
     /// Bottom card: player checks its INK COLOR (ignores its written word).
@@ -471,14 +544,37 @@ public struct ColorMatchEngine: Sendable, Equatable {
 
     @discardableResult
     public mutating func answer(isMatch guess: Bool) -> Bool {
-        let correct = (guess == currentTrial.isMatch)
+        let previous = currentTrial
+        let correct = (guess == previous.isMatch)
         trialIndex += 1
-        currentTrial = Self.generateTrial(at: trialIndex, seed: seed, difficulty: difficulty)
+        currentTrial = Self.generateTrial(at: trialIndex, seed: seed, difficulty: difficulty, avoiding: previous)
         return correct
     }
 
     public static func generateTrial(at index: Int, seed: UInt64, difficulty: Int) -> ColorMatchTrial {
-        let salt = UInt64(index &+ 1) &* 0xBF58_476D_1CE4_E5B9 ^ 0xC010_4AAA
+        generateTrial(at: index, seed: seed, difficulty: difficulty, attempt: 0)
+    }
+
+    private static func generateTrial(
+        at index: Int,
+        seed: UInt64,
+        difficulty: Int,
+        avoiding previous: ColorMatchTrial
+    ) -> ColorMatchTrial {
+        for attempt in 0..<5 {
+            let candidate = generateTrial(at: index, seed: seed, difficulty: difficulty, attempt: attempt)
+            if candidate.meaningWord != previous.meaningWord
+                || candidate.colorCardWord != previous.colorCardWord
+                || candidate.colorCardInk != previous.colorCardInk {
+                return candidate
+            }
+        }
+        return generateTrial(at: index, seed: seed, difficulty: difficulty, attempt: 5)
+    }
+
+    private static func generateTrial(at index: Int, seed: UInt64, difficulty: Int, attempt: Int) -> ColorMatchTrial {
+        let attemptSalt = UInt64(attempt) &* 0x94D0_49BB_1331_11EB
+        let salt = UInt64(index &+ 1) &* 0xBF58_476D_1CE4_E5B9 ^ 0xC010_4AAA ^ attemptSalt
         var rng = SplitMix64(seed: SplitMix64.deriveSeed(base: seed, salt: salt))
 
         let pool = difficulty >= 2 ? StroopColor.allCases : Array(StroopColor.allCases.prefix(4))
@@ -493,7 +589,6 @@ public struct ColorMatchEngine: Sendable, Equatable {
             colorCardInk = others[rng.nextInt(in: 0...(others.count - 1))]
         }
 
-        // Distracting inks/words create classic Stroop interference
         let trapProb = difficulty >= 2 ? 0.85 : 0.65
         let meaningCardInk: StroopColor = rng.nextBool(probability: trapProb)
             ? pool.filter { $0 != meaningWord }[rng.nextInt(in: 0...(pool.count - 2))]
@@ -501,7 +596,6 @@ public struct ColorMatchEngine: Sendable, Equatable {
 
         let colorCardWord: StroopColor
         if !shouldMatch && rng.nextBool(probability: 0.55) {
-            // Classic lure: bottom card WRITES the top word, while printed in a different ink!
             colorCardWord = meaningWord
         } else if rng.nextBool(probability: trapProb) {
             let others = pool.filter { $0 != colorCardInk }
@@ -548,6 +642,7 @@ public struct ChalkboardEngine: Sendable, Equatable {
     public let difficulty: Int
     public private(set) var trialIndex: Int = 0
     public private(set) var level: Int = 1
+    public private(set) var tierCorrectStreak: Int = 0
     public private(set) var currentTrial: ChalkboardTrial
 
     public init(seed: UInt64, difficulty: Int = 1) {
@@ -561,10 +656,13 @@ public struct ChalkboardEngine: Sendable, Equatable {
     public mutating func answer(_ choice: ChalkboardChoice) -> Bool {
         let correct = (choice == currentTrial.expected)
         if correct {
-            if trialIndex > 0 && trialIndex % 3 == 0 {
+            tierCorrectStreak += 1
+            if tierCorrectStreak >= 3 {
+                tierCorrectStreak = 0
                 level = min(4, level + 1)
             }
         } else {
+            tierCorrectStreak = 0
             level = max(difficulty >= 2 ? 2 : 1, level - 1)
         }
         trialIndex += 1
@@ -671,7 +769,7 @@ public struct ChalkboardEngine: Sendable, Equatable {
                 return ("(\(d * q) ÷ \(d)) × \(m)", q * m)
             } else {
                 let third = rng.nextInt(in: 5...22)
-                return ("⅔ of \(third * 3)", third * 2)
+                return ("2/3 of \(third * 3)", third * 2)
             }
         }
     }
@@ -683,27 +781,53 @@ public struct ChalkboardEngine: Sendable, Equatable {
         rng: inout SplitMix64
     ) -> (text: String, value: Int) {
         let safeVal = max(2, value)
-        for _ in 0..<8 {
+        for _ in 0..<10 {
             let roll = rng.nextInt(in: 0...4)
             let candidate: String
             switch roll {
             case 0:
-                let split = rng.nextInt(in: 1...max(1, safeVal - 1))
-                candidate = "\(split) + \(safeVal - split)"
+                if safeVal <= 3 {
+                    candidate = "1 + \(safeVal - 1)"
+                } else {
+                    let minSplit = max(2, min(safeVal / 2, tier >= 2 ? safeVal / 4 : 2))
+                    let maxSplit = max(minSplit, safeVal - minSplit)
+                    let split = rng.nextInt(in: minSplit...maxSplit)
+                    candidate = "\(split) + \(safeVal - split)"
+                }
             case 1:
-                let extra = rng.nextInt(in: 3...(tier * 10 + 8))
+                let minExtra = tier >= 2 ? 7 : 3
+                let maxExtra = max(minExtra, tier * 9 + 8)
+                let extra = rng.nextInt(in: minExtra...maxExtra)
                 candidate = "\(safeVal + extra) − \(extra)"
-            case 2:
-                let d = rng.nextInt(in: 2...6)
+            case 2 where tier >= 2 && safeVal <= 12:
+                let d = rng.nextInt(in: 2...9)
                 candidate = "\(safeVal * d) ÷ \(d)"
             case 3 where tier >= 3:
-                candidate = "50% of \(safeVal * 2)"
+                if safeVal >= 14 && rng.nextBool(probability: 0.55) {
+                    let a = rng.nextInt(in: 2...8)
+                    let b = rng.nextInt(in: 2...max(2, min(9, (safeVal - 2) / a)))
+                    let prod = a * b
+                    let rem = safeVal - prod
+                    if rem > 0 {
+                        candidate = "(\(a) × \(b)) + \(rem)"
+                    } else if rem < 0 {
+                        candidate = "(\(a) × \(b)) − \(-rem)"
+                    } else {
+                        candidate = "\(a) × \(b)"
+                    }
+                } else if tier >= 4 && safeVal <= 28 && rng.nextBool(probability: 0.5) {
+                    candidate = "25% of \(safeVal * 4)"
+                } else {
+                    candidate = "50% of \(safeVal * 2)"
+                }
             default:
                 let divisors = (2...12).filter { safeVal % $0 == 0 && safeVal / $0 >= 2 && safeVal / $0 <= 12 }
                 if let f = divisors.isEmpty ? nil : divisors[rng.nextInt(in: 0...(divisors.count - 1))] {
                     candidate = "\(f) × \(safeVal / f)"
                 } else {
-                    let split = max(1, safeVal / 2)
+                    let minSplit = max(1, min(safeVal / 2, safeVal / 3))
+                    let maxSplit = max(minSplit, safeVal - minSplit)
+                    let split = rng.nextInt(in: minSplit...maxSplit)
                     candidate = "\(split) + \(safeVal - split)"
                 }
             }
@@ -774,10 +898,16 @@ public struct EbbAndFlowEngine: Sendable, Equatable {
 
     @discardableResult
     public mutating func answer(_ guess: CardinalDirection) -> Bool {
-        let correct = (guess == currentTrial.expectedDirection)
-        let prevRule = currentTrial.rule
+        let previous = currentTrial
+        let correct = (guess == previous.expectedDirection)
         trialIndex += 1
-        currentTrial = Self.generateTrial(at: trialIndex, previousRule: prevRule, seed: seed, difficulty: difficulty)
+        currentTrial = Self.generateTrial(
+            at: trialIndex,
+            previousRule: previous.rule,
+            seed: seed,
+            difficulty: difficulty,
+            avoiding: previous
+        )
         return correct
     }
 
@@ -787,7 +917,42 @@ public struct EbbAndFlowEngine: Sendable, Equatable {
         seed: UInt64,
         difficulty: Int
     ) -> EbbAndFlowTrial {
-        let salt = UInt64(index &+ 1) &* 0xD6E8_FEB8_6659_FD93 ^ 0xEBBF_1000
+        generateTrial(at: index, previousRule: previousRule, seed: seed, difficulty: difficulty, attempt: 0)
+    }
+
+    private static func generateTrial(
+        at index: Int,
+        previousRule: EbbFlowRule?,
+        seed: UInt64,
+        difficulty: Int,
+        avoiding previous: EbbAndFlowTrial
+    ) -> EbbAndFlowTrial {
+        for attempt in 0..<5 {
+            let candidate = generateTrial(
+                at: index,
+                previousRule: previousRule,
+                seed: seed,
+                difficulty: difficulty,
+                attempt: attempt
+            )
+            if candidate.rule != previous.rule
+                || candidate.pointingDirection != previous.pointingDirection
+                || candidate.movingDirection != previous.movingDirection {
+                return candidate
+            }
+        }
+        return generateTrial(at: index, previousRule: previousRule, seed: seed, difficulty: difficulty, attempt: 5)
+    }
+
+    private static func generateTrial(
+        at index: Int,
+        previousRule: EbbFlowRule?,
+        seed: UInt64,
+        difficulty: Int,
+        attempt: Int
+    ) -> EbbAndFlowTrial {
+        let attemptSalt = UInt64(attempt) &* 0xBF58_476D_1CE4_E5B9
+        let salt = UInt64(index &+ 1) &* 0xD6E8_FEB8_6659_FD93 ^ 0xEBBF_1000 ^ attemptSalt
         var rng = SplitMix64(seed: SplitMix64.deriveSeed(base: seed, salt: salt))
 
         let rule: EbbFlowRule
@@ -809,7 +974,7 @@ public struct EbbAndFlowEngine: Sendable, Equatable {
             moving = pointing
         }
 
-        // 9 well-spaced pond leaves (3x3 jittered grid) for clear motion perception
+        // 9 well-spaced pond leaves (3x3 jittered grid) for clear motion perception.
         var leaves: [LeafSeed] = []
         leaves.reserveCapacity(9)
         for row in 0..<3 {

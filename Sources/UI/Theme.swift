@@ -1,8 +1,14 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Visual design tokens for the obsidian full-bleed vertical party-stage system.
-/// Preserves existing `ArcadeTheme` static members so all 15 games and shared sheets stay unified.
+/// Preserves existing `ArcadeTheme` static members so all minigames and shared sheets stay unified.
 public enum ArcadeTheme {
+    /// Cached process-launch quiesce flag so looping animations and transitions freeze cleanly during UI tests.
+    public static let isUITestQuiesce: Bool = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
+
     // MARK: - Core Neutral & Material Palette
     public static let void = Color(hex: 0x0A0A0A)
     public static let ink = Color(hex: 0x121316)
@@ -37,6 +43,7 @@ public enum ArcadeTheme {
     public static let skyLip = Color(hex: 0x185EA8)
 
     public static let coral = Color(hex: 0xFF5252)
+    public static let coralSoft = Color(hex: 0xFF8FA3)
     public static let coralLip = Color(hex: 0xA82424)
 
     public static let mint = Color(hex: 0x2ED47A)
@@ -50,6 +57,7 @@ public enum ArcadeTheme {
     public static let paperInk = Color(hex: 0x16181D)
     public static let paperMuted = Color(hex: 0x52514E)
     public static let stampRed = Color(hex: 0xBE2626)
+    public static let stampRedDeep = Color(hex: 0xA91E1E)
 
     // MARK: - Text Hierarchy (Tinted Warm Off-White, Never Cold Flat Gray)
     public static let textPrimary = Color(hex: 0xF5F6F8)
@@ -65,12 +73,17 @@ public enum ArcadeTheme {
         )
     }
 
-    public static var goldButtonGradient: LinearGradient {
+    public static var primaryWhiteGradient: LinearGradient {
         LinearGradient(
             colors: [stageWhite, Color(hex: 0xEAECEF)],
             startPoint: .top,
             endPoint: .bottom
         )
+    }
+
+    /// Legacy alias retained for existing call sites across minigame views.
+    public static var goldButtonGradient: LinearGradient {
+        primaryWhiteGradient
     }
 
     public static var skyButtonGradient: LinearGradient {
@@ -83,25 +96,43 @@ public enum ArcadeTheme {
 
     /// Relative sRGB luminance check (`< 0.30` prefers white ink; brighter fills use deep void ink).
     public static func prefersLightInk(onHex hex: UInt32) -> Bool {
-        func linearize(_ channel: Double) -> Double {
-            channel <= 0.03928 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
-        }
-        let r = linearize(Double((hex >> 16) & 0xFF) / 255.0)
-        let g = linearize(Double((hex >> 8) & 0xFF) / 255.0)
-        let b = linearize(Double(hex & 0xFF) / 255.0)
-        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        return luminance < 0.30
+        relativeLuminance(ofHex: hex) < 0.30
     }
 
     /// High-contrast foreground ink (`white` or deep void `#0A0A0C`) paired with a hex fill.
     public static func inkColor(onHex hex: UInt32) -> Color {
         prefersLightInk(onHex: hex) ? .white : stageInk
     }
+
+    /// Adjusts low-luminance accent hues upward when drawn as small text over obsidian cards (`#121316` / `#1B1D22`)
+    /// so labels consistently clear WCAG AA (`>= 4.5:1`).
+    public static func darkReadableAccent(forHex hex: UInt32) -> Color {
+        switch hex {
+        case 0x6366F1:
+            return Color(hex: 0x9398FF)
+        case 0xA855F7:
+            return Color(hex: 0xC48BFF)
+        case 0xE62429:
+            return Color(hex: 0xFF5A5E)
+        default:
+            return Color(hex: hex)
+        }
+    }
+
+    private static func relativeLuminance(ofHex hex: UInt32) -> Double {
+        func linearize(_ channel: Double) -> Double {
+            channel <= 0.03928 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        let r = linearize(Double((hex >> 16) & 0xFF) / 255.0)
+        let g = linearize(Double((hex >> 8) & 0xFF) / 255.0)
+        let b = linearize(Double(hex & 0xFF) / 255.0)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
 }
 
-// MARK: - Obsidian Stage Backdrop & Deterministic Film Grain
+// MARK: - Obsidian Stage Backdrop & Cached Tileable Film Grain
 
-/// Low-glare theater obsidian surface with a whisper of warm top glow and static film grain.
+/// Low-glare theater obsidian surface with a whisper of warm top glow and cached film grain.
 public struct ConsoleBackdropView: View {
     public init() {}
 
@@ -127,7 +158,69 @@ public struct ConsoleBackdropView: View {
     }
 }
 
-/// Static deterministic micro-grain `Canvas` lending tactile photographic warmth to dark surfaces.
+#if canImport(UIKit)
+private enum FilmGrainTileCache {
+    static let tileImage: UIImage = makeDeterministicTile(dimension: 128)
+
+    private static func makeDeterministicTile(dimension: Int) -> UIImage {
+        let bytesPerRow = dimension * 4
+        var pixels = [UInt8](repeating: 0, count: dimension * bytesPerRow)
+        var state: UInt64 = 0x517C_C1B7_2722_0A95
+
+        // Sparse deterministic monochrome specks matching subtle 35mm grain at tiled resolution.
+        let speckCount = 260
+        for _ in 0..<speckCount {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            let x = Int((state >> 33) % UInt64(dimension))
+            let y = Int((state >> 17) % UInt64(dimension))
+            let isLight = ((state >> 16) & 1) == 0
+            let isStrong = ((state >> 15) & 1) == 0
+            let luma: UInt8 = isLight ? 255 : 0
+            let alpha: UInt8 = isLight ? (isStrong ? 240 : 185) : (isStrong ? 255 : 205)
+
+            let idx = y * bytesPerRow + x * 4
+            // Premultiplied RGBA bytes for CGImageAlphaInfo.premultipliedLast
+            let premul = isLight ? alpha : 0
+            pixels[idx] = premul
+            pixels[idx + 1] = premul
+            pixels[idx + 2] = premul
+            pixels[idx + 3] = alpha
+
+            if !isStrong, x + 1 < dimension {
+                let nIdx = idx + 4
+                let softAlpha = alpha / 2
+                let softPremul = luma == 255 ? softAlpha : 0
+                pixels[nIdx] = softPremul
+                pixels[nIdx + 1] = softPremul
+                pixels[nIdx + 2] = softPremul
+                pixels[nIdx + 3] = softAlpha
+            }
+        }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let cgImage = CGImage(
+                  width: dimension,
+                  height: dimension,
+                  bitsPerComponent: 8,
+                  bitsPerPixel: 32,
+                  bytesPerRow: bytesPerRow,
+                  space: colorSpace,
+                  bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+                  provider: provider,
+                  decode: nil,
+                  shouldInterpolate: false,
+                  intent: .defaultIntent
+              ) else {
+            return UIImage()
+        }
+        return UIImage(cgImage: cgImage, scale: 1.0, orientation: .up)
+    }
+}
+#endif
+
+/// Static deterministic micro-grain texture shared as a single cached 128×128 tileable image.
 public struct StageFilmGrainOverlay: View {
     public var opacity: Double = 0.042
 
@@ -136,32 +229,18 @@ public struct StageFilmGrainOverlay: View {
     }
 
     public var body: some View {
-        Canvas { context, size in
-            let cols = max(1, Int(size.width / 11))
-            let rows = max(1, Int(size.height / 11))
-            let maxPoints = min(cols * rows, 2400)
-            var state: UInt64 = 0x517C_C1B7_2722_0A95
-            let lightColor = Color.white.opacity(opacity)
-            let darkColor = Color.black.opacity(opacity * 1.1)
-
-            for _ in 0..<maxPoints {
-                state = state &* 6364136223846793005 &+ 1442695040888963407
-                let nx = Double((state >> 33) & 0xFFFF) / 65535.0
-                let ny = Double((state >> 17) & 0xFFFF) / 65535.0
-                let isLight = ((state >> 16) & 1) == 0
-                let dot: CGFloat = ((state >> 15) & 1) == 0 ? 1.0 : 1.35
-                let rect = CGRect(
-                    x: CGFloat(nx) * size.width,
-                    y: CGFloat(ny) * size.height,
-                    width: dot,
-                    height: dot
-                )
-                context.fill(Path(rect), with: .color(isLight ? lightColor : darkColor))
-            }
-        }
-        .drawingGroup()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        #if canImport(UIKit)
+        Image(uiImage: FilmGrainTileCache.tileImage)
+            .resizable(resizingMode: .tile)
+            .interpolation(.none)
+            .opacity(opacity)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        #else
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        #endif
     }
 }
 
@@ -179,7 +258,6 @@ public struct StageActionButtonStyle: ButtonStyle {
     public let cornerRadius: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
 
     public init(variant: Variant, cornerRadius: CGFloat = 13) {
         self.variant = variant
@@ -188,7 +266,7 @@ public struct StageActionButtonStyle: ButtonStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
-        let disableAnim = isUITestQuiesce || reduceMotion
+        let disableAnim = ArcadeTheme.isUITestQuiesce || reduceMotion
 
         configuration.label
             .background(backgroundShape(pressed: pressed))
@@ -253,7 +331,6 @@ public struct TactileKeycapStyle<Fill: ShapeStyle>: ButtonStyle {
     public let topRimOpacity: Double
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
 
     public init(
         fill: Fill,
@@ -271,7 +348,7 @@ public struct TactileKeycapStyle<Fill: ShapeStyle>: ButtonStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
-        let disableAnim = isUITestQuiesce || reduceMotion
+        let disableAnim = ArcadeTheme.isUITestQuiesce || reduceMotion
 
         configuration.label
             .background(
@@ -297,14 +374,13 @@ public struct TactileKeycapStyle<Fill: ShapeStyle>: ButtonStyle {
 public struct CartridgePressStyle: ButtonStyle {
     public var depth: CGFloat = 2
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
 
     public init(depth: CGFloat = 2) {
         self.depth = depth
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        let disableAnim = isUITestQuiesce || reduceMotion
+        let disableAnim = ArcadeTheme.isUITestQuiesce || reduceMotion
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.976 : 1.0)
             .opacity(configuration.isPressed ? 0.90 : 1.0)

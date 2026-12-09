@@ -1,24 +1,35 @@
 import SwiftUI
+import UIKit
 
 /// Dedicated Create Room (Host) & Join Room (Client) local multiplayer lobby.
-/// Follows the obsidian party-stage grammar with embedded character selection,
-/// crisp room-code plaque, validated code/name entry, and soft-elevated actions.
+/// Follows the obsidian party-stage grammar with split-flap room code plaque,
+/// category-filtered game picker, validated code/name entry, and safe host room-close guard.
 public struct LobbyView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var p2p: P2PMultiplayerSession
     @ObservedObject var faceStore: FaceStore
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    @ScaledMetric(relativeTo: .subheadline) private var sectionHeadingSize: CGFloat = 14.5
+    @ScaledMetric(relativeTo: .footnote) private var bodyCopySize: CGFloat = 12.5
+    @ScaledMetric(relativeTo: .caption) private var captionSize: CGFloat = 11.5
+
     @FocusState private var focusedField: LobbyField?
     @State private var roomCodeInput = ""
     @State private var showFaceStudio = false
+    @State private var showCloseRoomConfirm = false
+    @State private var selectedCategory: MinigameCategory = .arcade
+    @State private var didCopyRoomCode = false
+    @State private var copyFeedbackCount = 0
+    @State private var copyResetTask: Task<Void, Never>?
 
     private enum LobbyField: Hashable {
         case roomCode
         case displayName
     }
-
-    private let emojiChoices = ["⚡️", "🔥", "👑", "🚀", "🎯", "🦊", "👾", "🌟"]
 
     private var sanitizedRoomCode: String {
         let allowed = roomCodeInput.uppercased().unicodeScalars.filter { scalar in
@@ -31,10 +42,22 @@ public struct LobbyView: View {
         sanitizedRoomCode.count == 4 && p2p.phase != .connecting
     }
 
+    private var shouldConfirmHostDisconnect: Bool {
+        p2p.role == .host && p2p.phase == .inLobby && p2p.players.count >= 2
+    }
+
+    private var spelledRoomCode: AttributedString {
+        var text = AttributedString(p2p.roomCode)
+        text.accessibilitySpeechSpellsOutCharacters = true
+        return text
+    }
+
     public init(appState: AppState, p2p: P2PMultiplayerSession, faceStore: FaceStore) {
         self.appState = appState
         self.p2p = p2p
         self.faceStore = faceStore
+        let initialCategory = MinigameCatalog.definition(for: p2p.selectedGame).category
+        self._selectedCategory = State(initialValue: initialCategory)
     }
 
     private var navigationHeaderTitle: String {
@@ -75,8 +98,9 @@ public struct LobbyView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                     .foregroundStyle(ArcadeTheme.gold)
+                                    .accessibilityHidden(true)
                                 Text(err)
-                                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                    .font(.system(size: min(bodyCopySize, 16), weight: .semibold))
                                     .foregroundStyle(ArcadeTheme.textPrimary)
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 4)
@@ -93,23 +117,36 @@ public struct LobbyView: View {
                     .padding(.horizontal, 18)
                     .padding(.top, 12)
                     .padding(.bottom, 28)
+                    .frame(maxWidth: horizontalSizeClass == .regular ? 720 : .infinity)
+                    .frame(maxWidth: .infinity)
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
             .navigationTitle(navigationHeaderTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Close") {
-                        if p2p.phase != .inMatch {
-                            p2p.disconnect()
-                        }
-                        dismiss()
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") {
+                        requestCloseLobby()
                     }
                     .fontWeight(.bold)
-                    .foregroundStyle(ArcadeTheme.textPrimary)
+                    .foregroundStyle(ArcadeTheme.gold)
                     .accessibilityIdentifier("lobby.closeButton")
                 }
+            }
+            .interactiveDismissDisabled(shouldConfirmHostDisconnect)
+            .confirmationDialog(
+                "Close room for \(p2p.players.count) players?",
+                isPresented: $showCloseRoomConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("Close room", role: .destructive) {
+                    p2p.disconnect()
+                    dismiss()
+                }
+                Button("Stay in room", role: .cancel) {}
+            } message: {
+                Text("Closing the lobby disconnects everyone currently joined on code \(p2p.roomCode).")
             }
             .sheet(isPresented: $showFaceStudio) {
                 FaceStudioView(faceStore: faceStore) {
@@ -117,10 +154,37 @@ public struct LobbyView: View {
                 }
             }
             .onAppear {
+                selectedCategory = MinigameCatalog.definition(for: p2p.selectedGame).category
                 ensureSessionMatchesEntryMode()
+            }
+            .onDisappear {
+                copyResetTask?.cancel()
+                copyResetTask = nil
+            }
+            .onChange(of: p2p.selectedGame) { _, newGame in
+                let cat = MinigameCatalog.definition(for: newGame).category
+                if selectedCategory != cat {
+                    selectedCategory = cat
+                }
+            }
+            .onChange(of: p2p.errorMessage) { _, err in
+                if let err, !err.isEmpty, !ArcadeTheme.isUITestQuiesce {
+                    AccessibilityNotification.Announcement(err).post()
+                }
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func requestCloseLobby() {
+        if shouldConfirmHostDisconnect {
+            showCloseRoomConfirm = true
+            return
+        }
+        if p2p.phase != .inMatch {
+            p2p.disconnect()
+        }
+        dismiss()
     }
 
     private func ensureSessionMatchesEntryMode() {
@@ -133,6 +197,38 @@ public struct LobbyView: View {
         }
     }
 
+    private func copyRoomCode() {
+        guard !p2p.roomCode.isEmpty else { return }
+        UIPasteboard.general.string = p2p.roomCode
+        didCopyRoomCode = true
+        copyFeedbackCount &+= 1
+        if !ArcadeTheme.isUITestQuiesce {
+            AccessibilityNotification.Announcement("Copied room code \(p2p.roomCode.map(String.init).joined(separator: " "))").post()
+        }
+        copyResetTask?.cancel()
+        copyResetTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            didCopyRoomCode = false
+        }
+    }
+
+    private func games(in category: MinigameCategory) -> [MinigameDefinition] {
+        switch category {
+        case .arcade: return MinigameCatalog.arcadeGames
+        case .lumosity: return MinigameCatalog.lumosityGames
+        case .brainAge: return MinigameCatalog.brainAgeGames
+        }
+    }
+
+    private func filterLabel(for category: MinigameCategory) -> String {
+        switch category {
+        case .arcade: return "Arcade"
+        case .lumosity: return "Brain gym"
+        case .brainAge: return "Brain Age"
+        }
+    }
+
     // MARK: - Create Room Fallback
 
     private var createRoomFallbackCard: some View {
@@ -142,28 +238,34 @@ public struct LobbyView: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "antenna.radiowaves.left.and.right")
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.system(size: 16, weight: .bold))
                 Text("Start hosting room")
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .font(.system(size: 16, weight: .bold))
             }
             .foregroundStyle(ArcadeTheme.stageInk)
             .frame(maxWidth: .infinity)
             .frame(minHeight: 52)
         }
-        .buttonStyle(StageActionButtonStyle(variant: .primaryWhite, cornerRadius: 14))
+        .buttonStyle(StageActionButtonStyle(variant: .primaryWhite, cornerRadius: 13))
         .accessibilityIdentifier("lobby.hostRoomButton")
     }
 
-    // MARK: - Join a Room (Primary on top so code entry & nearby scanner are immediately visible)
+    // MARK: - Join a Room
 
     private var joinNearbyCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                ProgressView()
-                    .tint(ArcadeTheme.sky)
-                    .scaleEffect(0.9)
+                if ArcadeTheme.isUITestQuiesce {
+                    Image(systemName: "wifi")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(ArcadeTheme.sky)
+                } else {
+                    ProgressView()
+                        .tint(ArcadeTheme.sky)
+                        .scaleEffect(0.9)
+                }
                 Text(p2p.statusBanner ?? "Looking for nearby rooms…")
-                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                    .font(.system(size: min(sectionHeadingSize, 17), weight: .semibold))
                     .foregroundStyle(ArcadeTheme.textPrimary)
                     .lineLimit(2)
                 Spacer(minLength: 6)
@@ -230,13 +332,13 @@ public struct LobbyView: View {
                     p2p.tryJoinByCode(sanitizedRoomCode)
                 } label: {
                     Group {
-                        if p2p.phase == .connecting {
+                        if p2p.phase == .connecting && !ArcadeTheme.isUITestQuiesce {
                             ProgressView()
                                 .controlSize(.small)
                                 .tint(ArcadeTheme.stageInk)
                         } else {
                             Text("Join")
-                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                                .font(.system(size: 15, weight: .bold))
                         }
                     }
                     .foregroundStyle(ArcadeTheme.stageInk)
@@ -251,19 +353,19 @@ public struct LobbyView: View {
 
             if !sanitizedRoomCode.isEmpty && sanitizedRoomCode.count < 4 {
                 Text("Enter all 4 characters of your friend's room code.")
-                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                    .font(.system(size: max(11, min(captionSize, 14)), weight: .medium))
                     .foregroundStyle(ArcadeTheme.textTertiary)
             } else if p2p.phase == .connecting {
                 HStack(spacing: 8) {
                     Text("Connecting to room \(p2p.roomCode)…")
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .font(.system(size: min(bodyCopySize, 15), weight: .semibold))
                         .foregroundStyle(ArcadeTheme.sky)
                     Spacer()
                     Button("Cancel") {
                         ArcadeFeedback.shared.playButtonTap()
                         p2p.startBrowsing()
                     }
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .font(.system(size: min(bodyCopySize, 15), weight: .bold))
                     .foregroundStyle(ArcadeTheme.textPrimary)
                     .padding(.horizontal, 8)
                     .frame(minHeight: 44)
@@ -277,12 +379,12 @@ public struct LobbyView: View {
 
             HStack {
                 Text("Nearby rooms")
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .font(.system(size: min(sectionHeadingSize, 17), weight: .bold))
                     .foregroundStyle(ArcadeTheme.textSecondary)
                 Spacer()
                 if !p2p.nearbyRooms.isEmpty {
                     Text("\(p2p.nearbyRooms.count) found")
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .font(.system(size: max(11, min(captionSize, 14)), weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(ArcadeTheme.mint)
                 }
@@ -291,10 +393,10 @@ public struct LobbyView: View {
             if p2p.nearbyRooms.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("No rooms on your network yet")
-                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .font(.system(size: min(sectionHeadingSize, 17), weight: .semibold))
                         .foregroundStyle(ArcadeTheme.textPrimary)
                     Text("Ask a friend nearby to tap Create a room on Wi-Fi or Bluetooth, or type their 4-letter code above.")
-                        .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                        .font(.system(size: min(bodyCopySize, 16), weight: .regular))
                         .foregroundStyle(ArcadeTheme.textSecondary)
                 }
                 .padding(12)
@@ -317,12 +419,12 @@ public struct LobbyView: View {
 
                             VStack(alignment: .leading, spacing: 1) {
                                 Text("\(room.hostName.isEmpty ? "Host" : room.hostName)'s room")
-                                    .font(.system(size: 14.5, weight: .heavy, design: .rounded))
+                                    .font(.system(size: min(sectionHeadingSize, 18), weight: .bold))
                                     .foregroundStyle(ArcadeTheme.textPrimary)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                                 Text("\(MinigameCatalog.definition(for: room.gameId).shortTitle), \(room.playerCount) player\(room.playerCount == 1 ? "" : "s")")
-                                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                                    .font(.system(size: max(11, min(captionSize, 15)), weight: .regular))
                                     .foregroundStyle(ArcadeTheme.textSecondary)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
@@ -346,61 +448,123 @@ public struct LobbyView: View {
             }
         }
         .padding(16)
-        .consolePanel(cornerRadius: 22, fill: ArcadeTheme.surfaceRaised, borderColor: ArcadeTheme.sky.opacity(0.36))
+        .consolePanel(cornerRadius: 20, fill: ArcadeTheme.surfaceRaised, borderColor: ArcadeTheme.sky.opacity(0.36))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("lobby.joinNearbyCard")
     }
 
-    // MARK: - Active Room Code Plaque
+    // MARK: - Active Room Code Plaque (Split-Flap Tiles + Exact 4-Char StaticText Label)
 
     private var activeRoomCodeCard: some View {
         let accent = p2p.role == .host ? ArcadeTheme.gold : ArcadeTheme.mint
+        let chars = Array(p2p.roomCode)
 
-        return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(p2p.role == .host ? "Share room code" : "Connected to room")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundStyle(accent)
+        return HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(p2p.role == .host ? "Share room code" : "Connected to room")
+                        .font(.system(size: max(11, min(captionSize, 14.5)), weight: .semibold))
+                        .foregroundStyle(accent)
 
-                Text(p2p.roomCode)
-                    .font(.system(size: 32, weight: .black, design: .monospaced))
-                    .tracking(6)
-                    .foregroundStyle(ArcadeTheme.textPrimary)
-                    .padding(.leading, 12)
-                    .padding(.trailing, 6)
-                    .padding(.vertical, 6)
-                    .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(accent.opacity(0.35), lineWidth: 1.1)
-                    )
+                    Button {
+                        ArcadeFeedback.shared.playButtonTap()
+                        copyRoomCode()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: didCopyRoomCode ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 10, weight: .bold))
+                            Text(didCopyRoomCode ? "Copied" : "Copy")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(didCopyRoomCode ? ArcadeTheme.mint : ArcadeTheme.textSecondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(ArcadeTheme.surfaceWell, in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(
+                                didCopyRoomCode ? ArcadeTheme.mint.opacity(0.45) : Color.white.opacity(0.12),
+                                lineWidth: 0.9
+                            )
+                        )
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.vertical, -11)
+                    .sensoryFeedback(.success, trigger: copyFeedbackCount) { _, _ in
+                        !ArcadeTheme.isUITestQuiesce
+                    }
+                    .accessibilityLabel(didCopyRoomCode ? "Room code copied" : "Copy room code")
+                }
+
+                // Exact 4-char AXStaticText with speech spell-out overlaid by decorative split-flap tiles
+                Text(spelledRoomCode)
+                    .font(.system(size: 26, weight: .black, design: .monospaced))
+                    .foregroundStyle(.clear)
+                    .frame(width: 158, height: 48)
+                    .overlay {
+                        HStack(spacing: 6) {
+                            ForEach(0..<max(4, chars.count), id: \.self) { index in
+                                let glyph = index < chars.count ? String(chars[index]) : ""
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(ArcadeTheme.surfaceWell)
+                                    Rectangle()
+                                        .fill(Color.white.opacity(0.06))
+                                        .frame(height: 1)
+                                    Text(glyph)
+                                        .font(.system(size: 25, weight: .black, design: .monospaced))
+                                        .foregroundStyle(ArcadeTheme.stageWhite)
+                                }
+                                .frame(width: 35, height: 48)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(accent.opacity(0.42), lineWidth: 1.1)
+                                )
+                            }
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        ArcadeFeedback.shared.playButtonTap()
+                        copyRoomCode()
+                    }
                     .accessibilityIdentifier("lobby.roomCodeText")
             }
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 4)
 
             VStack(alignment: .trailing, spacing: 8) {
                 if p2p.role == .client {
+                    let isLocked = p2p.isClockLocked
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(p2p.clockSyncState.isSynced ? ArcadeTheme.mint : ArcadeTheme.gold)
+                            .fill(isLocked ? ArcadeTheme.mint : ArcadeTheme.gold)
                             .frame(width: 7, height: 7)
-                        Text(p2p.clockSyncState.isSynced ? "\(p2p.clockSyncState.bestRttMs) ms" : "Syncing…")
-                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        Text(isLocked ? "\(p2p.clockSyncState.bestRttMs) ms" : "Syncing…")
+                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(ArcadeTheme.textPrimary)
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
                     .background(ArcadeTheme.surfaceWell, in: Capsule())
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(isLocked ? "Clock synced, \(p2p.clockSyncState.bestRttMs) milliseconds ping" : "Syncing room clock")
                 }
 
                 Button(role: .destructive) {
-                    p2p.disconnect()
-                    dismiss()
+                    if shouldConfirmHostDisconnect {
+                        showCloseRoomConfirm = true
+                    } else {
+                        p2p.disconnect()
+                        dismiss()
+                    }
                 } label: {
                     Text(p2p.role == .host ? "Close room" : "Leave room")
-                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(Color(hex: 0xFF8C82))
                         .padding(.horizontal, 13)
                         .padding(.vertical, 9)
@@ -413,7 +577,7 @@ public struct LobbyView: View {
             }
         }
         .padding(16)
-        .consolePanel(cornerRadius: 22, fill: ArcadeTheme.surfaceRaised, borderColor: accent.opacity(0.42))
+        .consolePanel(cornerRadius: 20, fill: ArcadeTheme.surfaceRaised, borderColor: accent.opacity(0.42))
     }
 
     // MARK: - Connected Players Roster
@@ -422,10 +586,10 @@ public struct LobbyView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Players")
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .font(.system(size: min(sectionHeadingSize, 18), weight: .bold))
                     .foregroundStyle(ArcadeTheme.textPrimary)
                 Text("\(p2p.players.count) of \(P2PMultiplayerSession.maxPlayers)")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .font(.system(size: max(11, min(captionSize, 14.5)), weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(ArcadeTheme.textTertiary)
                 Spacer()
@@ -435,7 +599,7 @@ public struct LobbyView: View {
                         showFaceStudio = true
                     } label: {
                         Label("Faces (\(faceStore.activeLocalDeck.count))", systemImage: "face.smiling")
-                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                            .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(ArcadeTheme.gold)
                             .padding(.horizontal, 10)
                             .frame(minHeight: 44)
@@ -458,17 +622,18 @@ public struct LobbyView: View {
                             .padding(2)
                             .background(player.character.primaryColor.opacity(0.22), in: Circle())
                             .overlay(Circle().stroke(player.character.primaryColor, lineWidth: 1.6))
+                            .accessibilityHidden(true)
 
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 6) {
                                 Text(shownName)
-                                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                    .font(.system(size: min(sectionHeadingSize, 18), weight: .semibold))
                                     .foregroundStyle(ArcadeTheme.textPrimary)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                                 if player.isHost {
                                     Text("Host")
-                                        .font(.system(size: 11, weight: .heavy, design: .rounded))
+                                        .font(.system(size: 11, weight: .bold))
                                         .foregroundStyle(ArcadeTheme.inkOnGold)
                                         .fixedSize(horizontal: true, vertical: false)
                                         .padding(.horizontal, 7)
@@ -477,8 +642,8 @@ public struct LobbyView: View {
                                 }
                             }
                             Text(player.character.displayName)
-                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(player.character.primaryColor)
+                                .font(.system(size: max(11, min(captionSize, 14)), weight: .semibold))
+                                .foregroundStyle(player.character.darkSurfaceLabelColor)
                         }
 
                         Spacer(minLength: 6)
@@ -488,7 +653,7 @@ public struct LobbyView: View {
                             Image(systemName: isSynced ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
                                 .font(.system(size: 12, weight: .bold))
                             Text(isSynced ? "Ready" : "Syncing")
-                                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                .font(.system(size: 11.5, weight: .semibold))
                         }
                         .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(isSynced ? ArcadeTheme.mint : ArcadeTheme.gold)
@@ -500,7 +665,7 @@ public struct LobbyView: View {
             }
         }
         .padding(15)
-        .consolePanel(cornerRadius: 21, fill: ArcadeTheme.surfaceRaised)
+        .consolePanel(cornerRadius: 20, fill: ArcadeTheme.surfaceRaised)
     }
 
     // MARK: - Game Picker & Settings (Host) or Waiting Plaque (Client)
@@ -510,55 +675,92 @@ public struct LobbyView: View {
         if p2p.role == .host {
             let def = MinigameCatalog.definition(for: p2p.selectedGame)
             let gameColor = Color(hex: def.primaryHex)
+            let readableGameColor = ArcadeTheme.darkReadableAccent(forHex: def.primaryHex)
+            let categoryLabel = def.isCooperative
+                ? "\(def.category.displayTitle) · Co-op"
+                : def.category.displayTitle
 
             VStack(alignment: .leading, spacing: 13) {
-                HStack {
+                HStack(spacing: 8) {
                     Text("Game")
-                        .font(.system(size: 14, weight: .heavy, design: .rounded))
+                        .font(.system(size: min(sectionHeadingSize, 18), weight: .bold))
                         .foregroundStyle(ArcadeTheme.textPrimary)
                     Spacer()
-                    Text(def.category.displayTitle)
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(gameColor)
+                    Text(categoryLabel)
+                        .font(.system(size: max(11, min(captionSize, 14)), weight: .semibold))
+                        .foregroundStyle(readableGameColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                 }
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(MinigameCatalog.all) { item in
-                            let isSelected = (p2p.selectedGame == item.id)
-                            let pillAccent = Color(hex: item.primaryHex)
-                            let useLightInk = ArcadeTheme.prefersLightInk(onHex: item.primaryHex)
-                            let selectedBg = useLightInk ? Color(hex: item.secondaryHex) : pillAccent
-                            let selectedFg: Color = useLightInk ? .white : ArcadeTheme.stageInk
-                            Button {
-                                ArcadeFeedback.shared.playButtonTap()
-                                p2p.selectedGame = item.id
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: item.systemImage)
-                                        .font(.system(size: 12, weight: .bold))
-                                        .foregroundStyle(isSelected ? selectedFg : pillAccent)
-                                    Text(item.shortTitle)
-                                        .font(.system(size: 12.5, weight: .heavy, design: .rounded))
-                                        .lineLimit(1)
-                                }
-                                .foregroundStyle(isSelected ? selectedFg : ArcadeTheme.textPrimary)
-                                .padding(.horizontal, 13)
-                                .frame(minHeight: 44)
-                                .background(
-                                    isSelected ? selectedBg : ArcadeTheme.surfaceWell,
-                                    in: Capsule()
-                                )
-                                .overlay(
-                                    Capsule().strokeBorder(
-                                        isSelected ? Color.white.opacity(0.40) : ArcadeTheme.cardBorder,
-                                        lineWidth: 1
+                // 3-category inline segmented filter so players choose from 5-7 games instead of an 18-item flat row
+                Picker("Category", selection: $selectedCategory) {
+                    ForEach(MinigameCategory.allCases, id: \.self) { category in
+                        Text(filterLabel(for: category)).tag(category)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("lobby.categoryPicker")
+
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(games(in: selectedCategory)) { item in
+                                let isSelected = (p2p.selectedGame == item.id)
+                                let pillAccent = Color(hex: item.primaryHex)
+                                let useLightInk = ArcadeTheme.prefersLightInk(onHex: item.primaryHex)
+                                let selectedBg = useLightInk ? Color(hex: item.secondaryHex) : pillAccent
+                                let selectedFg: Color = useLightInk ? .white : ArcadeTheme.stageInk
+                                Button {
+                                    ArcadeFeedback.shared.playButtonTap()
+                                    p2p.selectedGame = item.id
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: item.systemImage)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(isSelected ? selectedFg : ArcadeTheme.darkReadableAccent(forHex: item.primaryHex))
+                                        Text(item.shortTitle)
+                                            .font(.system(size: 12.5, weight: .bold))
+                                            .lineLimit(1)
+                                        if item.isCooperative {
+                                            Image(systemName: "person.2.fill")
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundStyle(isSelected ? selectedFg.opacity(0.92) : ArcadeTheme.coralSoft)
+                                                .accessibilityHidden(true)
+                                        }
+                                    }
+                                    .foregroundStyle(isSelected ? selectedFg : ArcadeTheme.textPrimary)
+                                    .padding(.horizontal, 13)
+                                    .frame(minHeight: 44)
+                                    .background(
+                                        isSelected ? selectedBg : ArcadeTheme.surfaceWell,
+                                        in: Capsule()
                                     )
-                                )
+                                    .overlay(
+                                        Capsule().strokeBorder(
+                                            isSelected ? Color.white.opacity(0.40) : ArcadeTheme.cardBorder,
+                                            lineWidth: 1
+                                        )
+                                    )
+                                }
+                                .id(item.id)
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(item.isCooperative ? "\(item.shortTitle), co-op" : item.shortTitle)
+                                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                                .accessibilityIdentifier("lobby.gamePill.\(item.id.rawValue)")
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-                            .accessibilityIdentifier("lobby.gamePill.\(item.id.rawValue)")
+                        }
+                    }
+                    .onAppear {
+                        proxy.scrollTo(p2p.selectedGame, anchor: .center)
+                    }
+                    .onChange(of: p2p.selectedGame) { _, target in
+                        if ArcadeTheme.isUITestQuiesce {
+                            proxy.scrollTo(target, anchor: .center)
+                        } else {
+                            withAnimation(.easeOut(duration: 0.22)) {
+                                proxy.scrollTo(target, anchor: .center)
+                            }
                         }
                     }
                 }
@@ -567,14 +769,14 @@ public struct LobbyView: View {
                 matchSettingsRows(for: def)
 
                 Text(def.summary)
-                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                    .font(.system(size: min(bodyCopySize, 16), weight: .regular))
                     .foregroundStyle(ArcadeTheme.textSecondary)
                     .padding(11)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .padding(15)
-            .consolePanel(cornerRadius: 21, fill: ArcadeTheme.surfaceRaised, borderColor: gameColor.opacity(0.32))
+            .consolePanel(cornerRadius: 20, fill: ArcadeTheme.surfaceRaised, borderColor: gameColor.opacity(0.32))
 
             Button {
                 guard !appState.isTransitioningToMatch else { return }
@@ -585,40 +787,56 @@ public struct LobbyView: View {
                 let countSuffix = p2p.players.count > 1 ? " (\(p2p.players.count) players)" : ""
                 HStack(spacing: 9) {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 15, weight: .black))
+                        .font(.system(size: 14, weight: .bold))
                     Text("Start \(def.shortTitle)\(countSuffix)")
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                 }
-                .font(.system(size: 16.5, weight: .bold, design: .rounded))
+                .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(ArcadeTheme.stageInk)
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 54)
             }
-            .buttonStyle(StageActionButtonStyle(variant: .primaryWhite, cornerRadius: 15))
+            .buttonStyle(StageActionButtonStyle(variant: .primaryWhite, cornerRadius: 13))
             .disabled(appState.isTransitioningToMatch)
             .opacity(appState.isTransitioningToMatch ? 0.65 : 1.0)
             .accessibilityIdentifier("lobby.startMatchButton")
         } else {
             let def = MinigameCatalog.definition(for: p2p.selectedGame)
             VStack(spacing: 8) {
-                ProgressView().tint(ArcadeTheme.gold)
-                Text("Waiting for host to start \(def.shortTitle)")
-                    .font(.system(size: 15, weight: .heavy, design: .rounded))
-                    .foregroundStyle(ArcadeTheme.textPrimary)
+                if ArcadeTheme.isUITestQuiesce {
+                    Image(systemName: "clock")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(ArcadeTheme.gold)
+                } else {
+                    ProgressView().tint(ArcadeTheme.gold)
+                }
+                HStack(spacing: 6) {
+                    if def.isCooperative {
+                        Image(systemName: "person.2.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(ArcadeTheme.coralSoft)
+                    }
+                    Text("Waiting for host to start \(def.shortTitle)")
+                        .font(.system(size: min(sectionHeadingSize, 18), weight: .bold))
+                        .foregroundStyle(ArcadeTheme.textPrimary)
+                }
+                .multilineTextAlignment(.center)
                 Text(clientGameSummary(for: p2p.selectedGame))
-                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                    .font(.system(size: min(bodyCopySize, 16), weight: .regular))
                     .foregroundStyle(ArcadeTheme.textSecondary)
                     .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
             .padding(20)
-            .consolePanel(cornerRadius: 21, fill: ArcadeTheme.surfaceRaised)
+            .consolePanel(cornerRadius: 20, fill: ArcadeTheme.surfaceRaised)
         }
     }
 
     @ViewBuilder
     private func matchSettingsRows(for def: MinigameDefinition) -> some View {
+        let pickerMaxWidth: CGFloat = dynamicTypeSize.isAccessibilitySize ? .infinity : 178
+
         switch p2p.selectedGame {
         case .wanted:
             settingRow("Rounds") {
@@ -628,7 +846,7 @@ public struct LobbyView: View {
                     Text("15").tag(15)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 156)
+                .frame(minWidth: 156, maxWidth: pickerMaxWidth)
             }
             settingRow("Starting level") {
                 Picker("Starting level", selection: $p2p.matchConfig.startingLevel) {
@@ -637,7 +855,7 @@ public struct LobbyView: View {
                     Text("Lv.6").tag(6)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 156)
+                .frame(minWidth: 156, maxWidth: pickerMaxWidth)
             }
 
         case .timber:
@@ -648,7 +866,7 @@ public struct LobbyView: View {
                     Text("100").tag(100)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 156)
+                .frame(minWidth: 156, maxWidth: pickerMaxWidth)
             }
             settingRow("Time limit") {
                 Picker("Time limit", selection: $p2p.timberConfig.durationSeconds) {
@@ -657,7 +875,7 @@ public struct LobbyView: View {
                     Text("60s").tag(60.0)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 156)
+                .frame(minWidth: 156, maxWidth: pickerMaxWidth)
             }
 
         case .mathletics:
@@ -668,10 +886,60 @@ public struct LobbyView: View {
                     Text("Lv.3").tag(3)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 156)
+                .frame(minWidth: 156, maxWidth: pickerMaxWidth)
             }
 
-        case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow,
+        case .overload:
+            settingRow("Difficulty") {
+                Picker("Difficulty", selection: $p2p.overloadConfig.difficulty) {
+                    Text("Normal").tag(1)
+                    Text("Hard").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .frame(minWidth: 156, maxWidth: pickerMaxWidth)
+            }
+            settingRow("Shift") {
+                Picker("Shift", selection: $p2p.overloadConfig.targetSectors) {
+                    Text("5 sectors").tag(5)
+                    Text("Endless").tag(0)
+                }
+                .pickerStyle(.segmented)
+                .frame(minWidth: 168, maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 194)
+            }
+            settingRow("Format") {
+                HStack(spacing: 5) {
+                    Image(systemName: "person.2.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(ArcadeTheme.coralSoft)
+                    Text("Co-op · Shared 3 shields")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(ArcadeTheme.textPrimary)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(ArcadeTheme.surfaceWell, in: Capsule())
+            }
+
+        case .starSnatch:
+            settingRow("Difficulty") {
+                Picker("Difficulty", selection: $p2p.starSnatchConfig.difficulty) {
+                    Text("Normal").tag(1)
+                    Text("Hard").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .frame(minWidth: 156, maxWidth: pickerMaxWidth)
+            }
+            settingRow("Rounds") {
+                Picker("Rounds", selection: $p2p.starSnatchConfig.totalRounds) {
+                    Text("5").tag(5)
+                    Text("7").tag(7)
+                    Text("10").tag(10)
+                }
+                .pickerStyle(.segmented)
+                .frame(minWidth: 156, maxWidth: pickerMaxWidth)
+            }
+
+        case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow, .echoPulse,
              .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
             let usesLives = p2p.brainConfig.resolvedUsesLives(for: p2p.selectedGame)
             settingRow("Difficulty") {
@@ -680,7 +948,7 @@ public struct LobbyView: View {
                     Text("Hard").tag(2)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 156)
+                .frame(minWidth: 156, maxWidth: pickerMaxWidth)
             }
 
             settingRow("Mode") {
@@ -692,7 +960,7 @@ public struct LobbyView: View {
                     Text("3 lives").tag(true)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 156)
+                .frame(minWidth: 156, maxWidth: pickerMaxWidth)
             }
 
             if usesLives {
@@ -700,9 +968,9 @@ public struct LobbyView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "heart.fill")
                             .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(ArcadeTheme.stampRed)
+                            .foregroundStyle(ArcadeTheme.coralSoft)
                         Text("\(p2p.brainConfig.resolvedMaxLives(for: p2p.selectedGame)) lives, no timer")
-                            .font(.system(size: 12.5, weight: .heavy, design: .rounded))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(ArcadeTheme.textPrimary)
                     }
                     .padding(.horizontal, 11)
@@ -717,50 +985,55 @@ public struct LobbyView: View {
                         Text("90s").tag(90.0)
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 156)
+                    .frame(minWidth: 156, maxWidth: pickerMaxWidth)
                 }
             }
         }
     }
 
+    @ViewBuilder
     private func settingRow<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
-        HStack {
-            Text(title)
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                .foregroundStyle(ArcadeTheme.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-            Spacer(minLength: 8)
-            control()
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(.system(size: min(sectionHeadingSize, 18), weight: .semibold))
+                    .foregroundStyle(ArcadeTheme.textSecondary)
+                control()
+            }
+        } else {
+            HStack {
+                Text(title)
+                    .font(.system(size: min(sectionHeadingSize, 17), weight: .semibold))
+                    .foregroundStyle(ArcadeTheme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+                Spacer(minLength: 8)
+                control()
+            }
         }
     }
 
-    // MARK: - Player Identity Card (Single-level panel, no nested card borders)
+    // MARK: - Player Identity Card
 
     private var playerIdentityCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Your profile")
-                .font(.system(size: 14, weight: .heavy, design: .rounded))
+                .font(.system(size: min(sectionHeadingSize, 18), weight: .bold))
                 .foregroundStyle(ArcadeTheme.textPrimary)
 
             HStack(spacing: 10) {
-                Menu {
-                    ForEach(emojiChoices, id: \.self) { emoji in
-                        Button(emoji) {
-                            p2p.localBadgeEmoji = emoji
-                        }
-                    }
-                } label: {
-                    Text(p2p.localBadgeEmoji)
-                        .font(.system(size: 22))
-                        .frame(width: 46, height: 46)
-                        .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(ArcadeTheme.cardBorder, lineWidth: 1)
-                        )
-                }
-                .accessibilityLabel("Choose player badge")
+                Image(uiImage: CharacterPortraitCache.portrait(for: p2p.localCharacter))
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: 34, height: 34)
+                    .frame(width: 46, height: 46)
+                    .background(p2p.localCharacter.primaryColor.opacity(0.22), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(p2p.localCharacter.primaryColor.opacity(0.60), lineWidth: 1.2)
+                    )
+                    .accessibilityHidden(true)
 
                 TextField("Your name", text: $p2p.localDisplayName)
                     .focused($focusedField, equals: .displayName)
@@ -773,7 +1046,7 @@ public struct LobbyView: View {
                     .onSubmit {
                         focusedField = nil
                     }
-                    .font(.system(size: 15.5, weight: .bold, design: .rounded))
+                    .font(.system(size: 15.5, weight: .semibold))
                     .foregroundStyle(ArcadeTheme.textPrimary)
                     .padding(.horizontal, 13)
                     .frame(minHeight: 46)
@@ -790,7 +1063,7 @@ public struct LobbyView: View {
             CharacterPickerStrip(selected: $p2p.localCharacter, title: "Character", isEmbedded: true)
         }
         .padding(15)
-        .consolePanel(cornerRadius: 21, fill: ArcadeTheme.surfaceRaised)
+        .consolePanel(cornerRadius: 20, fill: ArcadeTheme.surfaceRaised)
     }
 
     private func clientGameSummary(for game: MinigameID) -> String {
@@ -800,8 +1073,17 @@ public struct LobbyView: View {
         case .timber:
             return "First to \(p2p.timberConfig.targetChops) chops within \(Int(p2p.timberConfig.durationSeconds)) seconds."
         case .mathletics:
-            return "60-second mental math race at level \(p2p.mathleticsConfig.level)."
-        case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow,
+            return "\(Int(p2p.mathleticsConfig.durationSeconds))-second mental math race at level \(p2p.mathleticsConfig.level)."
+        case .overload:
+            let diff = p2p.overloadConfig.difficulty >= 2 ? "hard" : "normal"
+            let shift = p2p.overloadConfig.targetSectors == 0
+                ? "Endless shift"
+                : "\(p2p.overloadConfig.targetSectors)-sector shift"
+            return "Co-op · \(shift), \(diff) difficulty, shared 3 shields. Shout directives to teammates."
+        case .starSnatch:
+            let diff = p2p.starSnatchConfig.difficulty >= 2 ? "hard" : "normal"
+            return "\(p2p.starSnatchConfig.totalRounds) quick-draw duel rounds, \(diff) difficulty. Watch for feints."
+        case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow, .echoPulse,
              .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
             let diff = p2p.brainConfig.difficulty >= 2 ? "Hard" : "Normal"
             if p2p.brainConfig.resolvedUsesLives(for: game) {

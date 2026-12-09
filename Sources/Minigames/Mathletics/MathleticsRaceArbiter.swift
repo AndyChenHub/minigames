@@ -35,26 +35,33 @@ public actor MathleticsRaceArbiter {
         self.config = config
         self.isFinished = false
         self.lastSeqByPlayer.removeAll()
-        self.laneOrder = players.map(\.id)
 
         var map: [String: MathleticsPlayerProgress] = [:]
+        map.reserveCapacity(players.count)
+        var order: [String] = []
+        order.reserveCapacity(players.count)
         for p in players {
+            if map[p.id] == nil {
+                order.append(p.id)
+            }
             map[p.id] = MathleticsPlayerProgress(
                 playerId: p.id,
                 displayName: p.displayName,
                 character: p.character
             )
         }
+        self.laneOrder = order
         self.progressByPlayer = map
 
         if enableAutoTimeout {
-            let finishAtMs = hostStartUptimeMs + Int64((config.durationSeconds * 1000.0).rounded())
+            // +150ms grace tail so in-flight buzzer-beater answers arrive before finalizing.
+            let finishAtMs = hostStartUptimeMs + Int64((config.durationSeconds * 1000.0).rounded()) + 150
             let waitMs = max(50, finishAtMs - MonotonicClock.nowMs())
             let targetEpoch = epoch
-            finishTask = Task {
+            finishTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(waitMs) * 1_000_000)
                 guard !Task.isCancelled else { return }
-                await self.finishByTimeout(epoch: targetEpoch)
+                await self?.finishByTimeout(epoch: targetEpoch)
             }
         }
 
@@ -62,25 +69,35 @@ public actor MathleticsRaceArbiter {
     }
 
     public func submitProgress(_ update: MathleticsProgressPayload) -> [MathleticsPlayerProgress] {
+        submitProgressTracked(update).standings
+    }
+
+    public func submitProgressTracked(
+        _ update: MathleticsProgressPayload
+    ) -> (standings: [MathleticsPlayerProgress], didChange: Bool) {
         guard update.epoch == epoch, !isFinished else {
-            return orderedStandings()
+            return (orderedStandings(), false)
         }
         guard var entry = progressByPlayer[update.playerId] else {
-            return orderedStandings()
+            return (orderedStandings(), false)
         }
         if let prevSeq = lastSeqByPlayer[update.playerId], update.seq <= prevSeq {
-            return orderedStandings()
+            return (orderedStandings(), false)
         }
         lastSeqByPlayer[update.playerId] = update.seq
 
+        let previous = entry
         entry.score = max(entry.score, update.score)
         entry.wrongCount = max(entry.wrongCount, update.wrongCount)
         entry.currentStreak = max(0, update.currentStreak)
         entry.bestStreak = max(entry.bestStreak, update.bestStreak)
         entry.questionIndex = max(entry.questionIndex, update.questionIndex)
-        progressByPlayer[update.playerId] = entry
 
-        return orderedStandings()
+        let didChange = (entry != previous)
+        if didChange {
+            progressByPlayer[update.playerId] = entry
+        }
+        return (orderedStandings(), didChange)
     }
 
     public func finishByTimeout(epoch targetEpoch: UInt64) async {
@@ -98,6 +115,16 @@ public actor MathleticsRaceArbiter {
         progressByPlayer.removeValue(forKey: playerId)
         lastSeqByPlayer.removeValue(forKey: playerId)
         laneOrder.removeAll { $0 == playerId }
+    }
+
+    @discardableResult
+    public func removePlayerAndSnapshot(
+        playerId: String
+    ) -> (standings: [MathleticsPlayerProgress], didChange: Bool) {
+        let removed = progressByPlayer.removeValue(forKey: playerId) != nil
+        lastSeqByPlayer.removeValue(forKey: playerId)
+        laneOrder.removeAll { $0 == playerId }
+        return (orderedStandings(), removed)
     }
 
     public func stop() {

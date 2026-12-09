@@ -2,8 +2,8 @@ import CryptoKit
 import Foundation
 import UIKit
 
-/// Remote OTA asset manifest hosted at `docs/ota-manifest.json` on `main`.
-/// Mirrors `doggydaycare`'s `boot.js` script index for safe, non-executable native assets (PNG sprites & JSON tuning).
+/// Remote OTA asset manifest hosted at `docs/ota-manifest.json` on `main` for verified,
+/// non-executable native assets (PNG sprites and JSON tuning).
 public struct OTAManifestDTO: Codable, Equatable, Sendable {
     public struct FileEntry: Codable, Equatable, Sendable {
         public let key: String
@@ -133,9 +133,9 @@ public enum OTAAssetError: LocalizedError, Equatable, Sendable {
         case .invalidRemotePath(let path):
             return "Unsafe remote path rejected: \(path)"
         case .unsupportedSchema(let version):
-            return "Update manifest schema v\(version) requires a newer .ipa."
+            return "Update manifest schema v\(version) requires a newer app version."
         case .incompatibleAppVersion(let required, let installed):
-            return "This update requires app v\(required)+ (installed v\(installed)). Install the latest .ipa below."
+            return "This update requires app v\(required)+ (installed v\(installed))."
         case .fileTooLarge(let key, let bytes):
             return "Asset \(key) exceeded size limit (\(bytes) bytes)."
         case .emptyFile(let key):
@@ -152,15 +152,20 @@ public enum OTAAssetError: LocalizedError, Equatable, Sendable {
     }
 }
 
-/// Persistent, atomically swapped OTA asset cache stored in `Application Support/Minigames/OTA/`.
-///
-/// Mirrors `doggydaycare`'s `boot.js` persistence rules:
+/// Persistent, atomically swapped OTA asset cache stored in `Application Support/Minigames/OTA/`
+/// (excluded from iCloud backups because assets can always be re-fetched).
 /// - Survives app restarts cleanly in `Application Support`.
-/// - Auto-clears stale cached assets whenever the user installs a newer bundled `.ipa` build.
-/// - Auto-reverts cleanly to bundled `.ipa` assets if any cached file is missing or corrupt.
-/// - Validates path safety, SHA-256 digests, PNG headers/dimensions, and JSON schemas before activation.
+/// - Auto-clears stale cached assets whenever a newer bundled build is installed.
+/// - Auto-reverts cleanly to bundled assets if any cached file is missing or corrupt.
+/// - Enforces path safety, mandatory 64-char SHA-256 digests, PNG dimensions, and JSON schemas before activation.
 public final class OTAAssetStore: @unchecked Sendable {
-    /// Increment whenever bundled portraits or `docs/game-config.json` bump inside a new release `.ipa`.
+    internal enum ValidatedPayload: @unchecked Sendable {
+        case portrait(UIImage)
+        case config(OTAGameConfig)
+        case other
+    }
+
+    /// Increment whenever bundled portraits or `docs/game-config.json` bump inside a new release.
     public static let currentBundledAssetVersion: Int = 1
     public static let supportedSchemaVersion: Int = 1
     public static let maxPortraitBytes: Int = 4 * 1024 * 1024
@@ -202,7 +207,15 @@ public final class OTAAssetStore: @unchecked Sendable {
         }
 
         try? fm.createDirectory(at: resolvedBase, withIntermediateDirectories: true)
+        Self.excludeFromBackup(resolvedBase)
         loadFromDiskOrRevert()
+    }
+
+    private static func excludeFromBackup(_ url: URL) {
+        var mutableURL = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? mutableURL.setResourceValues(values)
     }
 
     // MARK: - Fast Thread-Safe Reads
@@ -259,6 +272,18 @@ public final class OTAAssetStore: @unchecked Sendable {
         return true
     }
 
+    /// Returns a lowercased 64-character hexadecimal SHA-256 digest, or `nil` if missing or malformed.
+    public static func normalizedSHA256Hex(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              trimmed.count == 64 else {
+            return nil
+        }
+        let isHex = trimmed.unicodeScalars.allSatisfy { scalar in
+            (scalar >= "0" && scalar <= "9") || (scalar >= "a" && scalar <= "f")
+        }
+        return isHex ? trimmed : nil
+    }
+
     public static func sha256Hex(of data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
@@ -291,19 +316,26 @@ public final class OTAAssetStore: @unchecked Sendable {
             guard isValidRemotePath(entry.path) else {
                 throw OTAAssetError.invalidRemotePath(entry.path)
             }
+            guard normalizedSHA256Hex(entry.sha256) != nil else {
+                throw OTAAssetError.checksumMismatch(key: entry.key)
+            }
         }
     }
 
     public static func validatePayload(_ data: Data, for entry: OTAManifestDTO.FileEntry) throws {
+        _ = try validateAndDecodePayload(data, for: entry)
+    }
+
+    internal static func validateAndDecodePayload(_ data: Data, for entry: OTAManifestDTO.FileEntry) throws -> ValidatedPayload {
         guard !data.isEmpty else {
             throw OTAAssetError.emptyFile(key: entry.key)
         }
-        if let expectedSHA = entry.sha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-           !expectedSHA.isEmpty {
-            let actual = sha256Hex(of: data)
-            guard actual == expectedSHA else {
-                throw OTAAssetError.checksumMismatch(key: entry.key)
-            }
+        guard let expectedSHA = normalizedSHA256Hex(entry.sha256) else {
+            throw OTAAssetError.checksumMismatch(key: entry.key)
+        }
+        let actual = sha256Hex(of: data)
+        guard actual == expectedSHA else {
+            throw OTAAssetError.checksumMismatch(key: entry.key)
         }
 
         switch entry.kind {
@@ -321,6 +353,7 @@ public final class OTAAssetStore: @unchecked Sendable {
                   image.size.width <= 2048, image.size.height <= 2048 else {
                 throw OTAAssetError.invalidPNG(key: entry.key)
             }
+            return .portrait(image)
         case "config":
             guard data.count <= maxConfigBytes else {
                 throw OTAAssetError.fileTooLarge(key: entry.key, bytes: data.count)
@@ -330,6 +363,7 @@ public final class OTAAssetStore: @unchecked Sendable {
                 guard cfg.schemaVersion == supportedSchemaVersion else {
                     throw OTAAssetError.unsupportedSchema(cfg.schemaVersion)
                 }
+                return .config(cfg)
             } catch let err as OTAAssetError {
                 throw err
             } catch {
@@ -339,6 +373,7 @@ public final class OTAAssetStore: @unchecked Sendable {
             guard data.count <= maxConfigBytes else {
                 throw OTAAssetError.fileTooLarge(key: entry.key, bytes: data.count)
             }
+            return .other
         }
     }
 
@@ -353,23 +388,58 @@ public final class OTAAssetStore: @unchecked Sendable {
     ) throws -> OTABundleMetadata {
         try Self.validateManifest(manifest, installedVersion: installedVersion)
 
+        var decodedPayloads: [String: ValidatedPayload] = [:]
+        decodedPayloads.reserveCapacity(manifest.files.count)
+        for entry in manifest.files {
+            guard let data = payloads[entry.key] else {
+                throw OTAAssetError.emptyFile(key: entry.key)
+            }
+            decodedPayloads[entry.key] = try Self.validateAndDecodePayload(data, for: entry)
+        }
+
+        return try stageAndActivatePrevalidated(
+            manifest: manifest,
+            payloads: payloads,
+            decodedPayloads: decodedPayloads,
+            commitSHA: commitSHA,
+            commitMessage: commitMessage,
+            installedVersion: installedVersion
+        )
+    }
+
+    internal func stageAndActivatePrevalidated(
+        manifest: OTAManifestDTO,
+        payloads: [String: Data],
+        decodedPayloads: [String: ValidatedPayload],
+        commitSHA: String?,
+        commitMessage: String?,
+        installedVersion: SemVer
+    ) throws -> OTABundleMetadata {
+        try Self.validateManifest(manifest, installedVersion: installedVersion)
+
         var newPortraits: [PlayableCharacter: UIImage] = [:]
         var newConfig: OTAGameConfig?
         var fileMap: [String: String] = [:]
 
         for entry in manifest.files {
-            guard let data = payloads[entry.key] else {
+            guard let decoded = decodedPayloads[entry.key], payloads[entry.key] != nil else {
                 throw OTAAssetError.emptyFile(key: entry.key)
             }
-            try Self.validatePayload(data, for: entry)
             let ext = entry.kind == "portrait" ? "png" : "json"
             let filename = "\(entry.key).\(ext)"
             fileMap[entry.key] = filename
 
-            if entry.kind == "portrait", let character = Self.character(forKey: entry.key), let img = UIImage(data: data) {
-                newPortraits[character] = img
-            } else if entry.kind == "config", entry.key == "game-config" {
-                newConfig = try JSONDecoder().decode(OTAGameConfig.self, from: data)
+            switch decoded {
+            case .portrait(let image):
+                if let character = Self.character(forKey: entry.key) {
+                    newPortraits[character] = image
+                }
+            case .config(let config):
+                if entry.key == "game-config" {
+                    newConfig = config
+                }
+            case .other:
+                break
             }
         }
 
@@ -392,6 +462,7 @@ public final class OTAAssetStore: @unchecked Sendable {
         defer { lock.unlock() }
 
         try fm.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
+        Self.excludeFromBackup(rootDirectory)
         try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
         do {
             for (key, filename) in fileMap {
@@ -406,6 +477,7 @@ public final class OTAAssetStore: @unchecked Sendable {
             }
             do {
                 try fm.moveItem(at: stagingDir, to: activeDirectory)
+                Self.excludeFromBackup(activeDirectory)
                 try metaBytes.write(to: metaFileURL, options: .atomic)
                 if movedOldToBackup {
                     try? fm.removeItem(at: backupDir)
@@ -437,7 +509,7 @@ public final class OTAAssetStore: @unchecked Sendable {
         cachedConfig = nil
     }
 
-    // MARK: - Startup Bootstrap (boot.js auto-fallback behavior)
+    // MARK: - Startup Bootstrap
 
     private func loadFromDiskOrRevert() {
         lock.lock()
@@ -453,7 +525,7 @@ public final class OTAAssetStore: @unchecked Sendable {
             return
         }
 
-        // If the user installed a newer IPA build or higher bundled asset version, discard older OTA cache.
+        // Discard older OTA cache whenever a newer bundled build or asset revision is installed.
         if (bundledAssetVersion > meta.bundledAssetVersion && bundledAssetVersion >= meta.assetVersion)
             || (currentAppBuild > meta.installedAppBuild && bundledAssetVersion >= meta.assetVersion) {
             removeDiskStateLocked()
@@ -479,7 +551,6 @@ public final class OTAAssetStore: @unchecked Sendable {
             }
             let fileURL = activeDirectory.appendingPathComponent(filename)
             guard let data = try? Data(contentsOf: fileURL), !data.isEmpty else {
-                // Missing file -> revert cleanly to bundled IPA files
                 removeDiskStateLocked()
                 return
             }

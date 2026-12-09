@@ -182,4 +182,94 @@ final class MatchArbiterConcurrencyTests: XCTestCase {
             XCTFail("Expected round to still be winnable after a wrong tap")
         }
     }
+
+    func testRemovingSoleTieBreakCandidateKeepsRoundActiveForSurvivors() async throws {
+        let arbiter = MatchArbiter(fairnessWindowMs: 100)
+        let recorder = ResolutionRecorder()
+        await arbiter.setResolutionHandler { resolution in
+            await recorder.record(resolution)
+        }
+
+        let players = [
+            PlayerProfile(id: "p1", displayName: "LeavingHost", isHost: true),
+            PlayerProfile(id: "p2", displayName: "Survivor", isHost: false)
+        ]
+        _ = await arbiter.startMatch(epoch: 88, totalRounds: 3, players: players)
+
+        let round = RoundDescriptor(
+            epoch: 88,
+            roundIndex: 0,
+            totalRounds: 3,
+            level: 1,
+            boardSeed: 12,
+            deckFaceIds: ["a", "b"],
+            targetFaceId: "a",
+            hostStartUptimeMs: MonotonicClock.nowMs(),
+            timeLimitSeconds: 20.0
+        )
+        await arbiter.beginRound(round, enableAutoTimeout: false)
+
+        let first = await arbiter.submitTapClaim(
+            TapClaimPayload(epoch: 88, roundIndex: 0, playerId: "p1", normalizedX: 0.5, normalizedY: 0.5, syncedElapsedMs: 400),
+            hostElapsedMs: 405
+        ) { _, _, _, _ in true }
+        XCTAssertEqual(first, .acceptedPendingTieBreak)
+
+        let updatedStandings = await arbiter.removePlayer(playerId: "p1")
+        XCTAssertEqual(updatedStandings.map(\.playerId), ["p2"])
+
+        // Wait past the cancelled tie-break window: no nameless winner should be emitted.
+        try await Task.sleep(nanoseconds: 140_000_000)
+        let prematureCount = await recorder.count()
+        XCTAssertEqual(prematureCount, 0)
+
+        // Remaining player can still complete and win the round cleanly.
+        let survivorOutcome = await arbiter.submitTapClaim(
+            TapClaimPayload(epoch: 88, roundIndex: 0, playerId: "p2", normalizedX: 0.5, normalizedY: 0.5, syncedElapsedMs: 700),
+            hostElapsedMs: 710
+        ) { _, _, _, _ in true }
+        if case .resolvedImmediately(let resolution) = survivorOutcome {
+            XCTAssertEqual(resolution.winnerPlayerId, "p2")
+            XCTAssertEqual(resolution.winnerDisplayName, "Survivor")
+            XCTAssertGreaterThan(resolution.pointsAwarded, 0)
+        } else {
+            XCTFail("Expected survivor's valid claim to resolve immediately")
+        }
+    }
+
+    func testDuplicatePlayerIdsAndLowerBoundReactionClamp() async {
+        let arbiter = MatchArbiter(fairnessWindowMs: 0)
+        let players = [
+            PlayerProfile(id: "dup", displayName: "Old", isHost: true),
+            PlayerProfile(id: "dup", displayName: "Latest", isHost: true)
+        ]
+        let initial = await arbiter.startMatch(epoch: 91, totalRounds: 2, players: players)
+        XCTAssertEqual(initial.count, 1)
+        XCTAssertEqual(initial.first?.displayName, "Latest")
+
+        let round = RoundDescriptor(
+            epoch: 91,
+            roundIndex: 0,
+            totalRounds: 2,
+            level: 1,
+            boardSeed: 3,
+            deckFaceIds: ["a"],
+            targetFaceId: "a",
+            hostStartUptimeMs: MonotonicClock.nowMs(),
+            timeLimitSeconds: 20.0
+        )
+        await arbiter.beginRound(round, enableAutoTimeout: false)
+
+        let outcome = await arbiter.submitTapClaim(
+            TapClaimPayload(epoch: 91, roundIndex: 0, playerId: "dup", normalizedX: 0.5, normalizedY: 0.5, syncedElapsedMs: 10),
+            hostElapsedMs: 1_000,
+            maxClaimTransitMs: 120
+        ) { _, _, _, _ in true }
+
+        if case .resolvedImmediately(let resolution) = outcome {
+            XCTAssertEqual(resolution.winningReactionMs, 880)
+        } else {
+            XCTFail("Expected immediate clamped resolution")
+        }
+    }
 }

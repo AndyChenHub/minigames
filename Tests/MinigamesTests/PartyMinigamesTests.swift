@@ -21,19 +21,21 @@ final class PartyMinigamesTests: XCTestCase {
         XCTAssertEqual(BuiltinMascotRenderer.specs.map(\.character), [.mario, .luigi, .peach, .yoshi])
     }
 
-    // MARK: - Minigame Catalog
+    // MARK: - Minigame Catalog (18 Active Titles)
 
     func testCatalogContainsOnlyActiveMinigames() {
         let expected: [MinigameID] = [
-            .wanted, .timber, .mathletics,
-            .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow,
+            .wanted, .timber, .mathletics, .overload, .starSnatch,
+            .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow, .echoPulse,
             .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse
         ]
         XCTAssertEqual(MinigameID.allCases, expected)
         XCTAssertEqual(MinigameCatalog.all.map(\.id), expected)
-        XCTAssertEqual(MinigameCatalog.arcadeGames.count, 3)
-        XCTAssertEqual(MinigameCatalog.lumosityGames.count, 6)
+        XCTAssertEqual(MinigameCatalog.arcadeGames.count, 5)
+        XCTAssertEqual(MinigameCatalog.lumosityGames.count, 7)
         XCTAssertEqual(MinigameCatalog.brainAgeGames.count, 6)
+        XCTAssertTrue(MinigameCatalog.definition(for: .overload).isCooperative)
+        XCTAssertFalse(MinigameCatalog.definition(for: .starSnatch).isCooperative)
     }
 
     // MARK: - Countdown Lead-In
@@ -60,6 +62,16 @@ final class PartyMinigamesTests: XCTestCase {
         XCTAssertEqual(appState.mathleticsViewModel.phase, .readyLeadIn)
         XCTAssertEqual(appState.mathleticsViewModel.countdownNumber, 3)
         appState.mathleticsViewModel.leaveMatch()
+
+        appState.overloadViewModel.startSolo()
+        XCTAssertEqual(appState.overloadViewModel.phase, .readyLeadIn)
+        XCTAssertEqual(appState.overloadViewModel.countdownNumber, 3)
+        appState.overloadViewModel.leaveMatch()
+
+        appState.starSnatchViewModel.startSolo()
+        XCTAssertEqual(appState.starSnatchViewModel.phase, .readyLeadIn)
+        XCTAssertEqual(appState.starSnatchViewModel.countdownNumber, 3)
+        appState.starSnatchViewModel.leaveMatch()
 
         for id in MinigameID.allCases where id.isBrainTraining {
             appState.brainSession.startSolo(gameId: id)

@@ -85,7 +85,11 @@ public struct WantedLevelSpec: Sendable, Equatable {
     }
 
     public static func spec(for rawLevel: Int) -> WantedLevelSpec {
-        baseSpec(for: rawLevel).applying(tuning: OTAAssetStore.shared.currentConfig()?.wanted)
+        spec(for: rawLevel, tuning: OTAAssetStore.shared.currentConfig()?.wanted)
+    }
+
+    public static func spec(for rawLevel: Int, tuning: OTAGameConfig.WantedTuning?) -> WantedLevelSpec {
+        baseSpec(for: rawLevel).applying(tuning: tuning)
     }
 
     private static func baseSpec(for rawLevel: Int) -> WantedLevelSpec {

@@ -5,7 +5,7 @@ import XCTest
 /// End-to-end automated multiplayer synchronization test suite!
 /// Wires real Host and Client `P2PMultiplayerSession` + ViewModel pairs together over
 /// actual JSON-encoded `WireMessage` bytes to validate chop progress sync, target/winner
-/// arbitration, live math score sync, and clock-skew resilience.
+/// arbitration, live math score sync, lobby ack stability, snapshot ordering, and clock-skew resilience.
 @MainActor
 final class MultiplayerSyncTests: XCTestCase {
 
@@ -177,27 +177,23 @@ final class MultiplayerSyncTests: XCTestCase {
             hostVM.phase == .playing && clientVM.phase == .playing
         }
 
-        // Strictly ONLY the 2 joined human players — ZERO AI bots!
         XCTAssertEqual(hostVM.standings.count, 2, "Only joined players must appear on Host Mathletics track")
         XCTAssertEqual(clientVM.standings.count, 2, "Only joined players must appear on Client Mathletics track")
         XCTAssertEqual(hostVM.maxDurationSeconds, 60.0)
         XCTAssertEqual(clientVM.maxDurationSeconds, 60.0)
 
-        // Identical deterministic starting question across Host and Client
         XCTAssertEqual(
             hostVM.engine.currentQuestion,
             clientVM.engine.currentQuestion,
             "Host and Client must receive identical deterministic Mathletics questions"
         )
 
-        // Measure end-to-end sync latency when Client types answer & taps ENTER!
         let syncStart = MonotonicClock.nowSeconds()
         for ch in String(clientVM.engine.currentQuestion.answer) {
             if let d = Int(String(ch)) { clientVM.tapDigit(d) }
         }
         clientVM.submitCurrentInput()
 
-        // Client's own bar updates at 0ms locally!
         XCTAssertEqual(clientVM.localProgress?.score, 1)
 
         try await waitUntil(timeoutSeconds: 1.5) {
@@ -206,7 +202,6 @@ final class MultiplayerSyncTests: XCTestCase {
         let syncLatencyMs = (MonotonicClock.nowSeconds() - syncStart) * 1000.0
         XCTAssertLessThan(syncLatencyMs, 250.0, "Mathletics answer sync should complete with near-zero latency (took \(syncLatencyMs)ms)")
 
-        // Host answers 3 right; Client answers 1 more right + 1 wrong
         for _ in 0..<3 {
             for ch in String(hostVM.engine.currentQuestion.answer) {
                 if let d = Int(String(ch)) { hostVM.tapDigit(d) }
@@ -217,7 +212,6 @@ final class MultiplayerSyncTests: XCTestCase {
             if let d = Int(String(ch)) { clientVM.tapDigit(d) }
         }
         clientVM.submitCurrentInput()
-        // Submit an intentional wrong answer on Client
         let wrongAns = clientVM.engine.currentQuestion.answer + 7
         for ch in String(wrongAns) {
             if let d = Int(String(ch)) { clientVM.tapDigit(d) }
@@ -279,21 +273,181 @@ final class MultiplayerSyncTests: XCTestCase {
 
     func testUnsyncedClockWithFiveDayUptimeSkewDoesNotStallClient() async {
         let sync = ClockSynchronizer()
-        let nowMs: Int64 = 12_000_000 // Device B uptime ~3.3 hours
-        let fiveDaysAheadHostMs: Int64 = nowMs + 432_000_000 // Device A uptime ~5 days ahead!
+        let nowMs: Int64 = 12_000_000
+        let fiveDaysAheadHostMs: Int64 = nowMs + 432_000_000
         let fiveDaysBehindHostMs: Int64 = nowMs - 432_000_000
 
-        // Unsynced clock must immediately fall back to `nowMs + leadInMs` instead of stalling 5 days!
         let localFromAhead = await sync.safeLocalStartMs(hostStartUptimeMs: fiveDaysAheadHostMs, leadInMs: 800, nowMs: nowMs)
         XCTAssertEqual(localFromAhead, nowMs + 800)
 
         let localFromBehind = await sync.safeLocalStartMs(hostStartUptimeMs: fiveDaysBehindHostMs, leadInMs: 800, nowMs: nowMs)
         XCTAssertEqual(localFromBehind, nowMs + 800)
 
-        // Once synced with exact +5000ms offset, conversion uses real NTP offset accurately!
         _ = await sync.recordSample(clientSendMs: 1_000, hostRecvMs: 6_005, hostSendMs: 6_005, clientRecvMs: 1_010)
         let syncedStart = await sync.safeLocalStartMs(hostStartUptimeMs: nowMs + 5_000 + 800, leadInMs: 800, nowMs: nowMs)
         XCTAssertEqual(syncedStart, nowMs + 800)
+    }
+
+    // MARK: - 6. Regression: Lobby Snapshot & Face Sync Ack Must Not Loop
+
+    func testLobbySnapshotDoesNotTriggerInfiniteFaceSyncAckLoop() async throws {
+        let net = LoopbackP2PNetwork()
+        defer { net.teardown() }
+
+        net.hostSession.overloadConfig = OverloadConfig(difficulty: 2, targetSectors: 0)
+        net.hostSession.starSnatchConfig = StarSnatchConfig(difficulty: 2, totalRounds: 10)
+
+        try await Task.sleep(nanoseconds: 250_000_000)
+
+        XCTAssertEqual(net.clientSession.overloadConfig, OverloadConfig(difficulty: 2, targetSectors: 0))
+        XCTAssertEqual(net.clientSession.starSnatchConfig, StarSnatchConfig(difficulty: 2, totalRounds: 10))
+        // Expected: 2 config-change lobbySnapshots + at most 1 client faceSyncAck (+ 0 host rebroadcasts).
+        XCTAssertLessThanOrEqual(net.totalPacketsRouted, 4, "lobbySnapshot <-> faceSyncAck must settle cleanly without looping")
+
+        let countAfterFirst = net.totalPacketsRouted
+        net.hostSession.sendLobbySnapshotNow()
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(net.totalPacketsRouted, countAfterFirst + 1, "Client must not re-ack an unchanged deck signature")
+    }
+
+    // MARK: - 7. Regression: Out-of-Order Unreliable Standings Snapshots Dropped
+
+    func testOutOfOrderStandingsSnapshotSeqIsDropped() throws {
+        let net = LoopbackP2PNetwork()
+        defer { net.teardown() }
+
+        var receivedChops: [Int] = []
+        net.clientSession.onTimberStandingsSync = { _, standings in
+            if let chops = standings.first?.chops {
+                receivedChops.append(chops)
+            }
+        }
+
+        let encoder = JSONEncoder()
+        let newer = try encoder.encode(
+            WireMessage.timberStandingsSync(
+                epoch: 77,
+                standings: [TimberPlayerProgress(playerId: "host-mario", displayName: "HostMario", chops: 12)],
+                snapshotSeq: 5
+            )
+        )
+        let stale = try encoder.encode(
+            WireMessage.timberStandingsSync(
+                epoch: 77,
+                standings: [TimberPlayerProgress(playerId: "host-mario", displayName: "HostMario", chops: 4)],
+                snapshotSeq: 3
+            )
+        )
+
+        net.clientSession.receiveLoopbackData(newer, fromPlayerId: "host-mario")
+        net.clientSession.receiveLoopbackData(stale, fromPlayerId: "host-mario")
+        XCTAssertEqual(receivedChops, [12])
+    }
+
+    // MARK: - 8. Overload! & Star Snatch! Wire Codable Round-Trip & Config Clamping
+
+    func testOverloadAndStarSnatchWireCodableRoundTripAndConfigClamping() throws {
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+
+        let snapshot = OverloadStateSnapshot(
+            epoch: 101,
+            version: 7,
+            sector: 2,
+            sectorProgress: 3,
+            sectorGoal: 8,
+            shields: 3,
+            maxShields: 3,
+            teamScore: 640,
+            teamCombo: 4,
+            bestCombo: 4,
+            totalFixes: 11,
+            heat: 0.42,
+            assignments: [OverloadPanelAssignment(playerId: "p1", controlIds: [0, 4, 9, 15])],
+            controlValues: [0: 1, 4: 2, 9: 0, 15: 1],
+            directives: [
+                OverloadDirective(
+                    id: 5,
+                    viewerPlayerId: "p2",
+                    ownerPlayerId: "p1",
+                    controlId: 4,
+                    targetValue: 3,
+                    issuedHostMs: 1_000,
+                    deadlineHostMs: 9_850
+                )
+            ],
+            lastEvent: OverloadEvent(id: 9, kind: .fixed, actorPlayerId: "p1", controlId: 0, pointsDelta: 145, message: "Valve sealed")
+        )
+        let summary = OverloadTeamSummary(
+            victory: true,
+            teamScore: 2_400,
+            sectorsCleared: 5,
+            reachedSector: 5,
+            totalFixes: 40,
+            bestCombo: 14,
+            shieldsRemaining: 2,
+            playerStats: [OverloadPlayerStat(playerId: "p1", displayName: "Mario", character: .mario, fixes: 22, wrongTaps: 1, tightestMarginMs: 420)]
+        )
+        let snatchScore = SnatchPlayerScore(playerId: "p1", displayName: "Mario", character: .mario, score: 450, wins: 1, streak: 1, bestReactionMs: 194, fouls: 0, isConnected: true, fouledCurrentRound: false)
+        let snatchDescriptor = SnatchRoundDescriptor(
+            epoch: 202,
+            roundIndex: 6,
+            totalRounds: 7,
+            seed: 999,
+            hostStartUptimeMs: 50_000,
+            cueDelayMs: 2_400,
+            feints: [SnatchFeintSpec(id: 0, offsetMs: 1_100, durationMs: 420, decoyKind: .cactus)],
+            leadInMs: 650,
+            isFinalMultiplier: true
+        )
+        let snatchOutcome = SnatchRoundOutcome(
+            epoch: 202,
+            roundIndex: 6,
+            winnerPlayerId: "p1",
+            winnerDisplayName: "Mario",
+            winnerReactionMs: 194,
+            winnerPoints: 604,
+            runnerUpPlayerId: "p2",
+            runnerUpDisplayName: "Luigi",
+            runnerUpGapMs: 28,
+            runnerUpPoints: 150,
+            allFouled: false,
+            standings: [snatchScore]
+        )
+
+        let messages: [WireMessage] = [
+            .overloadMatchStarted(payload: OverloadMatchStartPayload(epoch: 101, config: OverloadConfig(difficulty: 2, targetSectors: 5), seed: 42, hostStartUptimeMs: 10_000, leadInMs: 3_000, initialSnapshot: snapshot)),
+            .overloadControlAction(payload: OverloadActionPayload(epoch: 101, seq: 3, playerId: "p1", controlId: 4, newValue: 3, clientActionHostMs: 12_345)),
+            .overloadStateSync(payload: snapshot),
+            .overloadMatchFinished(epoch: 101, summary: summary),
+            .starSnatchMatchStarted(payload: SnatchMatchStartPayload(epoch: 202, config: StarSnatchConfig(difficulty: 2, totalRounds: 7), seed: 77, standings: [snatchScore])),
+            .starSnatchRoundStarted(descriptor: snatchDescriptor),
+            .starSnatchClaim(payload: SnatchClaimPayload(epoch: 202, roundIndex: 6, playerId: "p1", syncedReactionMs: 194)),
+            .starSnatchFoul(payload: SnatchFoulPayload(epoch: 202, roundIndex: 6, playerId: "p2")),
+            .starSnatchRoundResolved(outcome: snatchOutcome),
+            .starSnatchMatchFinished(epoch: 202, standings: [snatchScore])
+        ]
+
+        for message in messages {
+            let encoded = try encoder.encode(message)
+            _ = try decoder.decode(WireMessage.self, from: encoded)
+        }
+
+        // Clamped decoding prevents malformed wire configs from escaping safe ranges.
+        let clampedOverload = try decoder.decode(OverloadConfig.self, from: Data("{\"difficulty\":99,\"targetSectors\":-5}".utf8))
+        XCTAssertEqual(clampedOverload, OverloadConfig(difficulty: 2, targetSectors: 0))
+
+        let clampedSnatch = try decoder.decode(StarSnatchConfig.self, from: Data("{\"difficulty\":0,\"totalRounds\":99}".utf8))
+        XCTAssertEqual(clampedSnatch, StarSnatchConfig(difficulty: 1, totalRounds: 10))
+
+        let clampedTimber = try decoder.decode(TimberMatchConfig.self, from: Data("{\"targetChops\":5,\"durationSeconds\":999}".utf8))
+        XCTAssertEqual(clampedTimber, TimberMatchConfig(targetChops: 20, durationSeconds: 90))
+
+        // Legacy TimberProgressPayload without optional `seq` field decodes cleanly.
+        let legacyTimberJSON = Data("{\"epoch\":1,\"playerId\":\"p1\",\"chops\":5,\"score\":500,\"currentStreak\":5,\"bestStreak\":5,\"penalties\":0}".utf8)
+        let decodedTimber = try decoder.decode(TimberProgressPayload.self, from: legacyTimberJSON)
+        XCTAssertNil(decodedTimber.seq)
+        XCTAssertEqual(decodedTimber.chops, 5)
     }
 
     // MARK: - Async Helper

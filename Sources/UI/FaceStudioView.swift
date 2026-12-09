@@ -10,6 +10,12 @@ public struct FaceStudioView: View {
     var onDeckChanged: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @ScaledMetric(relativeTo: .headline) private var heroTitleSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .subheadline) private var sectionTitleSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .footnote) private var bodyCopySize: CGFloat = 12.5
+    @ScaledMetric(relativeTo: .caption) private var captionSize: CGFloat = 11.5
+
     @State private var selectedPickerItems: [PhotosPickerItem] = []
     @State private var showCamera = false
     @State private var showCameraDeniedAlert = false
@@ -19,7 +25,7 @@ public struct FaceStudioView: View {
     @State private var showClearConfirm = false
 
     private let gridColumns = [
-        GridItem(.adaptive(minimum: 102, maximum: 132), spacing: 12)
+        GridItem(.adaptive(minimum: 102, maximum: 136), spacing: 12)
     ]
 
     public init(faceStore: FaceStore, onDeckChanged: (() -> Void)? = nil) {
@@ -36,8 +42,16 @@ public struct FaceStudioView: View {
                     VStack(spacing: 16) {
                         uploadHeroCard
 
+                        if let saveErr = faceStore.lastSaveError {
+                            dismissibleErrorBanner(saveErr, dismissLabel: "Dismiss save error") {
+                                faceStore.lastSaveError = nil
+                            }
+                        }
+
                         if let errorMsg = importErrorMessage {
-                            importErrorBanner(errorMsg)
+                            dismissibleErrorBanner(errorMsg, dismissLabel: "Dismiss import error") {
+                                importErrorMessage = nil
+                            }
                         } else if let summary = faceStore.lastImportSummary, summary.facesAdded > 0 {
                             importSummaryBanner(summary)
                         }
@@ -48,11 +62,11 @@ public struct FaceStudioView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
                                 Text("Your faces")
-                                    .font(.system(size: 15, weight: .heavy, design: .rounded))
+                                    .font(.system(size: min(sectionTitleSize, 19), weight: .bold))
                                     .foregroundStyle(ArcadeTheme.textPrimary)
                                 if !faceStore.customFaces.isEmpty {
                                     Text("\(faceStore.customFaces.count)")
-                                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                                        .font(.system(size: min(captionSize, 15), weight: .semibold))
                                         .monospacedDigit()
                                         .foregroundStyle(ArcadeTheme.textTertiary)
                                 }
@@ -61,23 +75,25 @@ public struct FaceStudioView: View {
                                     Button("Clear all", role: .destructive) {
                                         showClearConfirm = true
                                     }
-                                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                                    .font(.system(size: min(bodyCopySize, 16), weight: .semibold))
                                     .padding(.horizontal, 6)
                                     .frame(minHeight: 44)
                                     .contentShape(Rectangle())
                                 }
                             }
+                            .accessibilityAddTraits(.isHeader)
 
                             if faceStore.customFaces.isEmpty {
                                 VStack(spacing: 10) {
                                     Image(systemName: "person.crop.circle.badge.plus")
-                                        .font(.system(size: 34, weight: .semibold))
+                                        .font(.system(size: 32, weight: .semibold))
                                         .foregroundStyle(ArcadeTheme.gold)
+                                        .accessibilityHidden(true)
                                     Text("No custom faces yet")
-                                        .font(.system(size: 16, weight: .heavy, design: .rounded))
+                                        .font(.system(size: min(sectionTitleSize, 19), weight: .bold))
                                         .foregroundStyle(ArcadeTheme.textPrimary)
                                     Text("Add two or more photos of friends, family, or pets. Each face is found, straightened, and sized to match automatically.")
-                                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                                        .font(.system(size: min(bodyCopySize, 16), weight: .regular))
                                         .foregroundStyle(ArcadeTheme.textSecondary)
                                         .multilineTextAlignment(.center)
                                 }
@@ -98,10 +114,10 @@ public struct FaceStudioView: View {
                             Toggle(isOn: $faceStore.includeBuiltinsWhenCustomAvailable) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Include starter mascots")
-                                        .font(.system(size: 14.5, weight: .heavy, design: .rounded))
+                                        .font(.system(size: min(sectionTitleSize, 18), weight: .semibold))
                                         .foregroundStyle(ArcadeTheme.textPrimary)
                                     Text("Hidden automatically once two or more custom faces are active.")
-                                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                                        .font(.system(size: min(captionSize, 15), weight: .regular))
                                         .foregroundStyle(ArcadeTheme.textSecondary)
                                 }
                             }
@@ -117,10 +133,11 @@ public struct FaceStudioView: View {
                                             .resizable()
                                             .scaledToFit()
                                             .frame(width: 50, height: 50)
+                                            .accessibilityHidden(true)
                                         Text(mascot.name)
-                                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                            .font(.system(size: min(captionSize, 14), weight: .semibold))
                                             .lineLimit(1)
-                                            .minimumScaleFactor(0.78)
+                                            .minimumScaleFactor(0.82)
                                             .foregroundStyle(ArcadeTheme.textSecondary)
                                     }
                                     .frame(maxWidth: .infinity)
@@ -133,6 +150,8 @@ public struct FaceStudioView: View {
                         .consolePanel(cornerRadius: 20, fill: ArcadeTheme.surfaceRaised)
                     }
                     .padding(18)
+                    .frame(maxWidth: horizontalSizeClass == .regular ? 720 : .infinity)
+                    .frame(maxWidth: .infinity)
                 }
             }
             .navigationTitle("Face Studio")
@@ -153,6 +172,21 @@ public struct FaceStudioView: View {
                 Task {
                     await processPickerItems(newItems)
                     selectedPickerItems = []
+                }
+            }
+            .onChange(of: importErrorMessage) { _, message in
+                if let message, !ArcadeTheme.isUITestQuiesce {
+                    AccessibilityNotification.Announcement(message).post()
+                }
+            }
+            .onChange(of: faceStore.lastSaveError) { _, message in
+                if let message, !ArcadeTheme.isUITestQuiesce {
+                    AccessibilityNotification.Announcement(message).post()
+                }
+            }
+            .onChange(of: faceStore.lastImportSummary) { _, summary in
+                if let summary, summary.facesAdded > 0, !ArcadeTheme.isUITestQuiesce {
+                    AccessibilityNotification.Announcement("Added \(summary.facesAdded) face\(summary.facesAdded == 1 ? "" : "s") to your Wanted deck.").post()
                 }
             }
             .sheet(isPresented: $showCamera) {
@@ -220,7 +254,7 @@ public struct FaceStudioView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Image(systemName: "person.crop.rectangle.stack")
-                    .font(.system(size: 20, weight: .bold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(ArcadeTheme.gold)
                     .frame(width: 44, height: 44)
                     .background(ArcadeTheme.gold.opacity(0.16), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
@@ -228,10 +262,11 @@ public struct FaceStudioView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Play Wanted! with your photos")
-                        .font(.system(size: 16, weight: .black, design: .rounded))
+                        .font(.system(size: min(heroTitleSize, 22), weight: .black))
+                        .fontWidth(.condensed)
                         .foregroundStyle(ArcadeTheme.textPrimary)
                     Text("Pick single or group shots. Every face is cropped and scaled to match.")
-                        .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                        .font(.system(size: min(bodyCopySize, 16), weight: .regular))
                         .foregroundStyle(ArcadeTheme.textSecondary)
                 }
             }
@@ -240,32 +275,33 @@ public struct FaceStudioView: View {
                 PhotosPicker(
                     selection: $selectedPickerItems,
                     maxSelectionCount: 16,
-                    matching: .images,
-                    photoLibrary: .shared()
+                    matching: .images
                 ) {
                     HStack(spacing: 8) {
                         if faceStore.isProcessingPhotos {
-                            ProgressView().tint(ArcadeTheme.inkOnGold)
+                            ProgressView().tint(ArcadeTheme.stageInk)
                         } else {
                             Image(systemName: "photo.on.rectangle.angled")
                                 .font(.system(size: 15, weight: .bold))
                         }
                         Text(faceStore.isProcessingPhotos ? "Cropping faces…" : "Choose photos")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
                     }
-                    .font(.system(size: 15, weight: .black, design: .rounded))
-                    .foregroundStyle(ArcadeTheme.inkOnGold)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(ArcadeTheme.stageInk)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
+                    .frame(height: 48)
                     .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(ArcadeTheme.goldButtonGradient)
-                            .shadow(color: Color.black.opacity(0.32), radius: 10, y: 5)
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill(ArcadeTheme.stageWhite)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.60), lineWidth: 1)
                     )
                 }
+                .buttonStyle(StageActionButtonStyle(variant: .primaryWhite, cornerRadius: 13))
                 .disabled(faceStore.isProcessingPhotos)
                 .accessibilityIdentifier("faceStudio.uploadButton")
 
@@ -274,18 +310,18 @@ public struct FaceStudioView: View {
                         requestCameraAndPresent()
                     } label: {
                         Image(systemName: "camera.fill")
-                            .font(.system(size: 17, weight: .bold))
+                            .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(ArcadeTheme.stageWhite)
                             .frame(width: 52, height: 48)
                     }
-                    .buttonStyle(StageActionButtonStyle(variant: .secondaryBordered, cornerRadius: 14))
+                    .buttonStyle(StageActionButtonStyle(variant: .secondaryBordered, cornerRadius: 13))
                     .disabled(faceStore.isProcessingPhotos)
                     .accessibilityLabel("Take a photo")
                 }
             }
         }
         .padding(16)
-        .consolePanel(cornerRadius: 21, fill: ArcadeTheme.surfaceRaised, borderColor: ArcadeTheme.gold.opacity(0.32))
+        .consolePanel(cornerRadius: 20, fill: ArcadeTheme.surfaceRaised, borderColor: ArcadeTheme.gold.opacity(0.30))
     }
 
     private func importSummaryBanner(_ summary: FaceImportSummary) -> some View {
@@ -295,8 +331,9 @@ public struct FaceStudioView: View {
         return HStack(spacing: 10) {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(ArcadeTheme.mint)
+                .accessibilityHidden(true)
             Text("Added \(summary.facesAdded) face\(summary.facesAdded == 1 ? "" : "s") to your Wanted! deck\(partialNote).")
-                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .font(.system(size: min(bodyCopySize, 16), weight: .semibold))
                 .foregroundStyle(ArcadeTheme.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
@@ -310,18 +347,17 @@ public struct FaceStudioView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func importErrorBanner(_ message: String) -> some View {
+    private func dismissibleErrorBanner(_ message: String, dismissLabel: String, onDismiss: @escaping () -> Void) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(ArcadeTheme.coral)
+                .accessibilityHidden(true)
             Text(message)
-                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                .font(.system(size: min(bodyCopySize, 16), weight: .semibold))
                 .foregroundStyle(ArcadeTheme.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Button {
-                importErrorMessage = nil
-            } label: {
+            Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(ArcadeTheme.textSecondary)
@@ -329,7 +365,7 @@ public struct FaceStudioView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss import error")
+            .accessibilityLabel(dismissLabel)
         }
         .padding(.leading, 12)
         .padding(.trailing, 2)
@@ -347,18 +383,18 @@ public struct FaceStudioView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Active deck")
-                    .font(.system(size: 13.5, weight: .heavy, design: .rounded))
+                    .font(.system(size: min(sectionTitleSize, 18), weight: .bold))
                     .foregroundStyle(ArcadeTheme.textPrimary)
                 Spacer()
                 Text("\(faceStore.activeLocalDeck.count) faces")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .font(.system(size: min(captionSize, 15), weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(ArcadeTheme.gold)
             }
 
             if enabledCustomCount == 1 {
                 Text("Add 1 more custom face to play exclusively with your photos.")
-                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                    .font(.system(size: min(captionSize, 15), weight: .regular))
                     .foregroundStyle(ArcadeTheme.textSecondary)
             }
 
@@ -373,6 +409,7 @@ public struct FaceStudioView: View {
                             .padding(4)
                             .background(ArcadeTheme.void, in: Circle())
                             .overlay(Circle().stroke(ArcadeTheme.gold.opacity(0.55), lineWidth: 1.6))
+                            .accessibilityLabel(face.name)
                     }
                 }
             }
@@ -395,6 +432,23 @@ public struct FaceStudioView: View {
                 .opacity(face.isEnabled ? 1.0 : 0.35)
                 .padding(6)
                 .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .accessibilityHidden(true)
+                .overlay(alignment: .topLeading) {
+                    Menu {
+                        faceActionsMenuItems(for: face)
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(ArcadeTheme.textPrimary)
+                            .frame(width: 24, height: 24)
+                            .background(ArcadeTheme.surfaceElevated.opacity(0.92), in: Circle())
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.9))
+                            .frame(width: 44, height: 44, alignment: .topLeading)
+                            .contentShape(Rectangle())
+                    }
+                    .offset(x: -6, y: -6)
+                    .accessibilityLabel("Actions for \(face.name)")
+                }
                 .overlay(alignment: .topTrailing) {
                     Button {
                         ArcadeFeedback.shared.playButtonTap()
@@ -414,13 +468,13 @@ public struct FaceStudioView: View {
                 }
 
             Text(face.name)
-                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                .font(.system(size: min(bodyCopySize, 15.5), weight: .semibold))
                 .foregroundStyle(ArcadeTheme.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.tail)
 
             Text(face.hadPersonSegmentation ? "Cutout" : (face.sourceKind == .customVisionCrop ? "Auto crop" : "Centered"))
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(.system(size: 11, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.84)
                 .foregroundStyle(face.hadPersonSegmentation ? ArcadeTheme.mint : (face.sourceKind == .customVisionCrop ? ArcadeTheme.sky : ArcadeTheme.gold))
@@ -436,24 +490,29 @@ public struct FaceStudioView: View {
             borderColor: face.isEnabled ? ArcadeTheme.gold.opacity(0.36) : ArcadeTheme.cardBorder
         )
         .contextMenu {
-            Button {
-                renamingFace = face
-                renameDraft = face.name
-            } label: {
-                Label("Rename", systemImage: "pencil")
-            }
-            Button {
-                faceStore.toggleFaceEnabled(id: face.id)
-                onDeckChanged?()
-            } label: {
-                Label(face.isEnabled ? "Exclude from deck" : "Include in deck", systemImage: face.isEnabled ? "eye.slash" : "eye")
-            }
-            Button(role: .destructive) {
-                faceStore.deleteFace(id: face.id)
-                onDeckChanged?()
-            } label: {
-                Label("Delete", systemImage: "trash")
-            }
+            faceActionsMenuItems(for: face)
+        }
+    }
+
+    @ViewBuilder
+    private func faceActionsMenuItems(for face: FaceAsset) -> some View {
+        Button {
+            renamingFace = face
+            renameDraft = face.name
+        } label: {
+            Label("Rename", systemImage: "pencil")
+        }
+        Button {
+            faceStore.toggleFaceEnabled(id: face.id)
+            onDeckChanged?()
+        } label: {
+            Label(face.isEnabled ? "Exclude from deck" : "Include in deck", systemImage: face.isEnabled ? "eye.slash" : "eye")
+        }
+        Button(role: .destructive) {
+            faceStore.deleteFace(id: face.id)
+            onDeckChanged?()
+        } label: {
+            Label("Delete", systemImage: "trash")
         }
     }
 
@@ -524,7 +583,9 @@ private struct CameraCaptureSheet: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIImagePickerController {
         let picker = UIImagePickerController()
         picker.sourceType = .camera
-        picker.cameraDevice = .front
+        if UIImagePickerController.isCameraDeviceAvailable(.front) {
+            picker.cameraDevice = .front
+        }
         picker.delegate = context.coordinator
         return picker
     }

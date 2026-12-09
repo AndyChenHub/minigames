@@ -14,10 +14,19 @@ public final class FaceStore: ObservableObject {
     }
     @Published public private(set) var isProcessingPhotos = false
     @Published public private(set) var lastImportSummary: FaceImportSummary?
+    @Published public var lastSaveError: String? = nil
+
+    private static let maxRemotePNGBytes = 1_024 * 1_024
+    private static let minRemotePixelDimension = 32
+    private static let maxRemotePixelDimension = 1_024
+    private static let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
 
     private var imageCache: [String: UIImage] = [:] // keyed by contentHash
     private var pngDataCache: [String: Data] = [:]  // keyed by contentHash
+    private var retainedBuiltinHashes: Set<String> = []
+    private var cachedFallbackImage: UIImage?
     private var remoteSessionFaces: [FaceAsset] = []
+    private var activeImportCount: Int = 0
 
     private let fileManager = FileManager.default
     private let storageDirectory: URL
@@ -38,7 +47,7 @@ public final class FaceStore: ObservableObject {
     // MARK: - Active Game Deck
 
     /// Returns the face deck automatically used in Wanted!.
-    /// As soon as the user uploads 2+ custom faces, those custom faces are used automatically!
+    /// As soon as the user uploads 2+ custom faces, those custom faces are used automatically.
     public var activeLocalDeck: [FaceAsset] {
         let enabledCustom = customFaces.filter(\.isEnabled)
         if enabledCustom.count >= 2 {
@@ -67,7 +76,7 @@ public final class FaceStore: ObservableObject {
         if let cached = imageCache[asset.contentHash] {
             return cached
         }
-        return image(forHash: asset.contentHash) ?? BuiltinMascotRenderer.render(spec: BuiltinMascotRenderer.specs[0])
+        return image(forHash: asset.contentHash) ?? fallbackPortraitImage()
     }
 
     public func image(forHash hash: String) -> UIImage? {
@@ -101,6 +110,7 @@ public final class FaceStore: ObservableObject {
     /// Previous builtin hashes stay cached in memory for the session so an already-started
     /// `Wanted!` round never loses textures if background auto-sync finishes mid-game.
     public func reloadBuiltinFaces() {
+        cachedFallbackImage = nil
         loadBuiltins()
     }
 
@@ -108,11 +118,17 @@ public final class FaceStore: ObservableObject {
 
     public func importImages(_ images: [UIImage]) async -> FaceImportSummary {
         guard !images.isEmpty else { return FaceImportSummary() }
+        activeImportCount += 1
         isProcessingPhotos = true
-        defer { isProcessingPhotos = false }
+        lastSaveError = nil
+        defer {
+            activeImportCount = max(0, activeImportCount - 1)
+            isProcessingPhotos = activeImportCount > 0
+        }
 
         var summary = FaceImportSummary()
         var nextIndex = customFaces.count + 1
+        var knownHashes = Set(customFaces.map(\.contentHash))
 
         for rawImage in images {
             summary.photosProcessed += 1
@@ -125,7 +141,16 @@ public final class FaceStore: ObservableObject {
                 summary.multiFaceExtractions += 1
             }
 
+            // Refresh against any concurrent import that may have landed across suspension points
+            for face in customFaces {
+                knownHashes.insert(face.contentHash)
+            }
+
             for item in extracted {
+                // Skip exact visual duplicates so identical photos never spawn as decoy twins in Wanted!
+                guard knownHashes.insert(item.contentHash).inserted else {
+                    continue
+                }
                 if item.sourceKind == .customCenterCrop {
                     summary.fallbackCenterCrops += 1
                 }
@@ -138,13 +163,19 @@ public final class FaceStore: ObservableObject {
                     hadPersonSegmentation: item.hadPersonSegmentation,
                     rollCorrectionDegrees: item.rollCorrectionDegrees
                 )
-                nextIndex += 1
-                saveCustomFace(asset: asset, pngData: item.pngData)
-                summary.facesAdded += 1
+                if saveCustomFace(asset: asset, pngData: item.pngData) {
+                    nextIndex += 1
+                    summary.facesAdded += 1
+                } else {
+                    knownHashes.remove(item.contentHash)
+                    summary.failures += 1
+                }
             }
         }
 
-        persistManifest()
+        if summary.facesAdded > 0 {
+            persistManifest()
+        }
         lastImportSummary = summary
         return summary
     }
@@ -168,11 +199,7 @@ public final class FaceStore: ObservableObject {
         let removed = customFaces.remove(at: idx)
         let fileURL = storageDirectory.appendingPathComponent("\(removed.id).png")
         try? fileManager.removeItem(at: fileURL)
-        if !customFaces.contains(where: { $0.contentHash == removed.contentHash }) &&
-            !builtinFaces.contains(where: { $0.contentHash == removed.contentHash }) {
-            imageCache.removeValue(forKey: removed.contentHash)
-            pngDataCache.removeValue(forKey: removed.contentHash)
-        }
+        pruneUnreferencedCaches()
         persistManifest()
     }
 
@@ -182,6 +209,7 @@ public final class FaceStore: ObservableObject {
             try? fileManager.removeItem(at: fileURL)
         }
         customFaces.removeAll()
+        pruneUnreferencedCaches()
         persistManifest()
     }
 
@@ -189,17 +217,33 @@ public final class FaceStore: ObservableObject {
 
     public func clearRemoteSessionFaces() {
         remoteSessionFaces.removeAll()
+        pruneUnreferencedCaches()
     }
 
     public func registerRemoteDeckManifest(_ assets: [FaceAsset]) {
         remoteSessionFaces = assets
+        pruneUnreferencedCaches()
     }
 
     public func ingestRemoteFacePayload(_ payload: FaceTransferPayload) {
-        if let img = UIImage(data: payload.pngData) {
-            imageCache[payload.asset.contentHash] = img
-            pngDataCache[payload.asset.contentHash] = payload.pngData
+        let data = payload.pngData
+        guard !data.isEmpty,
+              data.count <= Self.maxRemotePNGBytes,
+              data.prefix(Self.pngSignature.count).elementsEqual(Self.pngSignature) else {
+            return
         }
+        let expectedHash = payload.asset.contentHash.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !expectedHash.isEmpty,
+              FaceProcessor.sha256Hex(data) == expectedHash,
+              let img = UIImage(data: data),
+              let cg = img.cgImage,
+              (Self.minRemotePixelDimension...Self.maxRemotePixelDimension).contains(cg.width),
+              (Self.minRemotePixelDimension...Self.maxRemotePixelDimension).contains(cg.height) else {
+            return
+        }
+
+        imageCache[payload.asset.contentHash] = img
+        pngDataCache[payload.asset.contentHash] = data
         if !remoteSessionFaces.contains(where: { $0.id == payload.asset.id }) {
             remoteSessionFaces.append(payload.asset)
         }
@@ -220,6 +264,24 @@ public final class FaceStore: ObservableObject {
 
     // MARK: - Private Storage
 
+    private func fallbackPortraitImage() -> UIImage {
+        if let cachedFallbackImage {
+            return cachedFallbackImage
+        }
+        let rendered = BuiltinMascotRenderer.render(spec: BuiltinMascotRenderer.specs[0])
+        cachedFallbackImage = rendered
+        return rendered
+    }
+
+    private func pruneUnreferencedCaches() {
+        var activeHashes = retainedBuiltinHashes
+        for face in customFaces { activeHashes.insert(face.contentHash) }
+        for face in builtinFaces { activeHashes.insert(face.contentHash) }
+        for face in remoteSessionFaces { activeHashes.insert(face.contentHash) }
+        imageCache = imageCache.filter { activeHashes.contains($0.key) }
+        pngDataCache = pngDataCache.filter { activeHashes.contains($0.key) }
+    }
+
     private func loadBuiltins() {
         var loaded: [FaceAsset] = []
         for spec in BuiltinMascotRenderer.specs {
@@ -228,6 +290,7 @@ public final class FaceStore: ObservableObject {
             let hash = FaceProcessor.sha256Hex(data)
             imageCache[hash] = image
             pngDataCache[hash] = data
+            retainedBuiltinHashes.insert(hash)
             loaded.append(
                 FaceAsset(
                     id: spec.id,
@@ -242,16 +305,27 @@ public final class FaceStore: ObservableObject {
             )
         }
         builtinFaces = loaded
+        if let first = loaded.first, let firstImg = imageCache[first.contentHash] {
+            cachedFallbackImage = firstImg
+        }
     }
 
-    private func saveCustomFace(asset: FaceAsset, pngData: Data) {
+    @discardableResult
+    private func saveCustomFace(asset: FaceAsset, pngData: Data) -> Bool {
         let fileURL = storageDirectory.appendingPathComponent("\(asset.id).png")
-        try? pngData.write(to: fileURL, options: .atomic)
+        do {
+            try fileManager.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
+            try pngData.write(to: fileURL, options: .atomic)
+        } catch {
+            lastSaveError = "Couldn't save face photo. Check available storage and try again."
+            return false
+        }
         pngDataCache[asset.contentHash] = pngData
         if let img = UIImage(data: pngData) {
             imageCache[asset.contentHash] = img
         }
         customFaces.insert(asset, at: 0)
+        return true
     }
 
     private func loadCustomFacesFromDisk() {
@@ -260,7 +334,9 @@ public final class FaceStore: ObservableObject {
             return
         }
         var valid: [FaceAsset] = []
+        var seenHashes = Set<String>()
         for asset in decoded {
+            guard seenHashes.insert(asset.contentHash).inserted else { continue }
             let fileURL = storageDirectory.appendingPathComponent("\(asset.id).png")
             if let png = try? Data(contentsOf: fileURL),
                let img = UIImage(data: png) {
@@ -273,8 +349,12 @@ public final class FaceStore: ObservableObject {
     }
 
     private func persistManifest() {
-        if let data = try? JSONEncoder().encode(customFaces) {
-            try? data.write(to: manifestURL, options: .atomic)
+        do {
+            try fileManager.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(customFaces)
+            try data.write(to: manifestURL, options: .atomic)
+        } catch {
+            lastSaveError = "Couldn't update saved faces list. Check available storage and try again."
         }
     }
 }

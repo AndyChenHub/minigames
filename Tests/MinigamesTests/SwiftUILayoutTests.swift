@@ -3,20 +3,39 @@ import UIKit
 import XCTest
 @testable import Minigames
 
-/// Mounts every app screen into real UIHostingControllers at both iPhone SE (375x667)
-/// and iPhone 16 Pro (393x852) viewports and verifies clean layout & non-empty rendering.
+/// Mounts every app screen into real UIHostingControllers across iPhone SE (375x667),
+/// iPhone 16 Pro (393x852), and iPad portrait (768x1024) viewports to verify clean non-empty rendering.
 @MainActor
 final class SwiftUILayoutTests: XCTestCase {
-    private let viewports: [(String, CGSize)] = [
+    private let phoneViewports: [(String, CGSize)] = [
         ("iPhoneSE", CGSize(width: 375, height: 667)),
         ("iPhone16Pro", CGSize(width: 393, height: 852))
     ]
 
     func testAllViewsLayoutAndRenderCleanlyAcrossPhoneSizes() {
         let appState = AppState()
+        let sampleOverloadSummary = OverloadTeamSummary(
+            victory: true,
+            teamScore: 640,
+            sectorsCleared: 5,
+            reachedSector: 5,
+            totalFixes: 30,
+            bestCombo: 9,
+            shieldsRemaining: 3,
+            playerStats: [
+                OverloadPlayerStat(
+                    playerId: appState.p2pSession.localPlayerId,
+                    displayName: "Mario",
+                    character: .mario,
+                    fixes: 30,
+                    wrongTaps: 0,
+                    tightestMarginMs: 420
+                )
+            ]
+        )
 
-        for (deviceName, size) in viewports {
-            // 1. HomeView (Create a Room, Join a Room, Play Solo)
+        for (deviceName, size) in phoneViewports {
+            // 1. HomeView (Create a Room, Join a Room, Play Solo across 18 titles)
             assertRendersCleanly(
                 HomeView(
                     appState: appState,
@@ -67,15 +86,13 @@ final class SwiftUILayoutTests: XCTestCase {
                 label: "UpdateSheetView-\(deviceName)"
             )
 
-            // 5. WantedGameView (active game board)
+            // 5. WantedGameView & WantedResultsView
             appState.wantedViewModel.startSoloArcade()
             assertRendersCleanly(
                 WantedGameView(viewModel: appState.wantedViewModel, onExit: {}),
                 size: size,
                 label: "WantedGameView-\(deviceName)"
             )
-
-            // 6. WantedResultsView
             assertRendersCleanly(
                 WantedResultsView(viewModel: appState.wantedViewModel, onPlayAgain: {}, onExit: {}),
                 size: size,
@@ -83,15 +100,13 @@ final class SwiftUILayoutTests: XCTestCase {
             )
             appState.wantedViewModel.leaveMatch()
 
-            // 7. TimberGameView (endless tree chop)
+            // 6. TimberGameView & TimberResultsView
             appState.timberViewModel.startSoloSprint()
             assertRendersCleanly(
                 TimberGameView(viewModel: appState.timberViewModel, onExit: {}),
                 size: size,
                 label: "TimberGameView-\(deviceName)"
             )
-
-            // 8. TimberResultsView
             assertRendersCleanly(
                 TimberResultsView(viewModel: appState.timberViewModel, onPlayAgain: {}, onExit: {}),
                 size: size,
@@ -99,7 +114,7 @@ final class SwiftUILayoutTests: XCTestCase {
             )
             appState.timberViewModel.leaveMatch()
 
-            // 9. MathleticsGameView & MathleticsResultsView (60s Live Mental Math Race)
+            // 7. MathleticsGameView & MathleticsResultsView
             appState.mathleticsViewModel.startSolo()
             assertRendersCleanly(
                 MathleticsGameView(viewModel: appState.mathleticsViewModel, onExit: {}),
@@ -113,7 +128,44 @@ final class SwiftUILayoutTests: XCTestCase {
             )
             appState.mathleticsViewModel.leaveMatch()
 
-            // 10. All 12 Lumosity & DS Brain Age minigames render cleanly across phone sizes
+            // 8. OverloadGameView & OverloadResultsView (Co-op / Solo reactor control)
+            appState.overloadViewModel.startSolo(seed: 4242)
+            assertRendersCleanly(
+                OverloadGameView(viewModel: appState.overloadViewModel, onExit: {}),
+                size: size,
+                label: "OverloadGameView-\(deviceName)"
+            )
+            assertRendersCleanly(
+                OverloadResultsView(
+                    viewModel: appState.overloadViewModel,
+                    summary: sampleOverloadSummary,
+                    onPlayAgain: { _ in },
+                    onExit: {}
+                ),
+                size: size,
+                label: "OverloadResultsView-\(deviceName)"
+            )
+            appState.overloadViewModel.leaveMatch()
+
+            // 9. StarSnatchGameView & StarSnatchResultsView (Twilight quick-draw duel)
+            appState.starSnatchViewModel.startSolo(seed: 4242)
+            assertRendersCleanly(
+                StarSnatchGameView(viewModel: appState.starSnatchViewModel, onExit: {}),
+                size: size,
+                label: "StarSnatchGameView-\(deviceName)"
+            )
+            assertRendersCleanly(
+                StarSnatchResultsView(
+                    viewModel: appState.starSnatchViewModel,
+                    onPlayAgain: { _ in },
+                    onExit: {}
+                ),
+                size: size,
+                label: "StarSnatchResultsView-\(deviceName)"
+            )
+            appState.starSnatchViewModel.leaveMatch()
+
+            // 10. All 13 Lumosity Brain Gym (incl. Echo Pulse) & DS Brain Age minigames
             for id in MinigameID.allCases where id.isBrainTraining {
                 appState.brainSession.startSolo(gameId: id, seed: 4242)
                 assertRendersCleanly(
@@ -124,7 +176,7 @@ final class SwiftUILayoutTests: XCTestCase {
                 appState.brainSession.leaveMatch()
             }
 
-            // 11. BrainResultsView (classic DS Brain Age red ink stamp + podium)
+            // 11. BrainResultsView (DS Brain Age red ink stamp + podium)
             appState.brainSession.startSolo(gameId: .timeLapse, leadInMs: 0, seed: 4242)
             assertRendersCleanly(
                 BrainResultsView(
@@ -139,6 +191,87 @@ final class SwiftUILayoutTests: XCTestCase {
             )
             appState.brainSession.leaveMatch()
         }
+    }
+
+    func testPrimaryShellAndNewGamesRenderCleanlyOnIPadPortrait() {
+        let appState = AppState()
+        let iPadSize = CGSize(width: 768, height: 1024)
+
+        assertRendersCleanly(
+            HomeView(
+                appState: appState,
+                faceStore: appState.faceStore,
+                updater: appState.updater,
+                p2p: appState.p2pSession
+            )
+            .environment(\.horizontalSizeClass, .regular),
+            size: iPadSize,
+            label: "HomeView-iPadPortrait"
+        )
+
+        appState.lobbyEntryMode = .createRoom
+        appState.p2pSession.configureForLoopbackHost(
+            roomCode: "WXYZ",
+            players: [
+                PlayerProfile(id: appState.p2pSession.localPlayerId, displayName: "MarioHost", character: .mario, isHost: true),
+                PlayerProfile(id: "guest-1", displayName: "PeachGuest", character: .peach, isHost: false)
+            ]
+        )
+        assertRendersCleanly(
+            LobbyView(appState: appState, p2p: appState.p2pSession, faceStore: appState.faceStore)
+                .environment(\.horizontalSizeClass, .regular),
+            size: iPadSize,
+            label: "LobbyCreateRoom-iPadPortrait"
+        )
+        appState.p2pSession.disconnect()
+
+        assertRendersCleanly(
+            FaceStudioView(faceStore: appState.faceStore)
+                .environment(\.horizontalSizeClass, .regular),
+            size: iPadSize,
+            label: "FaceStudioView-iPadPortrait"
+        )
+
+        assertRendersCleanly(
+            UpdateSheetView(updater: appState.updater)
+                .environment(\.horizontalSizeClass, .regular),
+            size: iPadSize,
+            label: "UpdateSheetView-iPadPortrait"
+        )
+
+        assertRendersCleanly(
+            StagePodiumHeader(
+                entries: [
+                    StagePodiumEntry(id: "1", displayName: "Mario", character: .mario, primaryValue: "980", secondaryValue: "194 ms", rank: 1, isLocal: true),
+                    StagePodiumEntry(id: "2", displayName: "Luigi", character: .luigi, primaryValue: "840", secondaryValue: "221 ms", rank: 2),
+                    StagePodiumEntry(id: "3", displayName: "Yoshi", character: .yoshi, primaryValue: "710", secondaryValue: "249 ms", rank: 3)
+                ],
+                accentColor: ArcadeTheme.gold,
+                isLightTheme: false
+            )
+            .padding()
+            .background(ArcadeTheme.void),
+            size: CGSize(width: 420, height: 240),
+            label: "StagePodiumHeader"
+        )
+
+        appState.overloadViewModel.startSolo(seed: 4242)
+        assertRendersCleanly(
+            OverloadGameView(viewModel: appState.overloadViewModel, onExit: {})
+                .environment(\.horizontalSizeClass, .regular),
+            size: iPadSize,
+            label: "OverloadGameView-iPadPortrait"
+        )
+        appState.overloadViewModel.leaveMatch()
+
+        appState.starSnatchViewModel.startSolo(seed: 4242)
+        assertRendersCleanly(
+            StarSnatchGameView(viewModel: appState.starSnatchViewModel, onExit: {})
+                .environment(\.horizontalSizeClass, .regular),
+            size: iPadSize,
+            label: "StarSnatchGameView-iPadPortrait"
+        )
+        appState.starSnatchViewModel.leaveMatch()
     }
 
     private func assertRendersCleanly<V: View>(_ view: V, size: CGSize, label: String) {

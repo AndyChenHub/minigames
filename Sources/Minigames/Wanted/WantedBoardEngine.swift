@@ -60,16 +60,38 @@ public struct WantedBoardEngine: Sendable {
     public let entities: [WantedBoardEntity]
     public let targetEntityIndex: Int
 
+    private let spotlightPhase1: Double
+    private let spotlightPhase2: Double
+    private let spotlightPhase3: Double
+
     public init(
         level: Int,
         seed: UInt64,
         deckFaceIds: [String],
         targetFaceId: String
     ) {
-        let spec = WantedLevelSpec.spec(for: level)
+        self.init(
+            levelSpec: WantedLevelSpec.spec(for: level),
+            seed: seed,
+            deckFaceIds: deckFaceIds,
+            targetFaceId: targetFaceId
+        )
+    }
+
+    public init(
+        levelSpec spec: WantedLevelSpec,
+        seed: UInt64,
+        deckFaceIds: [String],
+        targetFaceId: String
+    ) {
         self.levelSpec = spec
         self.seed = seed
         self.targetFaceId = targetFaceId
+
+        var spotRng = SplitMix64(seed: SplitMix64.deriveSeed(base: seed, salt: 0x5007_1167))
+        self.spotlightPhase1 = spotRng.nextDouble(in: 0...(2.0 * .pi))
+        self.spotlightPhase2 = spotRng.nextDouble(in: 0...(2.0 * .pi))
+        self.spotlightPhase3 = spotRng.nextDouble(in: 0...(2.0 * .pi))
 
         let safeDeck = deckFaceIds.isEmpty ? [targetFaceId] : deckFaceIds
         let decoyFaceIds = safeDeck.filter { $0 != targetFaceId }
@@ -168,9 +190,18 @@ public struct WantedBoardEngine: Sendable {
                 let laneCount = max(5, min(9, Int((Double(count) / 7.0).rounded())))
                 let lane = idx % laneCount
                 let laneV = laneCount > 1 ? Double(lane) / Double(laneCount - 1) : 0.5
-                baseY = marginY + laneV * (1.0 - 2.0 * marginY) + rng.nextDouble(in: -0.020...0.020)
+                baseY = marginY + laneV * (1.0 - 2.0 * marginY) + rng.nextDouble(in: -0.016...0.016)
                 baseY = DeterministicMath.clamp(baseY, min: marginY, max: 1.0 - marginY)
-                baseX = rng.nextDouble(in: 0.0...1.0)
+                let slotInLane = idx / laneCount
+                let slotsPerLane = max(1, Int(ceil(Double(count) / Double(laneCount))))
+                let laneOffset = Double((lane * 37 + 11) % 100) / 100.0
+                let slotStep = 1.0 / Double(slotsPerLane)
+                let slotJitter = min(0.032, slotStep * 0.28)
+                baseX = DeterministicMath.wrap(
+                    value: laneOffset + (Double(slotInLane) + 0.5) * slotStep + rng.nextDouble(in: -slotJitter...slotJitter),
+                    minBound: 0.0,
+                    maxBound: 1.0
+                )
                 let dir = (lane % 2 == 0) ? 1.0 : -1.0
                 let laneSpeedFactor = 0.85 + Double(lane % 3) * 0.12
                 velX = dir * spec.motionSpeed * laneSpeedFactor
@@ -207,17 +238,37 @@ public struct WantedBoardEngine: Sendable {
 
             case .crossTraffic:
                 let horizontal = (idx % 2 == 0)
+                let streamIdx = idx / 2
+                let streamTotal = max(1, (count + (horizontal ? 1 : 0)) / 2)
                 if horizontal {
                     let laneCount = 7
-                    let lane = (idx / 2) % laneCount
+                    let lane = streamIdx % laneCount
+                    let slot = streamIdx / laneCount
+                    let slotsPerLane = max(1, Int(ceil(Double(streamTotal) / Double(laneCount))))
+                    let laneOffset = Double((lane * 41 + 7) % 100) / 100.0
+                    let step = 1.0 / Double(slotsPerLane)
+                    let jitter = min(0.030, step * 0.26)
                     baseY = marginY + (Double(lane) / Double(laneCount - 1)) * (1.0 - 2.0 * marginY)
-                    baseX = rng.nextDouble(in: 0.0...1.0)
+                    baseX = DeterministicMath.wrap(
+                        value: laneOffset + (Double(slot) + 0.5) * step + rng.nextDouble(in: -jitter...jitter),
+                        minBound: 0.0,
+                        maxBound: 1.0
+                    )
                     velX = (lane % 2 == 0 ? 1.0 : -1.0) * spec.motionSpeed * rng.nextDouble(in: 0.88...1.12)
                 } else {
                     let colCount = 5
-                    let col = (idx / 2) % colCount
+                    let col = streamIdx % colCount
+                    let slot = streamIdx / colCount
+                    let slotsPerCol = max(1, Int(ceil(Double(streamTotal) / Double(colCount))))
+                    let colOffset = Double((col * 29 + 13) % 100) / 100.0
+                    let step = 1.0 / Double(slotsPerCol)
+                    let jitter = min(0.030, step * 0.26)
                     baseX = marginX + (Double(col) / Double(colCount - 1)) * (1.0 - 2.0 * marginX)
-                    baseY = rng.nextDouble(in: 0.0...1.0)
+                    baseY = DeterministicMath.wrap(
+                        value: colOffset + (Double(slot) + 0.5) * step + rng.nextDouble(in: -jitter...jitter),
+                        minBound: 0.0,
+                        maxBound: 1.0
+                    )
                     velY = (col % 2 == 0 ? 1.0 : -1.0) * spec.motionSpeed * Self.boardAspectRatio * rng.nextDouble(in: 0.88...1.12)
                 }
             }
@@ -259,13 +310,13 @@ public struct WantedBoardEngine: Sendable {
         let isOrbitalBoard = (spec.pattern == .swirlOrbit)
         let coreClearance: Double
         if spec.pattern == .stationaryClutter {
-            // Denser stationary levels tuck decoys slightly tighter around the outer rim while keeping center clear
+            // Keep recognizable facial core open even on 100–220 face stacks while neighbors tuck around the rim
             if count >= 100 {
-                coreClearance = spec.faceDiameterNormalized * 0.56
+                coreClearance = spec.faceDiameterNormalized * 0.64
             } else if count >= 65 {
-                coreClearance = spec.faceDiameterNormalized * 0.60
+                coreClearance = spec.faceDiameterNormalized * 0.66
             } else {
-                coreClearance = spec.faceDiameterNormalized * 0.68
+                coreClearance = spec.faceDiameterNormalized * 0.70
             }
         } else {
             coreClearance = spec.faceDiameterNormalized * 0.72
@@ -273,11 +324,12 @@ public struct WantedBoardEngine: Sendable {
 
         let rimZone = spec.faceDiameterNormalized * 0.88
         var rimOverlapCount = 0
-        let maxRimNeighbors = (spec.pattern == .stationaryClutter) ? 3 : 2
+        let maxRimNeighbors = (spec.pattern == .stationaryClutter) ? (count >= 100 ? 2 : 3) : 2
 
         for idx in (targetLayer + 1)..<rawEntities.count {
             let decoy = rawEntities[idx]
-            let dist = Self.aspectDistance(
+            let dist = Self.patternDistance(
+                pattern: spec.pattern,
                 x1: decoy.baseX, y1: decoy.baseY,
                 x2: targetEntity.baseX, y2: targetEntity.baseY
             )
@@ -297,30 +349,44 @@ public struct WantedBoardEngine: Sendable {
             if shouldRelocate {
                 var nx = decoy.baseX
                 var ny = decoy.baseY
-                // Pick a deterministic spot well clear of the target across the arena
-                for _ in 0..<12 {
-                    let candX = rng.nextDouble(in: marginX...(1.0 - marginX))
-                    let candY = rng.nextDouble(in: marginY...(1.0 - marginY))
-                    if Self.aspectDistance(x1: candX, y1: candY, x2: targetEntity.baseX, y2: targetEntity.baseY) >= rimZone + 0.05 {
-                        nx = candX
-                        ny = candY
-                        break
+                if spec.pattern == .scrollingLanes {
+                    // Preserve crisp lane vertical alignment by shifting the decoy halfway around its track
+                    let shift = rng.nextDouble(in: 0.34...0.66)
+                    nx = DeterministicMath.wrap(value: targetEntity.baseX + shift, minBound: 0.0, maxBound: 1.0)
+                    if Self.patternDistance(pattern: spec.pattern, x1: nx, y1: ny, x2: targetEntity.baseX, y2: targetEntity.baseY) < coreClearance {
+                        nx = DeterministicMath.wrap(value: targetEntity.baseX + 0.5, minBound: 0.0, maxBound: 1.0)
                     }
-                }
-                // Fallback direct push if arena is extreme
-                if Self.aspectDistance(x1: nx, y1: ny, x2: targetEntity.baseX, y2: targetEntity.baseY) < coreClearance {
-                    let pushAngle = rng.nextDouble(in: 0...(2.0 * .pi))
-                    let pushDist = rimZone + 0.08
-                    nx = targetEntity.baseX + cos(pushAngle) * pushDist
-                    ny = targetEntity.baseY + sin(pushAngle) * pushDist * Self.boardAspectRatio
-                    if nx < marginX || nx > 1.0 - marginX {
-                        nx = targetEntity.baseX - cos(pushAngle) * pushDist
+                } else {
+                    // Pick a deterministic spot well clear of the target across the arena
+                    for _ in 0..<12 {
+                        let candX = rng.nextDouble(in: marginX...(1.0 - marginX))
+                        let candY = rng.nextDouble(in: marginY...(1.0 - marginY))
+                        if Self.patternDistance(pattern: spec.pattern, x1: candX, y1: candY, x2: targetEntity.baseX, y2: targetEntity.baseY) >= rimZone + 0.05 {
+                            nx = candX
+                            ny = candY
+                            break
+                        }
                     }
-                    if ny < marginY || ny > 1.0 - marginY {
-                        ny = targetEntity.baseY - sin(pushAngle) * pushDist * Self.boardAspectRatio
+                    // Fallback direct push if arena is extreme
+                    if Self.patternDistance(pattern: spec.pattern, x1: nx, y1: ny, x2: targetEntity.baseX, y2: targetEntity.baseY) < coreClearance {
+                        let pushAngle = rng.nextDouble(in: 0...(2.0 * .pi))
+                        let pushDist = rimZone + 0.08
+                        nx = targetEntity.baseX + cos(pushAngle) * pushDist
+                        ny = targetEntity.baseY + sin(pushAngle) * pushDist * Self.boardAspectRatio
+                        if spec.pattern == .crossTraffic {
+                            nx = DeterministicMath.wrap(value: nx, minBound: 0.0, maxBound: 1.0)
+                            ny = DeterministicMath.wrap(value: ny, minBound: 0.0, maxBound: 1.0)
+                        } else {
+                            if nx < marginX || nx > 1.0 - marginX {
+                                nx = targetEntity.baseX - cos(pushAngle) * pushDist
+                            }
+                            if ny < marginY || ny > 1.0 - marginY {
+                                ny = targetEntity.baseY - sin(pushAngle) * pushDist * Self.boardAspectRatio
+                            }
+                            nx = DeterministicMath.clamp(nx, min: marginX, max: 1.0 - marginX)
+                            ny = DeterministicMath.clamp(ny, min: marginY, max: 1.0 - marginY)
+                        }
                     }
-                    nx = DeterministicMath.clamp(nx, min: marginX, max: 1.0 - marginX)
-                    ny = DeterministicMath.clamp(ny, min: marginY, max: 1.0 - marginY)
                 }
 
                 var newOrbitA0 = decoy.orbitAngle0
@@ -384,28 +450,27 @@ public struct WantedBoardEngine: Sendable {
             break
 
         case .scrollingLanes:
-            let wrapPad = halfD + 0.04
+            // Seamless modulo-1.0 horizontal wrap so no face (especially target) ever vanishes off-screen
             x = DeterministicMath.wrap(
                 value: entity.baseX + entity.velX * t,
-                minBound: -wrapPad,
-                maxBound: 1.0 + wrapPad
+                minBound: 0.0,
+                maxBound: 1.0
             )
 
         case .crossTraffic:
-            let wrapPadX = halfD + 0.04
-            let wrapPadY = (halfD * Self.boardAspectRatio) + 0.04
+            // Seamless modulo-1.0 wrap on active travel axis; twin ghost draws bridge viewport edges
             if abs(entity.velX) > 1e-6 {
                 x = DeterministicMath.wrap(
                     value: entity.baseX + entity.velX * t,
-                    minBound: -wrapPadX,
-                    maxBound: 1.0 + wrapPadX
+                    minBound: 0.0,
+                    maxBound: 1.0
                 )
             }
             if abs(entity.velY) > 1e-6 {
                 y = DeterministicMath.wrap(
                     value: entity.baseY + entity.velY * t,
-                    minBound: -wrapPadY,
-                    maxBound: 1.0 + wrapPadY
+                    minBound: 0.0,
+                    maxBound: 1.0
                 )
             }
 
@@ -427,10 +492,9 @@ public struct WantedBoardEngine: Sendable {
     public func spotlights(at elapsedSeconds: Double) -> [SpotlightBeam] {
         guard levelSpec.enableSpotlightDarkness else { return [] }
         let t = max(0.0, elapsedSeconds)
-        var rng = SplitMix64(seed: SplitMix64.deriveSeed(base: seed, salt: 0x5007_1167))
-        let p1 = rng.nextDouble(in: 0...(2.0 * .pi))
-        let p2 = rng.nextDouble(in: 0...(2.0 * .pi))
-        let p3 = rng.nextDouble(in: 0...(2.0 * .pi))
+        let p1 = spotlightPhase1
+        let p2 = spotlightPhase2
+        let p3 = spotlightPhase3
 
         let beam1 = SpotlightBeam(
             x: 0.5 + 0.36 * sin(t * 0.85 + p1),
@@ -451,8 +515,38 @@ public struct WantedBoardEngine: Sendable {
         return [beam1, beam2, beam3]
     }
 
+    /// Returns normalized `(dx, dy)` draw offsets so wrapping lanes render seamlessly across board edges.
+    public func wrappedDrawOffsets(for pose: EntityPose) -> [(dx: Double, dy: Double)] {
+        let wrapsX = (levelSpec.pattern == .scrollingLanes || levelSpec.pattern == .crossTraffic)
+        let wrapsY = (levelSpec.pattern == .crossTraffic)
+        guard wrapsX || wrapsY else { return [(0.0, 0.0)] }
+
+        let halfX = pose.diameter * 0.55
+        let halfY = halfX * Self.boardAspectRatio
+
+        var xOffsets: [Double] = [0.0]
+        if wrapsX {
+            if pose.x < halfX { xOffsets.append(1.0) }
+            if pose.x > 1.0 - halfX { xOffsets.append(-1.0) }
+        }
+        var yOffsets: [Double] = [0.0]
+        if wrapsY {
+            if pose.y < halfY { yOffsets.append(1.0) }
+            if pose.y > 1.0 - halfY { yOffsets.append(-1.0) }
+        }
+
+        var result: [(dx: Double, dy: Double)] = []
+        result.reserveCapacity(xOffsets.count * yOffsets.count)
+        for dx in xOffsets {
+            for dy in yOffsets {
+                result.append((dx, dy))
+            }
+        }
+        return result
+    }
+
     /// Exact deterministic hit-testing used identically on client (0ms local feedback)
-    /// and host (`MatchArbiter` authoritative verification).
+    /// and host (`MatchArbiter` authoritative verification), honoring seamless seam wrap.
     public func hitTest(
         normalizedX: Double,
         normalizedY: Double,
@@ -460,7 +554,8 @@ public struct WantedBoardEngine: Sendable {
     ) -> BoardHitResult {
         let targetEntity = entities[targetEntityIndex]
         let targetPose = pose(for: targetEntity, at: elapsedSeconds)
-        let targetDist = Self.aspectDistance(
+        let targetDist = Self.patternDistance(
+            pattern: levelSpec.pattern,
             x1: normalizedX, y1: normalizedY,
             x2: targetPose.x, y2: targetPose.y
         )
@@ -473,7 +568,8 @@ public struct WantedBoardEngine: Sendable {
             if targetEntityIndex + 1 < entities.count {
                 for idx in (targetEntityIndex + 1)..<entities.count {
                     let upperPose = pose(for: entities[idx], at: elapsedSeconds)
-                    let upperDist = Self.aspectDistance(
+                    let upperDist = Self.patternDistance(
+                        pattern: levelSpec.pattern,
                         x1: normalizedX, y1: normalizedY,
                         x2: upperPose.x, y2: upperPose.y
                     )
@@ -492,13 +588,30 @@ public struct WantedBoardEngine: Sendable {
         for idx in stride(from: entities.count - 1, through: 0, by: -1) {
             let entity = entities[idx]
             let p = pose(for: entity, at: elapsedSeconds)
-            let dist = Self.aspectDistance(x1: normalizedX, y1: normalizedY, x2: p.x, y2: p.y)
+            let dist = Self.patternDistance(pattern: levelSpec.pattern, x1: normalizedX, y1: normalizedY, x2: p.x, y2: p.y)
             if dist <= (p.diameter * 0.5) * 0.96 {
                 return entity.isTarget ? .hitTarget(entityIndex: idx) : .hitDecoy(entityIndex: idx)
             }
         }
 
         return .missedEmptySpace
+    }
+
+    /// Distance measured in board-width units respecting periodic boundaries on wrapping patterns.
+    public static func patternDistance(
+        pattern: WantedMotionPattern,
+        x1: Double, y1: Double,
+        x2: Double, y2: Double
+    ) -> Double {
+        var dx = x1 - x2
+        var dy = y1 - y2
+        if pattern == .scrollingLanes || pattern == .crossTraffic {
+            if dx > 0.5 { dx -= 1.0 } else if dx < -0.5 { dx += 1.0 }
+        }
+        if pattern == .crossTraffic {
+            if dy > 0.5 { dy -= 1.0 } else if dy < -0.5 { dy += 1.0 }
+        }
+        return hypot(dx, dy / boardAspectRatio)
     }
 
     /// Distance measured in board-width units (`dx` in width units, `dy` scaled by `1 / aspectRatio`).

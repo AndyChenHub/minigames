@@ -1,4 +1,8 @@
 name: Minigames
+configs:
+  Debug: debug
+  Release: release
+  Release-AppStore: release
 options:
   bundleIdPrefix: com.andychenhub
   deploymentTarget:
@@ -29,6 +33,8 @@ targets:
       - path: Sources
         excludes:
           - "**/.DS_Store"
+          - "App/Info.plist"
+          - "App/Info-AppStore.plist"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.andychenhub.minigames
@@ -39,6 +45,10 @@ targets:
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/Frameworks"
+      configs:
+        Release-AppStore:
+          INFOPLIST_FILE: Sources/App/Info-AppStore.plist
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) APP_STORE_BUILD"
     scheme:
       testTargets:
         - MinigamesTests

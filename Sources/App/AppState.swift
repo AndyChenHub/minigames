@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public enum LobbyEntryMode: Equatable, Sendable {
     case createRoom
@@ -6,7 +9,7 @@ public enum LobbyEntryMode: Equatable, Sendable {
 }
 
 /// Root application state connecting FaceStore, P2PMultiplayerSession, GitHubUpdater,
-/// and all registered minigame ViewModels (Wanted!, Timber!, Mathletics, and 12 Brain Training games).
+/// and all registered minigame ViewModels across 18 titles.
 @MainActor
 public final class AppState: ObservableObject {
     public let faceStore: FaceStore
@@ -15,12 +18,18 @@ public final class AppState: ObservableObject {
     public let wantedViewModel: WantedViewModel
     public let timberViewModel: TimberViewModel
     public let mathleticsViewModel: MathleticsViewModel
+    public let overloadViewModel: OverloadViewModel
+    public let starSnatchViewModel: StarSnatchViewModel
     public let brainSession: BrainSessionViewModel
 
     @Published public var isShowingLobby: Bool = false
     @Published public var lobbyEntryMode: LobbyEntryMode = .createRoom
     @Published public var activeGame: MinigameID? = nil
-    public private(set) var isTransitioningToMatch: Bool = false
+    @Published public private(set) var isTransitioningToMatch: Bool = false
+
+    private var pendingPresentationTask: Task<Void, Never>?
+    private var pendingReopenLobbyTask: Task<Void, Never>?
+    private var currentScenePhase: ScenePhase = .active
 
     public init() {
         let store = FaceStore()
@@ -29,6 +38,8 @@ public final class AppState: ObservableObject {
         let wantedVM = WantedViewModel(faceStore: store, p2pSession: session)
         let timberVM = TimberViewModel(p2pSession: session)
         let mathleticsVM = MathleticsViewModel(p2pSession: session)
+        let overloadVM = OverloadViewModel(p2pSession: session)
+        let starSnatchVM = StarSnatchViewModel(p2pSession: session)
         let brainVM = BrainSessionViewModel(p2pSession: session)
 
         self.faceStore = store
@@ -37,6 +48,8 @@ public final class AppState: ObservableObject {
         self.wantedViewModel = wantedVM
         self.timberViewModel = timberVM
         self.mathleticsViewModel = mathleticsVM
+        self.overloadViewModel = overloadVM
+        self.starSnatchViewModel = starSnatchVM
         self.brainSession = brainVM
 
         // Immediately reload in-memory portrait caches when an OTA asset sync or revert completes
@@ -45,7 +58,6 @@ public final class AppState: ObservableObject {
             store?.reloadBuiltinFaces()
         }
 
-        // Automatically transition joined peers straight into Wanted! when Host starts
         session.onMatchStarted = { [weak self] epoch, config, deck, standings in
             guard let self else { return }
             self.wantedViewModel.attachAsMultiplayerClient(
@@ -54,41 +66,105 @@ public final class AppState: ObservableObject {
                 deck: deck,
                 initialStandings: standings
             )
-            self.presentGameSafely(.wanted)
+            self.presentGameSafely(.wanted, requiresActiveMatch: true)
         }
 
-        // Automatically transition joined peers straight into Timber! when Host starts
         session.onTimberMatchStarted = { [weak self] payload in
             guard let self else { return }
             self.timberViewModel.attachAsMultiplayerClient(payload)
-            self.presentGameSafely(.timber)
+            self.presentGameSafely(.timber, requiresActiveMatch: true)
         }
 
-        // Automatically transition joined peers straight into Mathletics when Host starts
         session.onMathleticsMatchStarted = { [weak self] payload in
             guard let self else { return }
             self.mathleticsViewModel.attachAsMultiplayerClient(payload)
-            self.presentGameSafely(.mathletics)
+            self.presentGameSafely(.mathletics, requiresActiveMatch: true)
         }
 
-        // Automatically transition joined peers straight into Lumosity / DS Brain Age races when Host starts
+        session.onOverloadMatchStarted = { [weak self] payload in
+            guard let self else { return }
+            self.overloadViewModel.attachAsMultiplayerClient(payload)
+            self.presentGameSafely(.overload, requiresActiveMatch: true)
+        }
+
+        session.onStarSnatchMatchStarted = { [weak self] payload in
+            guard let self else { return }
+            self.starSnatchViewModel.attachAsMultiplayerClient(payload)
+            self.presentGameSafely(.starSnatch, requiresActiveMatch: true)
+        }
+
         session.onBrainMatchStarted = { [weak self] payload in
             guard let self, payload.gameId.isBrainTraining else { return }
             self.brainSession.attachAsMultiplayerClient(payload)
-            self.presentGameSafely(payload.gameId)
+            self.presentGameSafely(payload.gameId, requiresActiveMatch: true)
         }
 
         session.onReturnToLobby = { [weak self] _ in
             guard let self else { return }
-            self.brainSession.cancelActiveMatch()
+            self.pendingPresentationTask?.cancel()
+            self.pendingPresentationTask = nil
+            self.cancelAllActiveMatches()
             self.activeGame = nil
+            self.isTransitioningToMatch = false
+            self.updateIdleTimer()
             self.reopenLobbyIfStillConnected()
         }
     }
 
-    // MARK: - Clear 3-Way Entry Points: Create a Room, Join a Room, Play Solo
+    // MARK: - Scene Lifecycle
+
+    public func handleScenePhase(_ phase: ScenePhase) {
+        currentScenePhase = phase
+        p2pSession.handleScenePhase(phase)
+
+        if phase == .background {
+            ArcadeFeedback.shared.pauseForBackground()
+        }
+
+        if let game = activeGame {
+            switch game {
+            case .wanted:
+                wantedViewModel.handleScenePhase(phase)
+            case .timber:
+                timberViewModel.handleScenePhase(phase)
+            case .mathletics:
+                mathleticsViewModel.handleScenePhase(phase)
+            case .overload:
+                overloadViewModel.handleScenePhase(phase)
+            case .starSnatch:
+                starSnatchViewModel.handleScenePhase(phase)
+            case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow, .echoPulse,
+                 .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
+                brainSession.handleScenePhase(phase)
+            }
+        }
+
+        updateIdleTimer()
+    }
+
+    private func cancelAllActiveMatches() {
+        wantedViewModel.cancelActiveMatch()
+        timberViewModel.cancelActiveMatch()
+        mathleticsViewModel.cancelActiveMatch()
+        overloadViewModel.cancelActiveMatch()
+        starSnatchViewModel.cancelActiveMatch()
+        brainSession.cancelActiveMatch()
+    }
+
+    private func updateIdleTimer() {
+        #if canImport(UIKit)
+        let keepAwake = !ArcadeTheme.isUITestQuiesce
+            && currentScenePhase == .active
+            && (activeGame != nil || p2pSession.role == .host)
+        UIApplication.shared.isIdleTimerDisabled = keepAwake
+        #endif
+    }
+
+    // MARK: - Entry Points: Create a Room, Join a Room, Play Solo
 
     public func openCreateRoom(defaultGame: MinigameID? = nil) {
+        pendingReopenLobbyTask?.cancel()
+        pendingReopenLobbyTask = nil
         if let defaultGame {
             p2pSession.selectedGame = defaultGame
         }
@@ -97,23 +173,30 @@ public final class AppState: ObservableObject {
             p2pSession.hostRoom()
         }
         isShowingLobby = true
+        updateIdleTimer()
     }
 
     public func openJoinRoom() {
+        pendingReopenLobbyTask?.cancel()
+        pendingReopenLobbyTask = nil
         lobbyEntryMode = .joinRoom
         if p2pSession.role != .client || p2pSession.phase == .idle {
             p2pSession.startBrowsing()
         }
         isShowingLobby = true
+        updateIdleTimer()
     }
 
     public func openActiveRoom() {
+        pendingReopenLobbyTask?.cancel()
+        pendingReopenLobbyTask = nil
         if p2pSession.role == .host {
             lobbyEntryMode = .createRoom
         } else if p2pSession.role == .client {
             lobbyEntryMode = .joinRoom
         }
         isShowingLobby = true
+        updateIdleTimer()
     }
 
     public func openLobby(for game: MinigameID) {
@@ -138,6 +221,18 @@ public final class AppState: ObservableObject {
         presentGameSafely(.mathletics)
     }
 
+    public func launchSoloOverload() {
+        p2pSession.disconnect()
+        overloadViewModel.startSolo()
+        presentGameSafely(.overload)
+    }
+
+    public func launchSoloStarSnatch() {
+        p2pSession.disconnect()
+        starSnatchViewModel.startSolo()
+        presentGameSafely(.starSnatch)
+    }
+
     public func launchSoloBrainGame(_ gameId: MinigameID, config: BrainMatchConfig = .standard) {
         guard gameId.isBrainTraining else { return }
         p2pSession.disconnect()
@@ -150,18 +245,24 @@ public final class AppState: ObservableObject {
         switch p2pSession.selectedGame {
         case .wanted:
             wantedViewModel.startMultiplayerAsHost()
-            presentGameSafely(.wanted)
+            presentGameSafely(.wanted, requiresActiveMatch: true)
         case .timber:
             timberViewModel.startMultiplayerAsHost()
-            presentGameSafely(.timber)
+            presentGameSafely(.timber, requiresActiveMatch: true)
         case .mathletics:
             mathleticsViewModel.startMultiplayerAsHost()
-            presentGameSafely(.mathletics)
-        case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow,
+            presentGameSafely(.mathletics, requiresActiveMatch: true)
+        case .overload:
+            overloadViewModel.startMultiplayerAsHost()
+            presentGameSafely(.overload, requiresActiveMatch: true)
+        case .starSnatch:
+            starSnatchViewModel.startMultiplayerAsHost()
+            presentGameSafely(.starSnatch, requiresActiveMatch: true)
+        case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow, .echoPulse,
              .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
             let selected = p2pSession.selectedGame
             brainSession.startMultiplayerAsHost(gameId: selected)
-            presentGameSafely(selected)
+            presentGameSafely(selected, requiresActiveMatch: true)
         }
     }
 
@@ -169,12 +270,16 @@ public final class AppState: ObservableObject {
         if !isTransitioningToMatch && activeGame == nil && p2pSession.phase != .inMatch {
             p2pSession.disconnect()
         }
+        updateIdleTimer()
     }
 
     public func dismissGame() {
+        pendingPresentationTask?.cancel()
+        pendingPresentationTask = nil
         let shouldReturnToRoom = (p2pSession.role != .idle && p2pSession.phase == .inLobby)
         activeGame = nil
         isTransitioningToMatch = false
+        updateIdleTimer()
         if shouldReturnToRoom {
             reopenLobbyIfStillConnected()
         }
@@ -183,26 +288,46 @@ public final class AppState: ObservableObject {
     private func reopenLobbyIfStillConnected() {
         guard p2pSession.role != .idle && p2pSession.phase == .inLobby else { return }
         lobbyEntryMode = (p2pSession.role == .host) ? .createRoom : .joinRoom
-        Task { [weak self] in
+        pendingReopenLobbyTask?.cancel()
+        pendingReopenLobbyTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 360_000_000)
-            guard let self, self.activeGame == nil, self.p2pSession.phase == .inLobby else { return }
+            guard let self, !Task.isCancelled else { return }
+            self.pendingReopenLobbyTask = nil
+            guard self.activeGame == nil, self.p2pSession.phase == .inLobby else { return }
             self.isShowingLobby = true
+            self.updateIdleTimer()
         }
     }
 
-    private func presentGameSafely(_ game: MinigameID) {
-        if activeGame == game { return }
+    private func presentGameSafely(_ game: MinigameID, requiresActiveMatch: Bool = false) {
+        pendingPresentationTask?.cancel()
+        pendingPresentationTask = nil
+        pendingReopenLobbyTask?.cancel()
+        pendingReopenLobbyTask = nil
+
+        if activeGame == game {
+            isTransitioningToMatch = false
+            updateIdleTimer()
+            return
+        }
         if isShowingLobby {
             isTransitioningToMatch = true
             isShowingLobby = false
-            Task { [weak self] in
+            pendingPresentationTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 340_000_000)
-                guard let self else { return }
-                self.activeGame = game
+                guard let self, !Task.isCancelled else { return }
+                self.pendingPresentationTask = nil
                 self.isTransitioningToMatch = false
+                if requiresActiveMatch && self.p2pSession.phase != .inMatch {
+                    self.updateIdleTimer()
+                    return
+                }
+                self.activeGame = game
+                self.updateIdleTimer()
             }
         } else {
             activeGame = game
+            updateIdleTimer()
         }
     }
 }

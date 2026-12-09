@@ -1,15 +1,85 @@
 import SwiftUI
 import UIKit
 
-/// GitHub updater modeled after `doggydaycare`'s instant OTA modal:
-/// 1. Installed vs latest GitHub commit & SHA readout with live per-file progress bar.
-/// 2. One-tap **Instant in-app update** syncing verified sprites & `game-config.json` directly from
-///    `raw.githubusercontent.com/.../main/` with zero reinstall (plus optional auto-sync on launch & revert).
-/// 3. Full `.ipa` update controls (`itms-services://` OTA when signed, in-app `.ipa` download + Open In,
+#if APP_STORE_BUILD
+/// Clean read-only version and privacy sheet shown in App Store builds without external update links.
+public struct UpdateSheetView: View {
+    @ObservedObject var updater: GitHubUpdater
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @ScaledMetric(relativeTo: .title2) private var titleSize: CGFloat = 26
+    @ScaledMetric(relativeTo: .subheadline) private var bodySize: CGFloat = 13.5
+
+    public init(updater: GitHubUpdater) {
+        self.updater = updater
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ZStack {
+                ConsoleBackdropView()
+
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("MINIGAMES")
+                                .font(.system(size: min(titleSize, 34), weight: .black))
+                                .fontWidth(.condensed)
+                                .foregroundStyle(ArcadeTheme.stageWhite)
+                            Text("Version \(updater.installedVersion) (Build \(updater.installedBuild))")
+                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(ArcadeTheme.textSecondary)
+                        }
+
+                        Divider().overlay(Color.white.opacity(0.10))
+
+                        Text("\(MinigameCatalog.all.count) synced party, co-op, and brain-training games for 1 to 8 players over local Wi-Fi and peer-to-peer Bluetooth, with strictly joined human players and no bots.")
+                            .font(.system(size: min(bodySize, 17), weight: .regular))
+                            .foregroundStyle(ArcadeTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Text("Custom portraits, player names, and personal best scores stay on your device or pass directly between nearby room participants during active matches.")
+                            .font(.system(size: min(bodySize, 17), weight: .regular))
+                            .foregroundStyle(ArcadeTheme.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(18)
+                    .consolePanel(cornerRadius: 20, fill: ArcadeTheme.surfaceRaised)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: horizontalSizeClass == .regular ? 720 : .infinity)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .navigationTitle("About")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .fontWeight(.bold)
+                        .foregroundStyle(ArcadeTheme.gold)
+                        .accessibilityIdentifier("updater.doneButton")
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+#else
+/// GitHub release and live OTA asset sheet for sideload builds:
+/// 1. Installed vs latest GitHub commit & SHA readout with per-file progress bar.
+/// 2. One-tap instant asset sync fetching SHA-256-verified sprites & `game-config.json`.
+/// 3. Full `.ipa` update controls (`itms-services://` when signed, in-app `.ipa` download + Open In,
 ///    SideStore / AltStore / Feather shortcuts, and direct `.ipa` + `source.json` copy buttons).
 public struct UpdateSheetView: View {
     @ObservedObject var updater: GitHubUpdater
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @ScaledMetric(relativeTo: .headline) private var sectionTitleSize: CGFloat = 14.5
+    @ScaledMetric(relativeTo: .footnote) private var bodySize: CGFloat = 12.5
+    @ScaledMetric(relativeTo: .caption) private var captionSize: CGFloat = 11.5
 
     @State private var didCopyIPAURL = false
     @State private var didCopyRepoURL = false
@@ -36,6 +106,8 @@ public struct UpdateSheetView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 14)
+                    .frame(maxWidth: horizontalSizeClass == .regular ? 720 : .infinity)
+                    .frame(maxWidth: .infinity)
                 }
             }
             .navigationTitle("Update from GitHub")
@@ -69,8 +141,13 @@ public struct UpdateSheetView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .onChange(of: updater.otaStatusMessage ?? updater.statusMessage) { _, message in
+            if let message, !message.isEmpty, !ArcadeTheme.isUITestQuiesce {
+                AccessibilityNotification.Announcement(message).post()
+            }
+        }
         .task {
-            if !ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
+            if !ArcadeTheme.isUITestQuiesce
                 && !updater.isDownloading
                 && !updater.isApplyingOTA {
                 await updater.checkForUpdates(silent: true)
@@ -91,17 +168,19 @@ public struct UpdateSheetView: View {
         return VStack(spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(accent)
+                    .accessibilityHidden(true)
                 Text("github.com/\(updater.repoSlug)")
-                    .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                    .font(.system(size: min(bodySize, 15), weight: .semibold, design: .monospaced))
                     .foregroundStyle(ArcadeTheme.textSecondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .truncationMode(.middle)
+                    .minimumScaleFactor(0.82)
                 Spacer(minLength: 4)
                 if hasLiveOTA {
-                    Text("OTA ACTIVE")
-                        .font(.system(size: 11, weight: .black, design: .rounded))
+                    Text("OTA active")
+                        .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(ArcadeTheme.stageInk)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -109,7 +188,7 @@ public struct UpdateSheetView: View {
                 }
             }
 
-            // Compact build & commit readout box (mirrors doggydaycare `.gh-box`)
+            // Build & commit readout box
             VStack(spacing: 7) {
                 infoRow(
                     label: "Installed Build",
@@ -129,20 +208,20 @@ public struct UpdateSheetView: View {
                     if let commit = updater.latestCommit {
                         (Text("Latest Commit: ").bold().foregroundStyle(ArcadeTheme.textPrimary)
                          + Text(commit.message).foregroundStyle(ArcadeTheme.textSecondary))
-                            .font(.system(size: 12, design: .rounded))
+                            .font(.system(size: min(bodySize, 15)))
                             .lineLimit(2)
                         if let dateStr = commit.dateString {
                             Text(dateStr)
-                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                                .font(.system(size: max(11, min(captionSize, 14)), weight: .medium))
                                 .foregroundStyle(ArcadeTheme.textTertiary)
                         }
                     } else if updater.isChecking {
                         Text("Connecting to GitHub…")
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .font(.system(size: min(bodySize, 15), weight: .medium))
                             .foregroundStyle(ArcadeTheme.textTertiary)
                     } else {
                         Text("Ready to sync latest sprites & tuning from \(updater.repoSlug).")
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .font(.system(size: min(bodySize, 15), weight: .regular))
                             .foregroundStyle(ArcadeTheme.textSecondary)
                     }
                 }
@@ -155,11 +234,12 @@ public struct UpdateSheetView: View {
                             .tint(updater.otaProgress >= 1.0 ? ArcadeTheme.mint : ArcadeTheme.gold)
                         HStack {
                             Text(updater.otaProgress >= 1.0 ? "Reloaded" : "Syncing live assets")
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(ArcadeTheme.textTertiary)
                             Spacer()
                             Text("\(Int((updater.otaProgress * 100.0).rounded()))%")
-                                .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(updater.otaProgress >= 1.0 ? ArcadeTheme.mint : ArcadeTheme.gold)
                         }
                     }
@@ -184,8 +264,9 @@ public struct UpdateSheetView: View {
                         .font(.system(size: 12.5, weight: .bold))
                         .foregroundStyle(tint)
                         .padding(.top, 1)
+                        .accessibilityHidden(true)
                     Text(msg)
-                        .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                        .font(.system(size: min(bodySize, 15.5), weight: .medium))
                         .foregroundStyle(isErr ? ArcadeTheme.textPrimary : ArcadeTheme.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
@@ -208,8 +289,9 @@ public struct UpdateSheetView: View {
                     Image(systemName: "megaphone.fill")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(ArcadeTheme.gold)
+                        .accessibilityHidden(true)
                     Text(banner)
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .font(.system(size: min(bodySize, 15), weight: .semibold))
                         .foregroundStyle(ArcadeTheme.textPrimary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -230,7 +312,7 @@ public struct UpdateSheetView: View {
                             .tint(ArcadeTheme.stageInk)
                     } else {
                         Image(systemName: "bolt.fill")
-                            .font(.system(size: 15, weight: .black))
+                            .font(.system(size: 14, weight: .bold))
                     }
                     Text(updater.isApplyingOTA
                          ? "Syncing from GitHub…"
@@ -240,7 +322,7 @@ public struct UpdateSheetView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                 }
-                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(ArcadeTheme.stageInk)
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 48)
@@ -251,14 +333,14 @@ public struct UpdateSheetView: View {
             .accessibilityIdentifier("updater.actionButton")
 
             Text("Syncs portraits & game tuning live from GitHub with no reinstall. Native Swift code updates require the .ipa below.")
-                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .font(.system(size: max(11, min(captionSize, 14)), weight: .regular))
                 .foregroundStyle(ArcadeTheme.textTertiary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
             Toggle(isOn: $updater.autoSyncAssetsOnLaunch) {
                 Text("Auto-sync assets on launch")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .font(.system(size: min(bodySize, 16), weight: .semibold))
                     .foregroundStyle(ArcadeTheme.textPrimary)
             }
             .tint(ArcadeTheme.mint)
@@ -274,9 +356,11 @@ public struct UpdateSheetView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.uturn.backward.circle")
-                            .font(.system(size: 13.5, weight: .bold))
+                            .font(.system(size: 13.5, weight: .semibold))
                         Text("Revert to Original Bundled IPA Files")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .font(.system(size: min(bodySize, 15.5), weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
                     }
                     .foregroundStyle(ArcadeTheme.textSecondary)
                     .frame(maxWidth: .infinity)
@@ -296,7 +380,7 @@ public struct UpdateSheetView: View {
         .consolePanel(cornerRadius: 20, fill: ArcadeTheme.surfaceRaised, borderColor: accent.opacity(0.30))
     }
 
-    // MARK: - 2. Or Sideload / Download Latest .ipa Card
+    // MARK: - 2. Sideload / Download Latest .ipa Card
 
     private var ipaSideloadCard: some View {
         let isDownloadedReady = updater.downloadedIPAURL != nil
@@ -306,15 +390,17 @@ public struct UpdateSheetView: View {
         return VStack(spacing: 11) {
             HStack(spacing: 6) {
                 Image(systemName: "shippingbox.fill")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(updater.isUpdateAvailable ? ArcadeTheme.gold : ArcadeTheme.textSecondary)
+                    .accessibilityHidden(true)
                 Text("Full App Update (.ipa)")
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .font(.system(size: min(sectionTitleSize, 18), weight: .bold))
                     .foregroundStyle(ArcadeTheme.textPrimary)
                 Spacer()
                 if let latestVer, updater.isUpdateAvailable {
-                    Text("v\(latestVer) NEW")
-                        .font(.system(size: 11, weight: .black, design: .rounded))
+                    Text("v\(latestVer) new")
+                        .font(.system(size: 11, weight: .bold))
+                        .monospacedDigit()
                         .foregroundStyle(ArcadeTheme.stageInk)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -329,11 +415,13 @@ public struct UpdateSheetView: View {
                             .tint(ArcadeTheme.gold)
                         HStack {
                             Text("\(Int((updater.downloadProgress * 100.0).rounded()))%")
-                                .font(.system(size: 11.5, weight: .heavy, design: .monospaced))
+                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(ArcadeTheme.gold)
                             Spacer()
                             Text(updater.formattedDownloadBytes)
                                 .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(ArcadeTheme.textSecondary)
                         }
                     } else {
@@ -349,7 +437,7 @@ public struct UpdateSheetView: View {
                     updater.cancelDownload()
                 } label: {
                     Text("Cancel .ipa download")
-                        .font(.system(size: 14, weight: .heavy, design: .rounded))
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(ArcadeTheme.textPrimary)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: 44)
@@ -368,12 +456,12 @@ public struct UpdateSheetView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: isDownloadedReady ? "square.and.arrow.up.circle.fill" : "arrow.down.doc.fill")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(size: 15, weight: .semibold))
                         Text(ipaPrimaryButtonTitle(isDownloadedReady: isDownloadedReady, latestVer: latestVer))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                            .minimumScaleFactor(0.82)
                     }
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(ArcadeTheme.textPrimary)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 46)
@@ -393,7 +481,7 @@ public struct UpdateSheetView: View {
                 .accessibilityIdentifier("updater.ipaActionButton")
 
                 Text(updater.activeInstallMethodLabel)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(ArcadeTheme.textTertiary)
             }
 
@@ -454,10 +542,11 @@ public struct UpdateSheetView: View {
     private func releaseNotesCard(_ latest: GitHubUpdateInfo) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Release notes for v\(latest.version)")
-                .font(.system(size: 13.5, weight: .heavy, design: .rounded))
+                .font(.system(size: min(sectionTitleSize, 17.5), weight: .bold))
+                .monospacedDigit()
                 .foregroundStyle(ArcadeTheme.gold)
             Text(latest.releaseNotes)
-                .font(.system(size: 13, weight: .regular, design: .rounded))
+                .font(.system(size: min(bodySize, 16), weight: .regular))
                 .lineSpacing(3)
                 .foregroundStyle(ArcadeTheme.textPrimary.opacity(0.90))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -471,15 +560,17 @@ public struct UpdateSheetView: View {
     private func infoRow(label: String, value: String, valueColor: Color) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(label)
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .font(.system(size: max(11, min(captionSize, 14.5)), weight: .semibold))
                 .foregroundStyle(ArcadeTheme.textSecondary)
                 .fixedSize(horizontal: true, vertical: false)
             Spacer(minLength: 4)
             Text(value)
-                .font(.system(size: 12, weight: .heavy, design: .monospaced))
+                .font(.system(size: max(11, min(captionSize, 14.5)), weight: .bold, design: .monospaced))
+                .monospacedDigit()
                 .foregroundStyle(valueColor)
                 .lineLimit(1)
-                .minimumScaleFactor(0.70)
+                .truncationMode(.middle)
+                .minimumScaleFactor(0.82)
         }
     }
 
@@ -490,11 +581,11 @@ public struct UpdateSheetView: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "arrow.up.forward.app")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: 11, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.82)
             }
             .foregroundStyle(ArcadeTheme.textPrimary)
             .frame(maxWidth: .infinity)
@@ -523,11 +614,11 @@ public struct UpdateSheetView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: isCopied ? "checkmark.circle.fill" : "doc.on.doc")
-                    .font(.system(size: 12.5, weight: .bold))
+                    .font(.system(size: 12.5, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                    .font(.system(size: min(bodySize, 15), weight: .semibold))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.82)
                 Spacer(minLength: 4)
                 Text(tag)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -559,3 +650,4 @@ public struct UpdateSheetView: View {
         return "Download Latest Minigames.ipa"
     }
 }
+#endif

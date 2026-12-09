@@ -25,6 +25,8 @@ public enum MinigameID: String, Codable, Hashable, CaseIterable, Sendable, Ident
     case wanted = "wanted"
     case timber = "timber"
     case mathletics = "mathletics"
+    case overload = "overload"
+    case starSnatch = "starSnatch"
 
     // Lumosity-inspired cognitive games
     case speedMatch = "speedMatch"
@@ -33,6 +35,7 @@ public enum MinigameID: String, Codable, Hashable, CaseIterable, Sendable, Ident
     case colorMatch = "colorMatch"
     case chalkboardChallenge = "chalkboardChallenge"
     case ebbAndFlow = "ebbAndFlow"
+    case echoPulse = "echoPulse"
 
     // Nintendo DS Brain Age classics
     case lowToHigh = "lowToHigh"
@@ -46,24 +49,24 @@ public enum MinigameID: String, Codable, Hashable, CaseIterable, Sendable, Ident
 
     public var isBrainTraining: Bool {
         switch self {
-        case .wanted, .timber, .mathletics:
+        case .wanted, .timber, .mathletics, .overload, .starSnatch:
             return false
-        case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow,
+        case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow, .echoPulse,
              .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
             return true
         }
     }
 
     /// Authentic session rule based on each game's genre and original release:
-    /// untimed memory/tracking games (`memoryMatrix`, `lowToHigh`, `headCount`) use 3 lives with no timer;
-    /// speed, reflex, attention, switching, and calculation games keep a countdown timer.
+    /// untimed memory/tracking/sequence games (`memoryMatrix`, `lowToHigh`, `headCount`, `echoPulse`)
+    /// use 3 lives with no timer; speed, reflex, attention, switching, and calculation games keep a countdown timer.
     public var brainSessionRule: BrainSessionRule {
         switch self {
-        case .memoryMatrix, .lowToHigh, .headCount:
+        case .memoryMatrix, .lowToHigh, .headCount, .echoPulse:
             return .lives(count: 3)
         case .speedMatch, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow,
              .triangleMath, .connectMaze, .numberCruncher, .timeLapse,
-             .wanted, .timber, .mathletics:
+             .wanted, .timber, .mathletics, .overload, .starSnatch:
             return .timed
         }
     }
@@ -93,6 +96,7 @@ public struct MinigameDefinition: Identifiable, Hashable, Sendable {
     public let primaryHex: UInt32
     public let secondaryHex: UInt32
     public let supportsCustomFaces: Bool
+    public let isCooperative: Bool
 
     public init(
         id: MinigameID,
@@ -107,7 +111,8 @@ public struct MinigameDefinition: Identifiable, Hashable, Sendable {
         maxPlayers: Int,
         primaryHex: UInt32,
         secondaryHex: UInt32,
-        supportsCustomFaces: Bool
+        supportsCustomFaces: Bool,
+        isCooperative: Bool = false
     ) {
         self.id = id
         self.category = category
@@ -122,6 +127,7 @@ public struct MinigameDefinition: Identifiable, Hashable, Sendable {
         self.primaryHex = primaryHex
         self.secondaryHex = secondaryHex
         self.supportsCustomFaces = supportsCustomFaces
+        self.isCooperative = isCooperative
     }
 }
 
@@ -176,6 +182,39 @@ public enum MinigameCatalog {
         supportsCustomFaces: false
     )
 
+    public static let overload = MinigameDefinition(
+        id: .overload,
+        category: .arcade,
+        skillTag: "Co-op",
+        title: "OVERLOAD!",
+        shortTitle: "Overload!",
+        subtitle: "Shout Fast, Save the Core",
+        summary: "Every phone controls a unique slice of the plasma reactor. Call out directives to teammates before fuses expire — 3 shared shields!",
+        systemImage: "bolt.shield.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0xF43F5E,
+        secondaryHex: 0x881337,
+        supportsCustomFaces: false,
+        isCooperative: true
+    )
+
+    public static let starSnatch = MinigameDefinition(
+        id: .starSnatch,
+        category: .arcade,
+        skillTag: "Reflex",
+        title: "STAR SNATCH!",
+        shortTitle: "Star Snatch",
+        subtitle: "Wait for the Gold Bell",
+        summary: "Hold steady past fake-out decoys and snatch the Golden Crown Bell the instant the cloche shatters. Flinch early and you foul!",
+        systemImage: "star.circle.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0xA78BFA,
+        secondaryHex: 0x4C1D95,
+        supportsCustomFaces: false
+    )
+
     // MARK: - Lumosity-Inspired Brain Gym
 
     public static let speedMatch = MinigameDefinition(
@@ -184,8 +223,8 @@ public enum MinigameCatalog {
         skillTag: "SPEED",
         title: "SPEED MATCH",
         shortTitle: "Speed Match",
-        subtitle: "1-Back Card Symbol Sprint",
-        summary: "Cards flash one by one. Tap YES if the current symbol matches the card shown right before it, or NO if it differs!",
+        subtitle: "Ascending N-Back Card Sprint",
+        summary: "Cards flash one by one. Compare the current symbol to the target card N steps back, climbing from 1-Back upward every 10 matches!",
         systemImage: "rectangle.on.rectangle.angled",
         minPlayers: 1,
         maxPlayers: 8,
@@ -271,6 +310,22 @@ public enum MinigameCatalog {
         maxPlayers: 8,
         primaryHex: 0x34D399,
         secondaryHex: 0x0E7490,
+        supportsCustomFaces: false
+    )
+
+    public static let echoPulse = MinigameDefinition(
+        id: .echoPulse,
+        category: .lumosity,
+        skillTag: "SEQUENCE",
+        title: "ECHO PULSE",
+        shortTitle: "Echo Pulse",
+        subtitle: "Watch the Melody, Echo It Back",
+        summary: "Watch and hear glowing resonator arcs pulse a rising melody chain, then echo every note back in exact order. No timer, 3 lives!",
+        systemImage: "waveform.circle.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0xFACC15,
+        secondaryHex: 0x854D0E,
         supportsCustomFaces: false
     )
 
@@ -375,7 +430,9 @@ public enum MinigameCatalog {
     public static let arcadeGames: [MinigameDefinition] = [
         wanted,
         timber,
-        mathletics
+        mathletics,
+        overload,
+        starSnatch
     ]
 
     public static let lumosityGames: [MinigameDefinition] = [
@@ -384,7 +441,8 @@ public enum MinigameCatalog {
         lostInMigration,
         colorMatch,
         chalkboardChallenge,
-        ebbAndFlow
+        ebbAndFlow,
+        echoPulse
     ]
 
     public static let brainAgeGames: [MinigameDefinition] = [
@@ -403,12 +461,15 @@ public enum MinigameCatalog {
         case .wanted: return wanted
         case .timber: return timber
         case .mathletics: return mathletics
+        case .overload: return overload
+        case .starSnatch: return starSnatch
         case .speedMatch: return speedMatch
         case .memoryMatrix: return memoryMatrix
         case .lostInMigration: return lostInMigration
         case .colorMatch: return colorMatch
         case .chalkboardChallenge: return chalkboardChallenge
         case .ebbAndFlow: return ebbAndFlow
+        case .echoPulse: return echoPulse
         case .lowToHigh: return lowToHigh
         case .headCount: return headCount
         case .triangleMath: return triangleMath

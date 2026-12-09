@@ -6,6 +6,8 @@ public struct WantedResultsView: View {
     let onPlayAgain: () -> Void
     let onExit: () -> Void
 
+    @State private var hasTriggeredReplay = false
+
     public init(
         viewModel: WantedViewModel,
         onPlayAgain: @escaping () -> Void,
@@ -19,6 +21,32 @@ public struct WantedResultsView: View {
     private func safeName(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "Player" : trimmed
+    }
+
+    private func character(for playerId: String) -> PlayableCharacter {
+        if let match = viewModel.p2pSession.players.first(where: { $0.id == playerId }) {
+            return match.character
+        }
+        if playerId == viewModel.localPlayerId {
+            return viewModel.p2pSession.localCharacter
+        }
+        let sum = playerId.utf8.reduce(0) { ($0 &+ Int($1)) }
+        let all = PlayableCharacter.allCases
+        return all[sum % max(1, all.count)]
+    }
+
+    private var podiumEntries: [StagePodiumEntry] {
+        Array(viewModel.standings.prefix(3).enumerated()).map { index, stat in
+            StagePodiumEntry(
+                id: stat.playerId,
+                displayName: safeName(stat.displayName),
+                character: character(for: stat.playerId),
+                primaryValue: "\(stat.score)",
+                secondaryValue: stat.fastestFindMs.map { String(format: "%.2fs", Double($0) / 1000.0) },
+                rank: index + 1,
+                isLocal: stat.playerId == viewModel.localPlayerId
+            )
+        }
     }
 
     public var body: some View {
@@ -46,10 +74,15 @@ public struct WantedResultsView: View {
                     }
 
                     Text(viewModel.mode == .soloArcade ? "Arcade run complete" : "Final match standings")
-                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(ArcadeTheme.textSecondary)
                 }
                 .padding(.top, 20)
+
+                if viewModel.standings.count >= 2 {
+                    StagePodiumHeader(entries: podiumEntries, accentColor: ArcadeTheme.gold)
+                        .padding(.horizontal, 18)
+                }
 
                 // Standings / Stats Cards
                 VStack(spacing: 10) {
@@ -60,16 +93,14 @@ public struct WantedResultsView: View {
 
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
-                                    Text(stat.badgeEmoji)
-                                        .accessibilityHidden(true)
                                     Text(safeName(stat.displayName))
-                                        .font(.system(size: 16.5, weight: .bold, design: .rounded))
+                                        .font(.system(size: 16.5, weight: .bold))
                                         .foregroundStyle(ArcadeTheme.textPrimary)
                                         .lineLimit(1)
                                         .truncationMode(.tail)
                                     if stat.playerId == viewModel.localPlayerId {
                                         Text("You")
-                                            .font(.system(size: 11, weight: .heavy, design: .rounded))
+                                            .font(.system(size: 11, weight: .heavy))
                                             .foregroundStyle(ArcadeTheme.inkOnGold)
                                             .fixedSize(horizontal: true, vertical: false)
                                             .padding(.horizontal, 7)
@@ -86,10 +117,10 @@ public struct WantedResultsView: View {
                                         Label("\(stat.bestStreak)x", systemImage: "flame.fill")
                                     }
                                 }
-                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                .font(.system(size: 11.5, weight: .semibold))
                                 .monospacedDigit()
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.80)
+                                .minimumScaleFactor(0.82)
                                 .foregroundStyle(ArcadeTheme.textSecondary)
                             }
 
@@ -99,7 +130,7 @@ public struct WantedResultsView: View {
                                 .font(.system(size: 21, weight: .black, design: .monospaced))
                                 .monospacedDigit()
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.72)
+                                .minimumScaleFactor(0.75)
                                 .foregroundStyle(ArcadeTheme.gold)
                         }
                         .padding(14)
@@ -128,6 +159,8 @@ public struct WantedResultsView: View {
                 VStack(spacing: 10) {
                     if viewModel.mode == .soloArcade || viewModel.isHost {
                         Button {
+                            guard !hasTriggeredReplay, case .finished = viewModel.phase else { return }
+                            hasTriggeredReplay = true
                             ArcadeFeedback.shared.playButtonTap()
                             onPlayAgain()
                         } label: {
@@ -135,15 +168,16 @@ public struct WantedResultsView: View {
                                 viewModel.mode == .soloArcade ? "Play again" : "Rematch everyone",
                                 systemImage: "arrow.counterclockwise"
                             )
-                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(ArcadeTheme.stageInk)
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: 52)
                         }
+                        .disabled(hasTriggeredReplay)
                         .buttonStyle(StageActionButtonStyle(variant: .primaryWhite, cornerRadius: 14))
                     } else {
                         Text("Waiting for host to start a rematch…")
-                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(ArcadeTheme.textSecondary)
                             .padding(.vertical, 8)
                     }
@@ -153,7 +187,7 @@ public struct WantedResultsView: View {
                         onExit()
                     } label: {
                         Text(viewModel.mode == .soloArcade ? "Back to Home" : "Back to Room")
-                            .font(.system(size: 15.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: 15.5, weight: .semibold))
                             .foregroundStyle(ArcadeTheme.stageWhite)
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: 50)
@@ -162,6 +196,14 @@ public struct WantedResultsView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.bottom, 32)
+            }
+        }
+        .onAppear {
+            hasTriggeredReplay = false
+        }
+        .onChange(of: viewModel.phase) { _, newPhase in
+            if case .finished = newPhase {
+                hasTriggeredReplay = false
             }
         }
     }
@@ -199,7 +241,7 @@ public struct WantedResultsView: View {
     private func recordTile(title: String, value: String) -> some View {
         VStack(spacing: 4) {
             Text(title)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(ArcadeTheme.textSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
@@ -207,7 +249,7 @@ public struct WantedResultsView: View {
                 .font(.system(size: 18, weight: .black, design: .monospaced))
                 .monospacedDigit()
                 .lineLimit(1)
-                .minimumScaleFactor(0.72)
+                .minimumScaleFactor(0.75)
                 .foregroundStyle(ArcadeTheme.textPrimary)
         }
         .frame(maxWidth: .infinity)

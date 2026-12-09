@@ -3,6 +3,7 @@ import SwiftUI
 @main
 public struct MinigamesApp: App {
     @StateObject private var appState = AppState()
+    @Environment(\.scenePhase) private var scenePhase
 
     public init() {}
 
@@ -14,12 +15,16 @@ public struct MinigamesApp: App {
                 updater: appState.updater,
                 p2p: appState.p2pSession
             )
+            .onChange(of: scenePhase) { _, newPhase in
+                appState.handleScenePhase(newPhase)
+            }
+            #if !APP_STORE_BUILD
             .task {
-                if !ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE") {
-                    // Quietly check GitHub for newer releases on launch
+                if !ArcadeTheme.isUITestQuiesce {
                     await appState.updater.checkForUpdates(silent: true)
                 }
             }
+            #endif
         }
     }
 }

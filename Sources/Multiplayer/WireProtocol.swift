@@ -1,6 +1,11 @@
 import Foundation
 
-/// Monotonic device uptime clock (never jumps backwards on system clock adjustments).
+/// Wire compatibility identifier advertised via Bonjour TXT info and validated in invite context.
+public enum WireProtocolVersion {
+    public static let current = "2"
+}
+
+/// Monotonic device uptime clock (never jumps backwards on wall-clock adjustments).
 public enum MonotonicClock {
     /// Current monotonic uptime in milliseconds.
     public static func nowMs() -> Int64 {
@@ -22,7 +27,7 @@ public struct RoundDescriptor: Codable, Hashable, Sendable {
     public let deckFaceIds: [String]
     public let targetFaceId: String
     /// Scheduled round start timestamp in the host's monotonic clock (milliseconds).
-    /// Setting this slightly in the future (~650ms) ensures all devices start on the exact same millisecond.
+    /// Setting this slightly in the future ensures synchronized peers enter play together.
     public let hostStartUptimeMs: Int64
     public let leadInMs: Int
     public let timeLimitSeconds: Double
@@ -111,6 +116,8 @@ public struct RoundResolutionPayload: Codable, Hashable, Sendable {
     }
 }
 
+// MARK: - Timber! Tree Chop Race Payloads
+
 public struct TimberMatchConfig: Codable, Hashable, Sendable {
     public var targetChops: Int
     public var durationSeconds: Double
@@ -120,9 +127,21 @@ public struct TimberMatchConfig: Codable, Hashable, Sendable {
         durationSeconds: 30.0
     )
 
+    private enum CodingKeys: String, CodingKey {
+        case targetChops
+        case durationSeconds
+    }
+
     public init(targetChops: Int = 60, durationSeconds: Double = 30.0) {
         self.targetChops = max(20, min(200, targetChops))
         self.durationSeconds = max(15.0, min(90.0, durationSeconds))
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let chops = try container.decodeIfPresent(Int.self, forKey: .targetChops) ?? 60
+        let duration = try container.decodeIfPresent(Double.self, forKey: .durationSeconds) ?? 30.0
+        self.init(targetChops: chops, durationSeconds: duration)
     }
 }
 
@@ -195,6 +214,8 @@ public struct TimberProgressPayload: Codable, Hashable, Sendable {
     public let bestStreak: Int
     public let penalties: Int
     public let finishedElapsedMs: Int?
+    /// Optional monotonic per-player sequence number (backwards-compatible across wire revisions).
+    public let seq: UInt32?
 
     public init(
         epoch: UInt64,
@@ -204,7 +225,8 @@ public struct TimberProgressPayload: Codable, Hashable, Sendable {
         currentStreak: Int,
         bestStreak: Int,
         penalties: Int,
-        finishedElapsedMs: Int?
+        finishedElapsedMs: Int?,
+        seq: UInt32? = nil
     ) {
         self.epoch = epoch
         self.playerId = playerId
@@ -214,6 +236,7 @@ public struct TimberProgressPayload: Codable, Hashable, Sendable {
         self.bestStreak = bestStreak
         self.penalties = penalties
         self.finishedElapsedMs = finishedElapsedMs
+        self.seq = seq
     }
 }
 
@@ -226,9 +249,21 @@ public struct MathleticsConfig: Codable, Hashable, Sendable {
 
     public static let standard = MathleticsConfig(level: 2, durationSeconds: 60.0)
 
+    private enum CodingKeys: String, CodingKey {
+        case level
+        case durationSeconds
+    }
+
     public init(level: Int = 2, durationSeconds: Double = 60.0) {
         self.level = max(1, min(3, level))
         self.durationSeconds = max(15.0, min(120.0, durationSeconds))
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedLevel = try container.decodeIfPresent(Int.self, forKey: .level) ?? 2
+        let duration = try container.decodeIfPresent(Double.self, forKey: .durationSeconds) ?? 60.0
+        self.init(level: decodedLevel, durationSeconds: duration)
     }
 }
 
@@ -337,10 +372,24 @@ public struct BrainMatchConfig: Codable, Hashable, Sendable {
 
     public static let standard = BrainMatchConfig(difficulty: 1, durationSeconds: 60.0, useLivesMode: nil)
 
+    private enum CodingKeys: String, CodingKey {
+        case difficulty
+        case durationSeconds
+        case useLivesMode
+    }
+
     public init(difficulty: Int = 1, durationSeconds: Double = 60.0, useLivesMode: Bool? = nil) {
         self.difficulty = max(1, min(2, difficulty))
         self.durationSeconds = max(30.0, min(120.0, durationSeconds))
         self.useLivesMode = useLivesMode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let diff = try container.decodeIfPresent(Int.self, forKey: .difficulty) ?? 1
+        let duration = try container.decodeIfPresent(Double.self, forKey: .durationSeconds) ?? 60.0
+        let livesMode = try container.decodeIfPresent(Bool.self, forKey: .useLivesMode)
+        self.init(difficulty: diff, durationSeconds: duration, useLivesMode: livesMode)
     }
 
     public func resolvedUsesLives(for gameId: MinigameID) -> Bool {
@@ -458,6 +507,490 @@ public struct BrainProgressPayload: Codable, Hashable, Sendable {
     }
 }
 
+// MARK: - Overload! Real-Time Co-op Reactor Payloads
+
+public struct OverloadConfig: Codable, Hashable, Sendable {
+    /// 1 = Normal, 2 = Hard
+    public var difficulty: Int
+    /// `0` = Endless shift; positive (default `5`) = target sectors to stabilize the reactor.
+    public var targetSectors: Int
+
+    public static let standard = OverloadConfig()
+
+    private enum CodingKeys: String, CodingKey {
+        case difficulty
+        case targetSectors
+    }
+
+    public init(difficulty: Int = 1, targetSectors: Int = 5) {
+        self.difficulty = max(1, min(2, difficulty))
+        self.targetSectors = targetSectors <= 0 ? 0 : max(1, min(20, targetSectors))
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let diff = try container.decodeIfPresent(Int.self, forKey: .difficulty) ?? 1
+        let sectors = try container.decodeIfPresent(Int.self, forKey: .targetSectors) ?? 5
+        self.init(difficulty: diff, targetSectors: sectors)
+    }
+}
+
+public struct OverloadPanelAssignment: Codable, Hashable, Sendable {
+    public let playerId: String
+    public let controlIds: [UInt8]
+
+    public init(playerId: String, controlIds: [UInt8]) {
+        self.playerId = playerId
+        self.controlIds = controlIds
+    }
+}
+
+public struct OverloadDirective: Codable, Hashable, Sendable, Identifiable {
+    public let id: UInt64
+    public let viewerPlayerId: String
+    public let ownerPlayerId: String
+    public let controlId: UInt8
+    public let targetValue: UInt8
+    public let issuedHostMs: Int64
+    public let deadlineHostMs: Int64
+
+    public init(
+        id: UInt64,
+        viewerPlayerId: String,
+        ownerPlayerId: String,
+        controlId: UInt8,
+        targetValue: UInt8,
+        issuedHostMs: Int64,
+        deadlineHostMs: Int64
+    ) {
+        self.id = id
+        self.viewerPlayerId = viewerPlayerId
+        self.ownerPlayerId = ownerPlayerId
+        self.controlId = controlId
+        self.targetValue = targetValue
+        self.issuedHostMs = issuedHostMs
+        self.deadlineHostMs = deadlineHostMs
+    }
+}
+
+public enum OverloadEventKind: String, Codable, Hashable, Sendable {
+    case fixed
+    case wrongTap
+    case expired
+    case sectorCleared
+    case reassigned
+}
+
+public struct OverloadEvent: Codable, Hashable, Sendable {
+    public let id: UInt64
+    public let kind: OverloadEventKind
+    public let actorPlayerId: String?
+    public let controlId: UInt8?
+    public let pointsDelta: Int
+    public let message: String
+
+    public init(
+        id: UInt64,
+        kind: OverloadEventKind,
+        actorPlayerId: String? = nil,
+        controlId: UInt8? = nil,
+        pointsDelta: Int = 0,
+        message: String
+    ) {
+        self.id = id
+        self.kind = kind
+        self.actorPlayerId = actorPlayerId
+        self.controlId = controlId
+        self.pointsDelta = pointsDelta
+        self.message = message
+    }
+}
+
+public struct OverloadStateSnapshot: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let version: UInt64
+    public let sector: Int
+    public let sectorProgress: Int
+    public let sectorGoal: Int
+    public let shields: Int
+    public let maxShields: Int
+    public let teamScore: Int
+    public let teamCombo: Int
+    public let bestCombo: Int
+    public let totalFixes: Int
+    public let heat: Double
+    public let assignments: [OverloadPanelAssignment]
+    public let controlValues: [UInt8: UInt8]
+    public let directives: [OverloadDirective]
+    public let lastEvent: OverloadEvent?
+
+    public init(
+        epoch: UInt64,
+        version: UInt64,
+        sector: Int,
+        sectorProgress: Int,
+        sectorGoal: Int,
+        shields: Int,
+        maxShields: Int,
+        teamScore: Int,
+        teamCombo: Int,
+        bestCombo: Int,
+        totalFixes: Int,
+        heat: Double,
+        assignments: [OverloadPanelAssignment],
+        controlValues: [UInt8: UInt8],
+        directives: [OverloadDirective],
+        lastEvent: OverloadEvent? = nil
+    ) {
+        self.epoch = epoch
+        self.version = version
+        self.sector = sector
+        self.sectorProgress = sectorProgress
+        self.sectorGoal = sectorGoal
+        self.shields = shields
+        self.maxShields = maxShields
+        self.teamScore = teamScore
+        self.teamCombo = teamCombo
+        self.bestCombo = bestCombo
+        self.totalFixes = totalFixes
+        self.heat = heat
+        self.assignments = assignments
+        self.controlValues = controlValues
+        self.directives = directives
+        self.lastEvent = lastEvent
+    }
+}
+
+public struct OverloadMatchStartPayload: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let config: OverloadConfig
+    public let seed: UInt64
+    public let hostStartUptimeMs: Int64
+    public let leadInMs: Int
+    public let initialSnapshot: OverloadStateSnapshot
+
+    public init(
+        epoch: UInt64,
+        config: OverloadConfig,
+        seed: UInt64,
+        hostStartUptimeMs: Int64,
+        leadInMs: Int = 3_000,
+        initialSnapshot: OverloadStateSnapshot
+    ) {
+        self.epoch = epoch
+        self.config = config
+        self.seed = seed
+        self.hostStartUptimeMs = hostStartUptimeMs
+        self.leadInMs = leadInMs
+        self.initialSnapshot = initialSnapshot
+    }
+}
+
+public struct OverloadActionPayload: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let seq: UInt32
+    public let playerId: String
+    public let controlId: UInt8
+    public let newValue: UInt8
+    public let clientActionHostMs: Int64
+
+    public init(
+        epoch: UInt64,
+        seq: UInt32,
+        playerId: String,
+        controlId: UInt8,
+        newValue: UInt8,
+        clientActionHostMs: Int64
+    ) {
+        self.epoch = epoch
+        self.seq = seq
+        self.playerId = playerId
+        self.controlId = controlId
+        self.newValue = newValue
+        self.clientActionHostMs = clientActionHostMs
+    }
+}
+
+public struct OverloadPlayerStat: Codable, Hashable, Sendable, Identifiable {
+    public var id: String { playerId }
+    public let playerId: String
+    public let displayName: String
+    public let character: PlayableCharacter
+    public let fixes: Int
+    public let wrongTaps: Int
+    public let tightestMarginMs: Int?
+
+    public init(
+        playerId: String,
+        displayName: String,
+        character: PlayableCharacter = .mario,
+        fixes: Int = 0,
+        wrongTaps: Int = 0,
+        tightestMarginMs: Int? = nil
+    ) {
+        self.playerId = playerId
+        self.displayName = displayName
+        self.character = character
+        self.fixes = fixes
+        self.wrongTaps = wrongTaps
+        self.tightestMarginMs = tightestMarginMs
+    }
+}
+
+public struct OverloadTeamSummary: Codable, Hashable, Sendable {
+    public let victory: Bool
+    public let teamScore: Int
+    public let sectorsCleared: Int
+    public let reachedSector: Int
+    public let totalFixes: Int
+    public let bestCombo: Int
+    public let shieldsRemaining: Int
+    public let playerStats: [OverloadPlayerStat]
+
+    public init(
+        victory: Bool,
+        teamScore: Int,
+        sectorsCleared: Int,
+        reachedSector: Int,
+        totalFixes: Int,
+        bestCombo: Int,
+        shieldsRemaining: Int,
+        playerStats: [OverloadPlayerStat]
+    ) {
+        self.victory = victory
+        self.teamScore = teamScore
+        self.sectorsCleared = sectorsCleared
+        self.reachedSector = reachedSector
+        self.totalFixes = totalFixes
+        self.bestCombo = bestCombo
+        self.shieldsRemaining = shieldsRemaining
+        self.playerStats = playerStats
+    }
+}
+
+// MARK: - Star Snatch! Reflex Duel Payloads
+
+public struct StarSnatchConfig: Codable, Hashable, Sendable {
+    /// 1 = Normal, 2 = Hard
+    public var difficulty: Int
+    public var totalRounds: Int
+
+    public static let standard = StarSnatchConfig()
+
+    private enum CodingKeys: String, CodingKey {
+        case difficulty
+        case totalRounds
+    }
+
+    public init(difficulty: Int = 1, totalRounds: Int = 7) {
+        self.difficulty = max(1, min(2, difficulty))
+        self.totalRounds = max(5, min(10, totalRounds))
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let diff = try container.decodeIfPresent(Int.self, forKey: .difficulty) ?? 1
+        let rounds = try container.decodeIfPresent(Int.self, forKey: .totalRounds) ?? 7
+        self.init(difficulty: diff, totalRounds: rounds)
+    }
+}
+
+public enum SnatchDecoyKind: String, CaseIterable, Codable, Hashable, Sendable {
+    case cactus
+    case boot
+    case tinCan
+}
+
+public struct SnatchFeintSpec: Codable, Hashable, Sendable, Identifiable {
+    public let id: Int
+    public let offsetMs: Int
+    public let durationMs: Int
+    public let decoyKind: SnatchDecoyKind
+
+    public init(
+        id: Int,
+        offsetMs: Int,
+        durationMs: Int,
+        decoyKind: SnatchDecoyKind
+    ) {
+        self.id = id
+        self.offsetMs = offsetMs
+        self.durationMs = durationMs
+        self.decoyKind = decoyKind
+    }
+}
+
+public struct SnatchRoundDescriptor: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let roundIndex: Int
+    public let totalRounds: Int
+    public let seed: UInt64
+    public let hostStartUptimeMs: Int64
+    public let cueDelayMs: Int
+    public let feints: [SnatchFeintSpec]
+    public let leadInMs: Int
+    public let isFinalMultiplier: Bool
+
+    public init(
+        epoch: UInt64,
+        roundIndex: Int,
+        totalRounds: Int,
+        seed: UInt64,
+        hostStartUptimeMs: Int64,
+        cueDelayMs: Int,
+        feints: [SnatchFeintSpec],
+        leadInMs: Int = 3_000,
+        isFinalMultiplier: Bool
+    ) {
+        self.epoch = epoch
+        self.roundIndex = roundIndex
+        self.totalRounds = totalRounds
+        self.seed = seed
+        self.hostStartUptimeMs = hostStartUptimeMs
+        self.cueDelayMs = cueDelayMs
+        self.feints = feints
+        self.leadInMs = leadInMs
+        self.isFinalMultiplier = isFinalMultiplier
+    }
+}
+
+public struct SnatchPlayerScore: Codable, Hashable, Sendable, Identifiable {
+    public var id: String { playerId }
+    public let playerId: String
+    public let displayName: String
+    public let character: PlayableCharacter
+    public var score: Int
+    public var wins: Int
+    public var streak: Int
+    public var bestReactionMs: Int?
+    public var fouls: Int
+    public var isConnected: Bool
+    public var fouledCurrentRound: Bool
+
+    public init(
+        playerId: String,
+        displayName: String,
+        character: PlayableCharacter = .mario,
+        score: Int = 0,
+        wins: Int = 0,
+        streak: Int = 0,
+        bestReactionMs: Int? = nil,
+        fouls: Int = 0,
+        isConnected: Bool = true,
+        fouledCurrentRound: Bool = false
+    ) {
+        self.playerId = playerId
+        self.displayName = displayName
+        self.character = character
+        self.score = score
+        self.wins = wins
+        self.streak = streak
+        self.bestReactionMs = bestReactionMs
+        self.fouls = fouls
+        self.isConnected = isConnected
+        self.fouledCurrentRound = fouledCurrentRound
+    }
+}
+
+public struct SnatchMatchStartPayload: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let config: StarSnatchConfig
+    public let seed: UInt64
+    public let standings: [SnatchPlayerScore]
+
+    public init(
+        epoch: UInt64,
+        config: StarSnatchConfig,
+        seed: UInt64,
+        standings: [SnatchPlayerScore]
+    ) {
+        self.epoch = epoch
+        self.config = config
+        self.seed = seed
+        self.standings = standings
+    }
+}
+
+public struct SnatchClaimPayload: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let roundIndex: Int
+    public let playerId: String
+    public let syncedReactionMs: Int
+
+    public init(
+        epoch: UInt64,
+        roundIndex: Int,
+        playerId: String,
+        syncedReactionMs: Int
+    ) {
+        self.epoch = epoch
+        self.roundIndex = roundIndex
+        self.playerId = playerId
+        self.syncedReactionMs = syncedReactionMs
+    }
+}
+
+public struct SnatchFoulPayload: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let roundIndex: Int
+    public let playerId: String
+
+    public init(
+        epoch: UInt64,
+        roundIndex: Int,
+        playerId: String
+    ) {
+        self.epoch = epoch
+        self.roundIndex = roundIndex
+        self.playerId = playerId
+    }
+}
+
+public struct SnatchRoundOutcome: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let roundIndex: Int
+    public let winnerPlayerId: String?
+    public let winnerDisplayName: String?
+    public let winnerReactionMs: Int?
+    public let winnerPoints: Int
+    public let runnerUpPlayerId: String?
+    public let runnerUpDisplayName: String?
+    public let runnerUpGapMs: Int?
+    public let runnerUpPoints: Int
+    public let allFouled: Bool
+    public let standings: [SnatchPlayerScore]
+
+    public init(
+        epoch: UInt64,
+        roundIndex: Int,
+        winnerPlayerId: String? = nil,
+        winnerDisplayName: String? = nil,
+        winnerReactionMs: Int? = nil,
+        winnerPoints: Int = 0,
+        runnerUpPlayerId: String? = nil,
+        runnerUpDisplayName: String? = nil,
+        runnerUpGapMs: Int? = nil,
+        runnerUpPoints: Int = 0,
+        allFouled: Bool = false,
+        standings: [SnatchPlayerScore]
+    ) {
+        self.epoch = epoch
+        self.roundIndex = roundIndex
+        self.winnerPlayerId = winnerPlayerId
+        self.winnerDisplayName = winnerDisplayName
+        self.winnerReactionMs = winnerReactionMs
+        self.winnerPoints = winnerPoints
+        self.runnerUpPlayerId = runnerUpPlayerId
+        self.runnerUpDisplayName = runnerUpDisplayName
+        self.runnerUpGapMs = runnerUpGapMs
+        self.runnerUpPoints = runnerUpPoints
+        self.allFouled = allFouled
+        self.standings = standings
+    }
+}
+
+// MARK: - Top-Level Wire Envelope
+
 public enum WireMessage: Codable, Sendable {
     case hello(profile: PlayerProfile)
     case lobbySnapshot(
@@ -469,10 +1002,12 @@ public enum WireMessage: Codable, Sendable {
         brainConfig: BrainMatchConfig,
         players: [PlayerProfile],
         deckManifest: [FaceAsset],
-        syncedPlayerIds: [String]
+        syncedPlayerIds: [String],
+        overloadConfig: OverloadConfig? = nil,
+        starSnatchConfig: StarSnatchConfig? = nil
     )
     case playerReady(playerId: String, isReady: Bool)
-    case clockPing(seq: UInt32, clientSendMs: Int64)
+    case clockPing(seq: UInt32, clientSendMs: Int64, clientRttMs: Int? = nil)
     case clockPong(seq: UInt32, clientSendMs: Int64, hostRecvMs: Int64, hostSendMs: Int64)
     case requestMissingFaces(playerId: String, hashes: [String])
     case faceAssetChunk(payload: FaceTransferPayload)
@@ -495,15 +1030,25 @@ public enum WireMessage: Codable, Sendable {
     case matchFinished(epoch: UInt64, finalStandings: [PlayerMatchStats])
     case timberMatchStarted(payload: TimberMatchStartPayload)
     case timberProgress(update: TimberProgressPayload)
-    case timberStandingsSync(epoch: UInt64, standings: [TimberPlayerProgress])
+    case timberStandingsSync(epoch: UInt64, standings: [TimberPlayerProgress], snapshotSeq: UInt32? = nil)
     case timberMatchFinished(epoch: UInt64, finalStandings: [TimberPlayerProgress])
     case mathleticsMatchStarted(payload: MathleticsMatchStartPayload)
     case mathleticsProgress(update: MathleticsProgressPayload)
-    case mathleticsStandingsSync(epoch: UInt64, standings: [MathleticsPlayerProgress])
+    case mathleticsStandingsSync(epoch: UInt64, standings: [MathleticsPlayerProgress], snapshotSeq: UInt32? = nil)
     case mathleticsMatchFinished(epoch: UInt64, finalStandings: [MathleticsPlayerProgress])
     case brainMatchStarted(payload: BrainMatchStartPayload)
     case brainProgress(update: BrainProgressPayload)
-    case brainStandingsSync(epoch: UInt64, gameId: MinigameID, standings: [BrainPlayerProgress])
+    case brainStandingsSync(epoch: UInt64, gameId: MinigameID, standings: [BrainPlayerProgress], snapshotSeq: UInt32? = nil)
     case brainMatchFinished(epoch: UInt64, gameId: MinigameID, finalStandings: [BrainPlayerProgress])
+    case overloadMatchStarted(payload: OverloadMatchStartPayload)
+    case overloadControlAction(payload: OverloadActionPayload)
+    case overloadStateSync(payload: OverloadStateSnapshot)
+    case overloadMatchFinished(epoch: UInt64, summary: OverloadTeamSummary)
+    case starSnatchMatchStarted(payload: SnatchMatchStartPayload)
+    case starSnatchRoundStarted(descriptor: SnatchRoundDescriptor)
+    case starSnatchClaim(payload: SnatchClaimPayload)
+    case starSnatchFoul(payload: SnatchFoulPayload)
+    case starSnatchRoundResolved(outcome: SnatchRoundOutcome)
+    case starSnatchMatchFinished(epoch: UInt64, standings: [SnatchPlayerScore])
     case returnToLobby(epoch: UInt64)
 }

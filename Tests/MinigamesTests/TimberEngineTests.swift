@@ -152,4 +152,127 @@ final class TimberEngineTests: XCTestCase {
         XCTAssertEqual(standings.first?.playerId, "p-2")
         XCTAssertEqual(standings.first?.chops, 50)
     }
+
+    func testTimberRaceArbiterSeqRejectionAndDidChangeFlag() async {
+        let arbiter = TimberRaceArbiter()
+        let players = [PlayerProfile(id: "p1", displayName: "Mario", isHost: true)]
+        _ = await arbiter.startRace(
+            epoch: 7,
+            config: TimberMatchConfig(targetChops: 50, durationSeconds: 30),
+            hostStartUptimeMs: MonotonicClock.nowMs() - 2_000,
+            players: players,
+            enableAutoTimeout: false
+        )
+
+        let first = await arbiter.submitProgressTracked(
+            TimberProgressPayload(epoch: 7, playerId: "p1", chops: 4, score: 400, currentStreak: 4, bestStreak: 4, penalties: 0, finishedElapsedMs: nil, seq: 2)
+        )
+        XCTAssertTrue(first.didChange)
+        XCTAssertEqual(first.standings.first?.chops, 4)
+
+        // Lower and duplicate seq packets must be rejected without flipping didChange.
+        let stale = await arbiter.submitProgressTracked(
+            TimberProgressPayload(epoch: 7, playerId: "p1", chops: 9, score: 900, currentStreak: 9, bestStreak: 9, penalties: 0, finishedElapsedMs: nil, seq: 1)
+        )
+        XCTAssertFalse(stale.didChange)
+        XCTAssertEqual(stale.standings.first?.chops, 4)
+
+        let duplicate = await arbiter.submitProgressTracked(
+            TimberProgressPayload(epoch: 7, playerId: "p1", chops: 4, score: 400, currentStreak: 4, bestStreak: 4, penalties: 0, finishedElapsedMs: nil, seq: 2)
+        )
+        XCTAssertFalse(duplicate.didChange)
+
+        // Newer seq with lower chop count must never regress chops.
+        let regressed = await arbiter.submitProgressTracked(
+            TimberProgressPayload(epoch: 7, playerId: "p1", chops: 2, score: 200, currentStreak: 2, bestStreak: 4, penalties: 0, finishedElapsedMs: nil, seq: 3)
+        )
+        XCTAssertFalse(regressed.didChange)
+        XCTAssertEqual(regressed.standings.first?.chops, 4)
+    }
+
+    func testTimberRaceArbiterFairnessWindowPicksFasterFinisher() async throws {
+        let arbiter = TimberRaceArbiter(fairnessWindowMs: 80)
+        let recorder = TimberFinishRecorder()
+        await arbiter.setFinishedHandler { epoch, standings in
+            await recorder.record(epoch: epoch, standings: standings)
+        }
+
+        let players = [
+            PlayerProfile(id: "p-slow", displayName: "Mario", isHost: true),
+            PlayerProfile(id: "p-fast", displayName: "Luigi"),
+            PlayerProfile(id: "p-mid", displayName: "Peach")
+        ]
+        let startMs = MonotonicClock.nowMs() - 10_000
+        _ = await arbiter.startRace(
+            epoch: 12,
+            config: TimberMatchConfig(targetChops: 40, durationSeconds: 30),
+            hostStartUptimeMs: startMs,
+            players: players,
+            enableAutoTimeout: false
+        )
+
+        let slowRes = await arbiter.submitProgressTracked(
+            TimberProgressPayload(epoch: 12, playerId: "p-slow", chops: 40, score: 5000, currentStreak: 10, bestStreak: 10, penalties: 0, finishedElapsedMs: 9_980, seq: 40),
+            hostReceivedAtMs: startMs + 10_000
+        )
+        XCTAssertFalse(slowRes.didTriggerFinish, "First finish should hold open briefly when fairnessWindowMs > 0")
+
+        let fastRes = await arbiter.submitProgressTracked(
+            TimberProgressPayload(epoch: 12, playerId: "p-fast", chops: 40, score: 4800, currentStreak: 8, bestStreak: 8, penalties: 0, finishedElapsedMs: 9_890, seq: 40),
+            hostReceivedAtMs: startMs + 10_025
+        )
+        XCTAssertTrue(fastRes.didChange)
+
+        try await Task.sleep(nanoseconds: 140_000_000)
+        let count = await recorder.count()
+        XCTAssertEqual(count, 1)
+        let firstRecorded = await recorder.first()
+        let winner = try XCTUnwrap(firstRecorded).1.first
+        XCTAssertEqual(winner?.playerId, "p-fast")
+        XCTAssertEqual(winner?.finishedElapsedMs, 9_890)
+    }
+
+    func testTimberRaceArbiterClampsAndSynthesizesFinishElapsedMs() async throws {
+        let startMs: Int64 = 100_000
+        let recvMs: Int64 = 110_000
+        let players = [PlayerProfile(id: "p1", displayName: "Mario", isHost: true)]
+        let config = TimberMatchConfig(targetChops: 30, durationSeconds: 30)
+
+        // Spoofed low finish time clamps upward to hostElapsed - 600.
+        let lowArbiter = TimberRaceArbiter(fairnessWindowMs: 0)
+        _ = await lowArbiter.startRace(epoch: 1, config: config, hostStartUptimeMs: startMs, players: players, enableAutoTimeout: false)
+        let lowRes = await lowArbiter.submitProgressTracked(
+            TimberProgressPayload(epoch: 1, playerId: "p1", chops: 30, score: 3000, currentStreak: 30, bestStreak: 30, penalties: 0, finishedElapsedMs: 120, seq: 1),
+            hostReceivedAtMs: recvMs
+        )
+        XCTAssertEqual(lowRes.standings.first?.finishedElapsedMs, 9_400)
+
+        // Inflated finish time clamps downward to hostElapsed + 150.
+        let highArbiter = TimberRaceArbiter(fairnessWindowMs: 0)
+        _ = await highArbiter.startRace(epoch: 2, config: config, hostStartUptimeMs: startMs, players: players, enableAutoTimeout: false)
+        let highRes = await highArbiter.submitProgressTracked(
+            TimberProgressPayload(epoch: 2, playerId: "p1", chops: 30, score: 3000, currentStreak: 30, bestStreak: 30, penalties: 0, finishedElapsedMs: 28_000, seq: 1),
+            hostReceivedAtMs: recvMs
+        )
+        XCTAssertEqual(highRes.standings.first?.finishedElapsedMs, 10_150)
+
+        // Missing finishedElapsedMs is synthesized from host elapsed time.
+        let nilArbiter = TimberRaceArbiter(fairnessWindowMs: 0)
+        _ = await nilArbiter.startRace(epoch: 3, config: config, hostStartUptimeMs: startMs, players: players, enableAutoTimeout: false)
+        let nilRes = await nilArbiter.submitProgressTracked(
+            TimberProgressPayload(epoch: 3, playerId: "p1", chops: 30, score: 3000, currentStreak: 30, bestStreak: 30, penalties: 0, finishedElapsedMs: nil, seq: 1),
+            hostReceivedAtMs: recvMs
+        )
+        XCTAssertTrue(nilRes.didTriggerFinish)
+        XCTAssertEqual(nilRes.standings.first?.finishedElapsedMs, 10_000)
+
+        // Duplicate player IDs overwrite safely without crashing.
+        let dupArbiter = TimberRaceArbiter(fairnessWindowMs: 0)
+        let dupPlayers = [
+            PlayerProfile(id: "dup", displayName: "One", isHost: true),
+            PlayerProfile(id: "dup", displayName: "Two", isHost: false)
+        ]
+        let dupStandings = await dupArbiter.startRace(epoch: 4, config: config, hostStartUptimeMs: startMs, players: dupPlayers, enableAutoTimeout: false)
+        XCTAssertEqual(dupStandings.count, 1)
+    }
 }

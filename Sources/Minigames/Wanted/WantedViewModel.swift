@@ -33,11 +33,11 @@ public struct TapFeedbackEffect: Identifiable, Equatable {
 }
 
 /// Coordinates the live Wanted! game loop for both Solo Endless Arcade
-/// and synchronized zero-latency P2P Multiplayer races.
+/// and synchronized low-latency P2P Multiplayer races.
 @MainActor
 public final class WantedViewModel: ObservableObject {
     @Published public private(set) var mode: WantedGameMode = .soloArcade
-    @Published public private(set) var phase: WantedPhase = .readyLeadIn(level: 1, title: "Warmup")
+    @Published public private(set) var phase: WantedPhase = .readyLeadIn(level: 1, title: "WARMUP")
     @Published public private(set) var countdownNumber: Int = 3
     @Published public private(set) var isInitialCountdown: Bool = true
     @Published public private(set) var showGoFlash: Bool = false
@@ -54,8 +54,12 @@ public final class WantedViewModel: ObservableObject {
     @Published public private(set) var tapEffects: [TapFeedbackEffect] = []
     @Published public private(set) var isTapLockedOut: Bool = false
     @Published public private(set) var shakeTrigger: Int = 0
+    @Published public private(set) var lastWrongEntityIndex: Int? = nil
+    @Published public private(set) var lastWrongAtMonotonic: Double = 0.0
+    @Published public private(set) var lastTimerPenaltyAtMonotonic: Double = 0.0
     @Published public private(set) var revealFrozenElapsed: Double = 0.0
     @Published public private(set) var revealStartMonotonic: Double = 0.0
+    @Published public private(set) var isSoloPaused: Bool = false
     @Published public private(set) var disconnectBanner: String?
 
     // Persisted Solo Arcade personal records
@@ -67,11 +71,15 @@ public final class WantedViewModel: ObservableObject {
     public let faceStore: FaceStore
     public let p2pSession: P2PMultiplayerSession
 
-    private let arbiter = MatchArbiter(fairnessWindowMs: 35)
+    private let arbiter = MatchArbiter(fairnessWindowMs: 45)
     private var matchConfig: WantedMatchConfig = .standard
+    private var frozenTuning: OTAGameConfig.WantedTuning?
+    private var cachedBoardKey: (epoch: UInt64, roundIndex: Int)?
+    private var maxClaimTransitMs: Int = 260
     private var currentEpoch: UInt64 = 0
     private var currentRoundDescriptor: RoundDescriptor?
     private var roundLocalStartSeconds: Double = 0.0
+    private var internalRemainingSeconds: Double = 30.0
     private var soloScore: Int = 0
     private var soloStreak: Int = 0
     private var soloBestStreak: Int = 0
@@ -81,12 +89,27 @@ public final class WantedViewModel: ObservableObject {
     private var soloWrongTaps: Int = 0
     private var lastCountdownTickSecond: Int = -1
     private var localClaimSentForRound: Int = -1
+    private var soloInitialLeadInMs: Int = 3_000
+    private var matchLeadInMs: Int = 3_000
 
+    // Solo pause tracking (multiplayer races stay wall-clock synced and never pause locally)
+    private var isSceneBackgrounded: Bool = false
+    private var isExitDialogOpen: Bool = false
+    private var pausedAtMonotonic: Double?
+    private var pausedLeadInRemainingMs: Int64?
+    private var activeSoloLeadInTargetMs: Int64 = 0
+    private var activeSoloLeadInTotalMs: Int = 0
+    private var activeSoloRevealDurationSec: Double = 1.55
+    private var pausedRevealRemainingNs: UInt64?
+    private var pendingSoloNextLevel: (level: Int, roundIndex: Int)?
+    private var pendingSoloTimeoutFinish: Bool = false
+
+    private var startTask: Task<Void, Never>?
     private var clockTickTask: Task<Void, Never>?
     private var phaseTransitionTask: Task<Void, Never>?
     private var lockoutTask: Task<Void, Never>?
     private var goFlashTask: Task<Void, Never>?
-    private var soloInitialLeadInMs: Int = 3_000
+    private var fxCleanupTask: Task<Void, Never>?
 
     public init(faceStore: FaceStore, p2pSession: P2PMultiplayerSession) {
         self.faceStore = faceStore
@@ -108,6 +131,9 @@ public final class WantedViewModel: ObservableObject {
 
     /// Computes exact deterministic elapsed seconds for the current board at a given monotonic clock time.
     public func boardElapsedSeconds(atMonotonicSeconds nowSeconds: Double = MonotonicClock.nowSeconds()) -> Double {
+        if isSoloPaused {
+            return revealFrozenElapsed
+        }
         switch phase {
         case .roundReveal, .finished:
             return revealFrozenElapsed
@@ -118,22 +144,117 @@ public final class WantedViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Lifecycle & Solo Pause
+
+    public func handleScenePhase(_ scenePhase: ScenePhase) {
+        isSceneBackgrounded = (scenePhase != .active)
+        reconcileSoloPauseState()
+    }
+
+    public func setSoloExitDialogPresented(_ presented: Bool) {
+        isExitDialogOpen = presented
+        reconcileSoloPauseState()
+    }
+
+    private func reconcileSoloPauseState() {
+        let shouldPause = (mode == .soloArcade) && (isSceneBackgrounded || isExitDialogOpen) && (phase != .finished)
+        if shouldPause && !isSoloPaused {
+            pauseSolo()
+        } else if !shouldPause && isSoloPaused {
+            resumeSolo()
+        }
+    }
+
+    private func pauseSolo() {
+        guard mode == .soloArcade, !isSoloPaused, phase != .finished else { return }
+        let now = MonotonicClock.nowSeconds()
+        isSoloPaused = true
+        pausedAtMonotonic = now
+
+        switch phase {
+        case .playing:
+            revealFrozenElapsed = max(0.0, now - roundLocalStartSeconds)
+            clockTickTask?.cancel()
+            clockTickTask = nil
+        case .readyLeadIn:
+            pausedLeadInRemainingMs = max(120, activeSoloLeadInTargetMs - MonotonicClock.nowMs())
+            phaseTransitionTask?.cancel()
+            phaseTransitionTask = nil
+        case .roundReveal:
+            let elapsedReveal = max(0.0, now - revealStartMonotonic)
+            let remSec = max(0.08, activeSoloRevealDurationSec - elapsedReveal)
+            pausedRevealRemainingNs = UInt64((remSec * 1_000_000_000.0).rounded())
+            phaseTransitionTask?.cancel()
+            phaseTransitionTask = nil
+        case .finished:
+            break
+        }
+    }
+
+    private func resumeSolo() {
+        guard isSoloPaused else { return }
+        let now = MonotonicClock.nowSeconds()
+        let pausedDuration = max(0.0, now - (pausedAtMonotonic ?? now))
+        isSoloPaused = false
+        pausedAtMonotonic = nil
+
+        guard mode == .soloArcade, phase != .finished else { return }
+
+        switch phase {
+        case .playing:
+            roundLocalStartSeconds += pausedDuration
+            startSoloClockLoop()
+        case .readyLeadIn:
+            let remMs = pausedLeadInRemainingMs ?? 550
+            pausedLeadInRemainingMs = nil
+            let totalMs = max(Int(remMs), activeSoloLeadInTotalMs)
+            scheduleSoloLeadIn(targetStartMs: MonotonicClock.nowMs() + remMs, totalLeadInMs: totalMs)
+        case .roundReveal:
+            revealStartMonotonic += pausedDuration
+            let remNs = pausedRevealRemainingNs ?? 250_000_000
+            pausedRevealRemainingNs = nil
+            scheduleSoloPostReveal(delayNs: remNs)
+        case .finished:
+            break
+        }
+    }
+
+    private func resetPauseState() {
+        isSceneBackgrounded = false
+        isExitDialogOpen = false
+        isSoloPaused = false
+        pausedAtMonotonic = nil
+        pausedLeadInRemainingMs = nil
+        pausedRevealRemainingNs = nil
+        pendingSoloNextLevel = nil
+        pendingSoloTimeoutFinish = false
+    }
+
     // MARK: - Start Solo Arcade
 
     public func startSoloArcade(config: WantedMatchConfig = .standard, leadInMs: Int = 3_000) {
         stopAllTasks()
+        clearMultiplayerCallbacks()
+        resetPauseState()
         mode = .soloArcade
         matchConfig = config
+        frozenTuning = OTAAssetStore.shared.currentConfig()?.wanted
+        cachedBoardKey = nil
         soloInitialLeadInMs = max(0, leadInMs)
         currentEpoch &+= 1
+        currentRoundDescriptor = nil
         disconnectBanner = nil
+        lastWrongEntityIndex = nil
+        lastWrongAtMonotonic = 0.0
+        lastTimerPenaltyAtMonotonic = 0.0
 
-        activeDeck = faceStore.activeLocalDeck
+        activeDeck = resolvedPlayableDeck(preferred: faceStore.activeLocalDeck)
         currentRoundNumber = 1
-        totalRounds = 999 // Endless escalation until timer hits 0!
+        totalRounds = 999
         currentLevel = config.startingLevel
+        internalRemainingSeconds = config.soloStartingClockSeconds
         remainingSeconds = config.soloStartingClockSeconds
-        maxTimerSeconds = 50.0
+        maxTimerSeconds = max(50.0, config.soloStartingClockSeconds)
 
         soloScore = 0
         soloStreak = 0
@@ -150,30 +271,42 @@ public final class WantedViewModel: ObservableObject {
 
     // MARK: - Start Multiplayer (Host)
 
-    private var matchLeadInMs: Int = 3_000
-
     public func startMultiplayerAsHost(leadInMs: Int = 3_000) {
         stopAllTasks()
+        resetPauseState()
         mode = .multiplayerHost
-        matchLeadInMs = leadInMs
+        matchLeadInMs = max(0, leadInMs)
         matchConfig = p2pSession.matchConfig
+        frozenTuning = OTAAssetStore.shared.currentConfig()?.wanted
+        cachedBoardKey = nil
         currentEpoch = UInt64(Date().timeIntervalSince1970 * 1000) ^ UInt64.random(in: 1...UInt64.max)
+        currentRoundDescriptor = nil
         disconnectBanner = nil
+        lastWrongEntityIndex = nil
+        lastWrongAtMonotonic = 0.0
+        lastTimerPenaltyAtMonotonic = 0.0
 
-        activeDeck = faceStore.activeLocalDeck
+        activeDeck = resolvedPlayableDeck(preferred: faceStore.activeLocalDeck)
         totalRounds = matchConfig.totalRounds
         currentRoundNumber = 1
         currentLevel = matchConfig.startingLevel
+
+        let maxPeerRtt = p2pSession.players.compactMap(\.pingMs).max() ?? 20
+        let adaptiveWindowMs = UInt64(max(45, min(90, maxPeerRtt / 2 + 30)))
+        maxClaimTransitMs = max(220, maxPeerRtt * 2 + 120)
+
         p2pSession.markMatchPhase(true)
         bindMultiplayerCallbacks()
+        ArcadeFeedback.shared.prepareHaptics()
 
         let roster = p2pSession.players
         let epochCopy = currentEpoch
         let configCopy = matchConfig
         let deckCopy = activeDeck
 
-        Task { [weak self] in
+        startTask = Task { [weak self] in
             guard let self else { return }
+            await self.arbiter.setFairnessWindowMs(adaptiveWindowMs)
             await self.arbiter.setResolutionHandler { [weak self] resolution in
                 await MainActor.run {
                     self?.hostDidResolveRound(resolution)
@@ -184,6 +317,7 @@ public final class WantedViewModel: ObservableObject {
                 totalRounds: configCopy.totalRounds,
                 players: roster
             )
+            guard !Task.isCancelled, self.currentEpoch == epochCopy, self.mode == .multiplayerHost else { return }
             self.standings = initialStandings
             self.p2pSession.broadcast(
                 .matchStarted(
@@ -207,15 +341,23 @@ public final class WantedViewModel: ObservableObject {
         initialStandings: [PlayerMatchStats]
     ) {
         stopAllTasks()
+        resetPauseState()
         mode = .multiplayerClient
         currentEpoch = epoch
         matchConfig = config
-        activeDeck = deck.isEmpty ? faceStore.deckForMatch(useRemoteSessionDeck: true) : deck
+        frozenTuning = OTAAssetStore.shared.currentConfig()?.wanted
+        cachedBoardKey = nil
+        currentRoundDescriptor = nil
+        let preferred = deck.isEmpty ? faceStore.deckForMatch(useRemoteSessionDeck: true) : deck
+        activeDeck = resolvedPlayableDeck(preferred: preferred)
         standings = initialStandings
         totalRounds = config.totalRounds
         currentRoundNumber = 1
         currentLevel = config.startingLevel
         disconnectBanner = nil
+        lastWrongEntityIndex = nil
+        lastWrongAtMonotonic = 0.0
+        lastTimerPenaltyAtMonotonic = 0.0
         bindMultiplayerCallbacks()
         ArcadeFeedback.shared.prepareHaptics()
     }
@@ -224,12 +366,21 @@ public final class WantedViewModel: ObservableObject {
         p2pSession.onRoundStarted = { [weak self] descriptor in
             self?.clientApplyRoundStart(descriptor)
         }
-        p2pSession.onTapClaimReceived = { [weak self] claim, senderPlayerId in
-            self?.hostReceiveRemoteClaim(claim, senderPlayerId: senderPlayerId)
+        // Subscribe strictly to timestamped handler (passes transport-verified claim.playerId + receive-thread ms)
+        // so incoming tap claims are never evaluated twice.
+        p2pSession.onTapClaimReceived = nil
+        p2pSession.onTapClaimReceivedWithTimestamp = { [weak self] verifiedClaim, receivedAtMs in
+            guard let self, self.mode == .multiplayerHost else { return }
+            self.hostEvaluateClaim(verifiedClaim, receivedAtMs: receivedAtMs)
         }
-        p2pSession.onWrongTapNotice = { [weak self] epoch, _, _, updatedStandings in
-            guard let self, epoch == self.currentEpoch else { return }
+        p2pSession.onWrongTapNotice = { [weak self] epoch, roundIndex, playerId, updatedStandings in
+            guard let self, epoch == self.currentEpoch, self.phase != .finished else { return }
             self.standings = updatedStandings
+            if playerId == self.localPlayerId,
+               let round = self.currentRoundDescriptor,
+               round.roundIndex == roundIndex {
+                self.localClaimSentForRound = -1
+            }
         }
         p2pSession.onRoundResolved = { [weak self] resolution in
             self?.applyRoundResolution(resolution)
@@ -239,24 +390,66 @@ public final class WantedViewModel: ObservableObject {
             self.finishMultiplayerMatch(finalStandings: finalStandings)
         }
         p2pSession.onPlayerDisconnectedDuringMatch = { [weak self] playerId in
-            guard let self else { return }
-            Task {
+            guard let self, self.mode == .multiplayerHost else { return }
+            let epochCopy = self.currentEpoch
+            Task { [weak self] in
+                guard let self else { return }
                 await self.arbiter.removePlayer(playerId: playerId)
+                let refreshed = await self.arbiter.currentStandings()
+                guard !Task.isCancelled, self.currentEpoch == epochCopy, self.mode == .multiplayerHost else { return }
+                self.standings = refreshed
+                if self.phase != .finished, let round = self.currentRoundDescriptor {
+                    self.p2pSession.broadcast(
+                        .wrongTapNotice(
+                            epoch: epochCopy,
+                            roundIndex: round.roundIndex,
+                            playerId: playerId,
+                            updatedStandings: refreshed
+                        ),
+                        reliable: true
+                    )
+                }
             }
         }
         p2pSession.onHostDisconnected = { [weak self] in
-            self?.disconnectBanner = "Host left the game."
-            self?.stopAllTasks()
+            guard let self, self.mode == .multiplayerClient else { return }
+            self.disconnectBanner = "Host left the game."
+            self.stopAllTasks()
         }
     }
 
-    public func leaveMatch() {
+    private func clearMultiplayerCallbacks() {
+        p2pSession.onRoundStarted = nil
+        p2pSession.onTapClaimReceived = nil
+        p2pSession.onTapClaimReceivedWithTimestamp = nil
+        p2pSession.onWrongTapNotice = nil
+        p2pSession.onRoundResolved = nil
+        p2pSession.onMatchFinished = nil
+        p2pSession.onPlayerDisconnectedDuringMatch = nil
+        p2pSession.onHostDisconnected = nil
+    }
+
+    /// Cancels all active round/sync/clock tasks and invalidates the current match epoch without disconnecting peers.
+    public func cancelActiveMatch() {
+        currentEpoch &+= 1
         stopAllTasks()
+        clearMultiplayerCallbacks()
+        resetPauseState()
+        localClaimSentForRound = -1
+        currentRoundDescriptor = nil
+        cachedBoardKey = nil
+        disconnectBanner = nil
         Task { await arbiter.stop() }
-        if mode == .multiplayerHost {
-            p2pSession.broadcast(.returnToLobby(epoch: currentEpoch), reliable: true)
+    }
+
+    public func leaveMatch() {
+        let previousMode = mode
+        let previousEpoch = currentEpoch
+        cancelActiveMatch()
+        if previousMode == .multiplayerHost {
+            p2pSession.broadcast(.returnToLobby(epoch: previousEpoch), reliable: true)
             p2pSession.markMatchPhase(false)
-        } else if mode == .multiplayerClient {
+        } else if previousMode == .multiplayerClient {
             p2pSession.disconnect()
         }
     }
@@ -265,6 +458,7 @@ public final class WantedViewModel: ObservableObject {
 
     public func handleBoardTap(normalizedX: Double, normalizedY: Double) {
         guard case .playing = phase,
+              !isSoloPaused,
               !isTapLockedOut,
               let board else { return }
 
@@ -278,17 +472,19 @@ public final class WantedViewModel: ObservableObject {
         case .missedEmptySpace:
             return
 
-        case .hitDecoy:
-            triggerWrongTapFeedback(x: normalizedX, y: normalizedY)
+        case .hitDecoy(let entityIndex):
+            triggerWrongTapFeedback(x: normalizedX, y: normalizedY, entityIndex: entityIndex, now: nowSec)
             switch mode {
             case .soloArcade:
                 soloStreak = 0
                 soloWrongTaps += 1
                 soloScore = max(0, soloScore - WantedScoring.wrongTapPenaltyPoints)
-                remainingSeconds = max(0.0, remainingSeconds - 3.0)
+                internalRemainingSeconds = max(0.0, internalRemainingSeconds - 3.0)
+                remainingSeconds = internalRemainingSeconds
+                lastTimerPenaltyAtMonotonic = nowSec
                 updateSoloStandings()
-                if remainingSeconds <= 0.01 {
-                    finishSoloArcade()
+                if internalRemainingSeconds <= 0.01 {
+                    beginSoloTimeoutReveal()
                 }
             case .multiplayerHost, .multiplayerClient:
                 triggerMultiplayerLockout()
@@ -300,17 +496,17 @@ public final class WantedViewModel: ObservableObject {
             }
 
         case .hitTarget:
-            // Instant 0ms local visual & tactile confirmation!
-            ArcadeFeedback.shared.playLocalTargetHitPulse()
-            spawnTapEffect(x: normalizedX, y: normalizedY, isCorrect: true, label: "FOUND!")
-
             switch mode {
             case .soloArcade:
+                ArcadeFeedback.shared.playLocalTargetHitPulse()
+                spawnTapEffect(x: normalizedX, y: normalizedY, isCorrect: true, label: "FOUND!")
                 handleSoloTargetFound(elapsedSec: elapsedSec, reactionMs: elapsedMs)
             case .multiplayerHost, .multiplayerClient:
                 guard let round = currentRoundDescriptor,
                       localClaimSentForRound != round.roundIndex else { return }
                 localClaimSentForRound = round.roundIndex
+                ArcadeFeedback.shared.playLocalTargetHitPulse()
+                spawnTapEffect(x: normalizedX, y: normalizedY, isCorrect: true, label: "FOUND!")
                 submitMultiplayerClaim(
                     x: normalizedX,
                     y: normalizedY,
@@ -325,16 +521,25 @@ public final class WantedViewModel: ObservableObject {
     private func launchSoloLevel(level: Int, roundIndex: Int) {
         phaseTransitionTask?.cancel()
         clockTickTask?.cancel()
+        fxCleanupTask?.cancel()
         isTapLockedOut = false
+        lastWrongEntityIndex = nil
+        lastWrongAtMonotonic = 0.0
         tapEffects.removeAll()
+        pendingSoloNextLevel = nil
+        pendingSoloTimeoutFinish = false
 
-        let deck = activeDeck.isEmpty ? faceStore.activeLocalDeck : activeDeck
+        let deck = resolvedPlayableDeck(preferred: activeDeck)
+        guard !deck.isEmpty else { return }
+        activeDeck = deck
+
         let seed = UInt64.random(in: 1...UInt64.max)
         var rng = SplitMix64(seed: seed)
         let target = deck[rng.nextInt(in: 0...(deck.count - 1))]
+        let frozenSpec = WantedLevelSpec.spec(for: level, tuning: frozenTuning)
 
         let newBoard = WantedBoardEngine(
-            level: level,
+            levelSpec: frozenSpec,
             seed: seed,
             deckFaceIds: deck.map(\.id),
             targetFaceId: target.id
@@ -344,35 +549,64 @@ public final class WantedViewModel: ObservableObject {
         self.currentRoundNumber = roundIndex + 1
         self.targetAsset = target
         self.board = newBoard
+        self.cachedBoardKey = (currentEpoch, roundIndex)
         self.lastCountdownTickSecond = -1
         let leadMs = (roundIndex == 0) ? soloInitialLeadInMs : 550
         self.isInitialCountdown = (roundIndex == 0 && leadMs >= 900)
         self.showGoFlash = false
-        self.countdownNumber = max(1, min(3, Int(ceil(Double(leadMs) / 1000.0))))
+        self.countdownNumber = leadMs > 0 ? max(1, min(3, Int(ceil(Double(leadMs) / 1000.0)))) : 0
         self.phase = .readyLeadIn(level: level, title: newBoard.levelSpec.title)
 
         let targetStartMs = MonotonicClock.nowMs() + Int64(leadMs)
+        self.roundLocalStartSeconds = Double(targetStartMs) / 1000.0
+
+        if leadMs == 0 {
+            self.countdownNumber = 0
+            self.isInitialCountdown = false
+            self.phase = .playing
+            ArcadeFeedback.shared.playRoundStart()
+            self.startSoloClockLoop()
+            return
+        }
+
+        if isSoloPaused {
+            activeSoloLeadInTotalMs = leadMs
+            pausedLeadInRemainingMs = Int64(leadMs)
+        } else {
+            scheduleSoloLeadIn(targetStartMs: targetStartMs, totalLeadInMs: leadMs)
+        }
+    }
+
+    private func scheduleSoloLeadIn(targetStartMs: Int64, totalLeadInMs: Int) {
+        let epochCopy = currentEpoch
+        activeSoloLeadInTargetMs = targetStartMs
+        activeSoloLeadInTotalMs = totalLeadInMs
+        roundLocalStartSeconds = Double(targetStartMs) / 1000.0
+
+        phaseTransitionTask?.cancel()
         phaseTransitionTask = Task { [weak self] in
-            var lastSpoken = -1
-            while !Task.isCancelled {
-                let remMs = targetStartMs - MonotonicClock.nowMs()
-                if remMs <= 0 { break }
-                if self?.isInitialCountdown == true {
-                    let sec = max(1, min(3, Int(ceil(Double(remMs) / 1000.0))))
-                    if sec != lastSpoken {
-                        lastSpoken = sec
-                        self?.countdownNumber = sec
-                        if remMs > 250 { ArcadeFeedback.shared.playTick() }
+            guard let self else { return }
+            let completed = await SynchronizedLeadIn.run(
+                targetLocalStartMs: targetStartMs,
+                totalLeadInMs: totalLeadInMs,
+                onTick: { [weak self] secondsRemaining, _ in
+                    guard let self, self.currentEpoch == epochCopy, self.isInitialCountdown else { return }
+                    let clamped = max(1, min(3, secondsRemaining))
+                    self.countdownNumber = clamped
+                    if (targetStartMs - MonotonicClock.nowMs()) > 250 {
+                        ArcadeFeedback.shared.playTick()
                     }
+                },
+                shouldContinue: { [weak self] in
+                    guard let self else { return false }
+                    return self.currentEpoch == epochCopy && self.mode == .soloArcade && !self.isSoloPaused
                 }
-                let stepMs = min(remMs, 50)
-                try? await Task.sleep(nanoseconds: UInt64(stepMs) * 1_000_000)
-            }
-            guard !Task.isCancelled, let self else { return }
+            )
+            guard completed, !Task.isCancelled, self.currentEpoch == epochCopy, self.mode == .soloArcade else { return }
             let wasCountdown = self.isInitialCountdown
             self.countdownNumber = 0
             self.isInitialCountdown = false
-            self.roundLocalStartSeconds = MonotonicClock.nowSeconds()
+            // Preserve synchronized roundLocalStartSeconds verbatim.
             self.phase = .playing
             if wasCountdown { self.triggerGoFlash() }
             ArcadeFeedback.shared.playRoundStart()
@@ -392,30 +626,46 @@ public final class WantedViewModel: ObservableObject {
 
     private func startSoloClockLoop() {
         clockTickTask?.cancel()
-        let sleepNs: UInt64 = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
-            ? 1_000_000_000
-            : 33_000_000
+        let epochCopy = currentEpoch
+        let sleepNs: UInt64 = ArcadeTheme.isUITestQuiesce ? 1_000_000_000 : 33_000_000
         clockTickTask = Task { [weak self] in
             var lastTick = MonotonicClock.nowSeconds()
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: sleepNs)
-                guard !Task.isCancelled, let self else { return }
-                guard case .playing = self.phase else { return }
+                guard !Task.isCancelled, let self, self.currentEpoch == epochCopy else { return }
+                guard case .playing = self.phase, !self.isSoloPaused else { return }
                 let now = MonotonicClock.nowSeconds()
-                let dt = max(0, now - lastTick)
+                let dt = max(0.0, now - lastTick)
                 lastTick = now
 
-                self.remainingSeconds = max(0.0, self.remainingSeconds - dt)
-                let wholeSec = Int(ceil(self.remainingSeconds))
+                self.internalRemainingSeconds = max(0.0, self.internalRemainingSeconds - dt)
+                self.publishRemainingIfNeeded(self.internalRemainingSeconds)
+
+                let wholeSec = Int(ceil(self.internalRemainingSeconds))
                 if wholeSec <= 5 && wholeSec >= 1 && wholeSec != self.lastCountdownTickSecond {
                     self.lastCountdownTickSecond = wholeSec
                     ArcadeFeedback.shared.playTick()
                 }
-                if self.remainingSeconds <= 0.001 {
-                    self.finishSoloArcade()
+                if self.internalRemainingSeconds <= 0.001 {
+                    self.beginSoloTimeoutReveal()
                     return
                 }
             }
+        }
+    }
+
+    private func publishRemainingIfNeeded(_ value: Double) {
+        let clamped = max(0.0, value)
+        if clamped <= 0.001 {
+            if remainingSeconds != 0.0 {
+                remainingSeconds = 0.0
+            }
+            return
+        }
+        let nextTenth = Int((clamped * 10.0).rounded(.down))
+        let prevTenth = Int((remainingSeconds * 10.0).rounded(.down))
+        if nextTenth != prevTenth || abs(clamped - remainingSeconds) >= 0.1 {
+            remainingSeconds = clamped
         }
     }
 
@@ -442,11 +692,13 @@ public final class WantedViewModel: ObservableObject {
         soloScore += awarded
 
         let bonusTime = board.levelSpec.soloTimeBonusSeconds
-        remainingSeconds = min(maxTimerSeconds, remainingSeconds + bonusTime)
+        internalRemainingSeconds = min(maxTimerSeconds, internalRemainingSeconds + bonusTime)
+        remainingSeconds = internalRemainingSeconds
         updateSoloStandings()
 
         revealFrozenElapsed = elapsedSec
         revealStartMonotonic = MonotonicClock.nowSeconds()
+        lastWrongEntityIndex = nil
         ArcadeFeedback.shared.playFound()
 
         phase = .roundReveal(
@@ -460,18 +712,64 @@ public final class WantedViewModel: ObservableObject {
             )
         )
 
-        let nextLevel = currentLevel + 1
-        let nextRoundIndex = currentRoundNumber
+        activeSoloRevealDurationSec = 1.55
+        pendingSoloNextLevel = (level: currentLevel + 1, roundIndex: currentRoundNumber)
+        pendingSoloTimeoutFinish = false
+        scheduleSoloPostReveal(delayNs: 1_550_000_000)
+    }
+
+    private func beginSoloTimeoutReveal() {
+        guard mode == .soloArcade, case .playing = phase else { return }
+        clockTickTask?.cancel()
+        clockTickTask = nil
+        isTapLockedOut = false
+        internalRemainingSeconds = 0.0
+        remainingSeconds = 0.0
+        revealFrozenElapsed = boardElapsedSeconds()
+        revealStartMonotonic = MonotonicClock.nowSeconds()
+        lastWrongEntityIndex = nil
+        updateSoloStandings()
+        ArcadeFeedback.shared.playDefeat()
+
+        phase = .roundReveal(
+            RoundRevealBanner(
+                didLocalWin: false,
+                winnerName: nil,
+                reactionMs: nil,
+                pointsAwarded: 0,
+                timedOut: true,
+                timeBonusSeconds: nil
+            )
+        )
+
+        activeSoloRevealDurationSec = 1.40
+        pendingSoloNextLevel = nil
+        pendingSoloTimeoutFinish = true
+        scheduleSoloPostReveal(delayNs: 1_400_000_000)
+    }
+
+    private func scheduleSoloPostReveal(delayNs: UInt64) {
+        let epochCopy = currentEpoch
         phaseTransitionTask?.cancel()
         phaseTransitionTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 1_550_000_000)
-            guard !Task.isCancelled, let self else { return }
-            self.launchSoloLevel(level: nextLevel, roundIndex: nextRoundIndex)
+            try? await Task.sleep(nanoseconds: delayNs)
+            guard !Task.isCancelled, let self,
+                  self.currentEpoch == epochCopy,
+                  self.mode == .soloArcade,
+                  !self.isSoloPaused else { return }
+            if self.pendingSoloTimeoutFinish {
+                self.pendingSoloTimeoutFinish = false
+                self.finishSoloArcade(playSound: false)
+            } else if let next = self.pendingSoloNextLevel {
+                self.pendingSoloNextLevel = nil
+                self.launchSoloLevel(level: next.level, roundIndex: next.roundIndex)
+            }
         }
     }
 
-    private func finishSoloArcade() {
+    private func finishSoloArcade(playSound: Bool = true) {
         stopAllTasks()
+        resetPauseState()
         revealFrozenElapsed = boardElapsedSeconds()
         revealStartMonotonic = MonotonicClock.nowSeconds()
         updateSoloStandings()
@@ -489,7 +787,9 @@ public final class WantedViewModel: ObservableObject {
             UserDefaults.standard.set(fast, forKey: "wanted.soloFastestFindMs")
         }
 
-        ArcadeFeedback.shared.playDefeat()
+        if playSound {
+            ArcadeFeedback.shared.playDefeat()
+        }
         phase = .finished
     }
 
@@ -515,18 +815,21 @@ public final class WantedViewModel: ObservableObject {
 
     private func hostLaunchRound(roundIndex: Int) {
         guard mode == .multiplayerHost else { return }
-        let deck = activeDeck.isEmpty ? faceStore.activeLocalDeck : activeDeck
+        let deck = resolvedPlayableDeck(preferred: activeDeck)
+        guard !deck.isEmpty else { return }
+        activeDeck = deck
+
         let seed = UInt64.random(in: 1...UInt64.max)
         var rng = SplitMix64(seed: seed)
         let target = deck[rng.nextInt(in: 0...(deck.count - 1))]
         let level = matchConfig.startingLevel + roundIndex
 
-        // Full 3-second countdown on Round 1; crisp transition on subsequent rounds!
         let leadMs = (roundIndex == 0) ? matchLeadInMs : min(matchLeadInMs, 650)
         let hostStartMs = MonotonicClock.nowMs() + Int64(leadMs)
+        let epochCopy = currentEpoch
 
         let descriptor = RoundDescriptor(
-            epoch: currentEpoch,
+            epoch: epochCopy,
             roundIndex: roundIndex,
             totalRounds: matchConfig.totalRounds,
             level: level,
@@ -538,30 +841,39 @@ public final class WantedViewModel: ObservableObject {
             timeLimitSeconds: matchConfig.roundTimeLimitSeconds
         )
 
-        Task { [weak self] in
+        startTask?.cancel()
+        startTask = Task { [weak self] in
             guard let self else { return }
             await self.arbiter.beginRound(descriptor, enableAutoTimeout: true)
+            guard !Task.isCancelled, self.currentEpoch == epochCopy, self.mode == .multiplayerHost else { return }
             self.p2pSession.broadcast(.roundStarted(round: descriptor), reliable: true)
             self.applySynchronizedRoundStart(descriptor, localStartMs: hostStartMs)
         }
     }
 
     private func clientApplyRoundStart(_ descriptor: RoundDescriptor) {
-        guard descriptor.epoch == currentEpoch else { return }
-        Task { [weak self] in
+        guard mode == .multiplayerClient, descriptor.epoch == currentEpoch else { return }
+        let epochCopy = descriptor.epoch
+        startTask?.cancel()
+        startTask = Task { [weak self] in
             guard let self else { return }
             let localStartMs = await self.p2pSession.clockSync.safeLocalStartMs(
                 hostStartUptimeMs: descriptor.hostStartUptimeMs,
                 leadInMs: descriptor.leadInMs
             )
+            guard !Task.isCancelled, self.currentEpoch == epochCopy, self.mode == .multiplayerClient else { return }
             self.applySynchronizedRoundStart(descriptor, localStartMs: localStartMs)
         }
     }
 
     private func applySynchronizedRoundStart(_ descriptor: RoundDescriptor, localStartMs: Int64) {
+        guard descriptor.epoch == currentEpoch else { return }
         phaseTransitionTask?.cancel()
         clockTickTask?.cancel()
+        fxCleanupTask?.cancel()
         isTapLockedOut = false
+        lastWrongEntityIndex = nil
+        lastWrongAtMonotonic = 0.0
         tapEffects.removeAll()
         localClaimSentForRound = -1
 
@@ -570,47 +882,70 @@ public final class WantedViewModel: ObservableObject {
         totalRounds = descriptor.totalRounds
         currentLevel = descriptor.level
         maxTimerSeconds = descriptor.timeLimitSeconds
+        internalRemainingSeconds = descriptor.timeLimitSeconds
         remainingSeconds = descriptor.timeLimitSeconds
         lastCountdownTickSecond = -1
 
+        let frozenSpec = WantedLevelSpec.spec(for: descriptor.level, tuning: frozenTuning)
         let newBoard = WantedBoardEngine(
-            level: descriptor.level,
+            levelSpec: frozenSpec,
             seed: descriptor.boardSeed,
             deckFaceIds: descriptor.deckFaceIds,
             targetFaceId: descriptor.targetFaceId
         )
         self.board = newBoard
-        self.targetAsset = activeDeck.first(where: { $0.id == descriptor.targetFaceId })
-        self.roundLocalStartSeconds = Double(localStartMs) / 1000.0
+        self.cachedBoardKey = (descriptor.epoch, descriptor.roundIndex)
+        self.targetAsset = resolveTargetAsset(id: descriptor.targetFaceId)
+
+        let nowMs = MonotonicClock.nowMs()
+        let clampedWaitMs = max(0, min(4_500, localStartMs - nowMs))
+        // Keep exact synchronized target start timestamp without post-sleep drift overwrite.
+        let targetStartMs = (localStartMs > nowMs + 4_500) ? (nowMs + clampedWaitMs) : localStartMs
+        self.roundLocalStartSeconds = Double(targetStartMs) / 1000.0
         self.phase = .readyLeadIn(level: descriptor.level, title: newBoard.levelSpec.title)
 
-        let initialWaitMs = max(0, min(4_500, localStartMs - MonotonicClock.nowMs()))
-        self.isInitialCountdown = (descriptor.roundIndex == 0 && initialWaitMs >= 900)
+        self.isInitialCountdown = (descriptor.roundIndex == 0 && clampedWaitMs >= 900)
         self.showGoFlash = false
-        self.countdownNumber = max(1, min(3, Int(ceil(Double(initialWaitMs) / 1000.0))))
-        let targetStartMs = MonotonicClock.nowMs() + initialWaitMs
+        self.countdownNumber = clampedWaitMs > 0 ? max(1, min(3, Int(ceil(Double(clampedWaitMs) / 1000.0)))) : 0
+
+        if clampedWaitMs == 0 {
+            self.countdownNumber = 0
+            self.isInitialCountdown = false
+            self.phase = .playing
+            ArcadeFeedback.shared.playRoundStart()
+            self.startMultiplayerRoundClock(limitSeconds: descriptor.timeLimitSeconds)
+            return
+        }
+
+        let epochCopy = descriptor.epoch
+        let roundIndexCopy = descriptor.roundIndex
+        let totalLeadMs = max(Int(clampedWaitMs), descriptor.leadInMs)
 
         phaseTransitionTask = Task { [weak self] in
-            var lastSpoken = -1
-            while !Task.isCancelled {
-                let remMs = targetStartMs - MonotonicClock.nowMs()
-                if remMs <= 0 { break }
-                if self?.isInitialCountdown == true {
-                    let sec = max(1, min(3, Int(ceil(Double(remMs) / 1000.0))))
-                    if sec != lastSpoken {
-                        lastSpoken = sec
-                        self?.countdownNumber = sec
-                        if remMs > 250 { ArcadeFeedback.shared.playTick() }
+            guard let self else { return }
+            let completed = await SynchronizedLeadIn.run(
+                targetLocalStartMs: targetStartMs,
+                totalLeadInMs: totalLeadMs,
+                onTick: { [weak self] secondsRemaining, _ in
+                    guard let self, self.currentEpoch == epochCopy, self.isInitialCountdown else { return }
+                    self.countdownNumber = max(1, min(3, secondsRemaining))
+                    if (targetStartMs - MonotonicClock.nowMs()) > 250 {
+                        ArcadeFeedback.shared.playTick()
                     }
+                },
+                shouldContinue: { [weak self] in
+                    guard let self else { return false }
+                    return self.currentEpoch == epochCopy && self.currentRoundDescriptor?.roundIndex == roundIndexCopy
                 }
-                let stepMs = min(remMs, 50)
-                try? await Task.sleep(nanoseconds: UInt64(stepMs) * 1_000_000)
-            }
-            guard !Task.isCancelled, let self else { return }
+            )
+            guard completed,
+                  !Task.isCancelled,
+                  self.currentEpoch == epochCopy,
+                  self.currentRoundDescriptor?.roundIndex == roundIndexCopy else { return }
             let wasCountdown = self.isInitialCountdown
             self.countdownNumber = 0
             self.isInitialCountdown = false
-            self.roundLocalStartSeconds = MonotonicClock.nowSeconds()
+            // Preserve synchronized roundLocalStartSeconds verbatim.
             self.phase = .playing
             if wasCountdown { self.triggerGoFlash() }
             ArcadeFeedback.shared.playRoundStart()
@@ -620,19 +955,23 @@ public final class WantedViewModel: ObservableObject {
 
     private func startMultiplayerRoundClock(limitSeconds: Double) {
         clockTickTask?.cancel()
+        let epochCopy = currentEpoch
+        let sleepNs: UInt64 = ArcadeTheme.isUITestQuiesce ? 1_000_000_000 : 33_000_000
         clockTickTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 33_000_000)
-                guard !Task.isCancelled, let self else { return }
+                try? await Task.sleep(nanoseconds: sleepNs)
+                guard !Task.isCancelled, let self, self.currentEpoch == epochCopy else { return }
                 guard case .playing = self.phase else { return }
                 let elapsed = max(0.0, MonotonicClock.nowSeconds() - self.roundLocalStartSeconds)
-                self.remainingSeconds = max(0.0, limitSeconds - elapsed)
-                let wholeSec = Int(ceil(self.remainingSeconds))
+                let rem = max(0.0, limitSeconds - elapsed)
+                self.internalRemainingSeconds = rem
+                self.publishRemainingIfNeeded(rem)
+                let wholeSec = Int(ceil(rem))
                 if wholeSec <= 5 && wholeSec >= 1 && wholeSec != self.lastCountdownTickSecond {
                     self.lastCountdownTickSecond = wholeSec
                     ArcadeFeedback.shared.playTick()
                 }
-                if self.remainingSeconds <= 0.001 {
+                if rem <= 0.001 {
                     return
                 }
             }
@@ -650,36 +989,40 @@ public final class WantedViewModel: ObservableObject {
             syncedElapsedMs: elapsedMs
         )
         if mode == .multiplayerHost {
-            hostEvaluateClaim(claim)
+            hostEvaluateClaim(claim, receivedAtMs: MonotonicClock.nowMs())
         } else {
             p2pSession.sendToHost(.tapClaim(claim: claim), reliable: true)
         }
     }
 
-    private func hostReceiveRemoteClaim(_ claim: TapClaimPayload, senderPlayerId: String) {
-        guard mode == .multiplayerHost else { return }
-        // Enforce authoritative player identity from transport peer mapping
-        let verifiedClaim = TapClaimPayload(
-            epoch: claim.epoch,
-            roundIndex: claim.roundIndex,
-            playerId: senderPlayerId,
-            normalizedX: claim.normalizedX,
-            normalizedY: claim.normalizedY,
-            syncedElapsedMs: claim.syncedElapsedMs
-        )
-        hostEvaluateClaim(verifiedClaim)
-    }
+    private func hostEvaluateClaim(_ claim: TapClaimPayload, receivedAtMs: Int64) {
+        guard mode == .multiplayerHost,
+              let round = currentRoundDescriptor,
+              round.epoch == currentEpoch,
+              claim.epoch == currentEpoch else { return }
 
-    private func hostEvaluateClaim(_ claim: TapClaimPayload) {
-        guard let round = currentRoundDescriptor, round.epoch == currentEpoch else { return }
-        let hostElapsedMs = Int(max(0, MonotonicClock.nowMs() - round.hostStartUptimeMs))
+        let hostElapsedMs = Int(max(0, receivedAtMs - round.hostStartUptimeMs))
+        let cachedBoard = self.board
+        let cachedKey = self.cachedBoardKey
+        let tuningSnapshot = self.frozenTuning
+        let transitBoundMs = self.maxClaimTransitMs
+        let epochCopy = currentEpoch
+
         let validator: MatchArbiter.HitValidator = { descriptor, nx, ny, elapsedSec in
-            let verifyBoard = WantedBoardEngine(
-                level: descriptor.level,
-                seed: descriptor.boardSeed,
-                deckFaceIds: descriptor.deckFaceIds,
-                targetFaceId: descriptor.targetFaceId
-            )
+            let verifyBoard: WantedBoardEngine
+            if let cachedBoard, let cachedKey,
+               cachedKey.epoch == descriptor.epoch,
+               cachedKey.roundIndex == descriptor.roundIndex {
+                verifyBoard = cachedBoard
+            } else {
+                let spec = WantedLevelSpec.spec(for: descriptor.level, tuning: tuningSnapshot)
+                verifyBoard = WantedBoardEngine(
+                    levelSpec: spec,
+                    seed: descriptor.boardSeed,
+                    deckFaceIds: descriptor.deckFaceIds,
+                    targetFaceId: descriptor.targetFaceId
+                )
+            }
             if case .hitTarget = verifyBoard.hitTest(normalizedX: nx, normalizedY: ny, at: elapsedSec) {
                 return true
             }
@@ -691,10 +1034,19 @@ public final class WantedViewModel: ObservableObject {
             let outcome = await self.arbiter.submitTapClaim(
                 claim,
                 hostElapsedMs: hostElapsedMs,
+                maxClaimTransitMs: transitBoundMs,
                 hitValidator: validator
             )
+            guard !Task.isCancelled,
+                  self.currentEpoch == epochCopy,
+                  self.mode == .multiplayerHost,
+                  self.phase != .finished else { return }
             if case .wrongTap(let updatedStandings) = outcome {
                 self.standings = updatedStandings
+                if claim.playerId == self.localPlayerId,
+                   self.currentRoundDescriptor?.roundIndex == claim.roundIndex {
+                    self.localClaimSentForRound = -1
+                }
                 self.p2pSession.broadcast(
                     .wrongTapNotice(
                         epoch: claim.epoch,
@@ -713,15 +1065,21 @@ public final class WantedViewModel: ObservableObject {
         p2pSession.broadcast(.roundResolved(resolution: resolution), reliable: true)
         applyRoundResolution(resolution)
 
+        let epochCopy = currentEpoch
         let nextRoundIndex = resolution.roundIndex + 1
         phaseTransitionTask?.cancel()
         phaseTransitionTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_300_000_000)
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self,
+                  self.currentEpoch == epochCopy,
+                  self.mode == .multiplayerHost else { return }
             if resolution.isFinalRound {
                 let finalStandings = await self.arbiter.currentStandings()
+                guard !Task.isCancelled,
+                      self.currentEpoch == epochCopy,
+                      self.mode == .multiplayerHost else { return }
                 self.p2pSession.broadcast(
-                    .matchFinished(epoch: self.currentEpoch, finalStandings: finalStandings),
+                    .matchFinished(epoch: epochCopy, finalStandings: finalStandings),
                     reliable: true
                 )
                 self.finishMultiplayerMatch(finalStandings: finalStandings)
@@ -732,9 +1090,10 @@ public final class WantedViewModel: ObservableObject {
     }
 
     private func applyRoundResolution(_ resolution: RoundResolutionPayload) {
-        guard resolution.epoch == currentEpoch else { return }
+        guard resolution.epoch == currentEpoch, phase != .finished else { return }
         clockTickTask?.cancel()
         standings = resolution.updatedStandings
+        lastWrongEntityIndex = nil
 
         if let reactionMs = resolution.winningReactionMs {
             revealFrozenElapsed = Double(reactionMs) / 1000.0
@@ -749,7 +1108,7 @@ public final class WantedViewModel: ObservableObject {
         } else if resolution.winnerPlayerId == nil {
             ArcadeFeedback.shared.playWrong()
         } else {
-            ArcadeFeedback.shared.playRoundStart()
+            ArcadeFeedback.shared.playNeutralFinish()
         }
 
         phase = .roundReveal(
@@ -771,16 +1130,30 @@ public final class WantedViewModel: ObservableObject {
         if finalStandings.first?.playerId == localPlayerId {
             ArcadeFeedback.shared.playVictory()
         } else {
-            ArcadeFeedback.shared.playRoundStart()
+            ArcadeFeedback.shared.playNeutralFinish()
         }
     }
 
-    // MARK: - Visual Feedback Helpers
+    // MARK: - Deck Resolution & Visual Feedback Helpers
 
-    private func triggerWrongTapFeedback(x: Double, y: Double) {
+    private func resolvedPlayableDeck(preferred: [FaceAsset]) -> [FaceAsset] {
+        let base = preferred.isEmpty ? faceStore.activeLocalDeck : preferred
+        return base.isEmpty ? faceStore.builtinFaces : base
+    }
+
+    private func resolveTargetAsset(id: String) -> FaceAsset? {
+        activeDeck.first(where: { $0.id == id })
+            ?? faceStore.activeLocalDeck.first(where: { $0.id == id })
+            ?? faceStore.builtinFaces.first(where: { $0.id == id })
+            ?? activeDeck.first
+    }
+
+    private func triggerWrongTapFeedback(x: Double, y: Double, entityIndex: Int, now: Double) {
         ArcadeFeedback.shared.playWrong()
         shakeTrigger += 1
-        let penaltyLabel = (mode == .soloArcade) ? "-3s" : "-100"
+        lastWrongEntityIndex = entityIndex
+        lastWrongAtMonotonic = now
+        let penaltyLabel = (mode == .soloArcade) ? "-3s · -100" : "-100"
         spawnTapEffect(x: x, y: y, isCorrect: false, label: penaltyLabel)
     }
 
@@ -804,11 +1177,27 @@ public final class WantedViewModel: ObservableObject {
             label: label
         )
         tapEffects.append(effect)
-        // Trim expired effects
-        tapEffects.removeAll { now - $0.createdAt > 1.0 }
+        tapEffects.removeAll { now - $0.createdAt > 0.85 }
+        scheduleFXCleanup()
+    }
+
+    /// Clears expired tap ripple & decoy recoil markers so stationary boards can immediately pause `TimelineView`.
+    private func scheduleFXCleanup() {
+        fxCleanupTask?.cancel()
+        fxCleanupTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard !Task.isCancelled, let self else { return }
+            let now = MonotonicClock.nowSeconds()
+            self.tapEffects.removeAll { now - $0.createdAt >= 0.75 }
+            if self.lastWrongEntityIndex != nil && (now - self.lastWrongAtMonotonic) >= 0.62 {
+                self.lastWrongEntityIndex = nil
+            }
+        }
     }
 
     private func stopAllTasks() {
+        startTask?.cancel()
+        startTask = nil
         clockTickTask?.cancel()
         clockTickTask = nil
         phaseTransitionTask?.cancel()
@@ -817,6 +1206,8 @@ public final class WantedViewModel: ObservableObject {
         lockoutTask = nil
         goFlashTask?.cancel()
         goFlashTask = nil
+        fxCleanupTask?.cancel()
+        fxCleanupTask = nil
         showGoFlash = false
         isTapLockedOut = false
     }

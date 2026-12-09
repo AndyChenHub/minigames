@@ -360,7 +360,7 @@ public struct TriangleMathEngine: Sendable, Equatable {
             for c in 0..<(prev.count - 1) {
                 let a = prev[c]
                 let b = prev[c + 1]
-                let wantSubtract = rng.nextBool(probability: 0.42)
+                let wantSubtract = rng.nextBool(probability: 0.68)
                 if wantSubtract && a >= b && (a - b) >= 0 {
                     rowOps.append(.subtract)
                     nextRow.append(a - b)
@@ -469,8 +469,8 @@ public struct ConnectMazeEngine: Sendable, Equatable {
 
         var built: [ConnectMazeNode] = []
         built.reserveCapacity(total)
-        let padX = 0.11
-        let padY = 0.12
+        let padX = 0.09
+        let padY = 0.10
         let cellW = (1.0 - padX * 2.0) / Double(cols)
         let cellH = (1.0 - padY * 2.0) / Double(rows)
 
@@ -479,8 +479,8 @@ public struct ConnectMazeEngine: Sendable, Equatable {
             let pairIdx = order / 2
             let label = isLetter ? String(Self.letters[pairIdx]) : "\(pairIdx + 1)"
             let (r, c) = chosenSlots[order]
-            let jx = rng.nextDouble(in: -0.22...0.22) * cellW
-            let jy = rng.nextDouble(in: -0.20...0.20) * cellH
+            let jx = rng.nextDouble(in: -0.14...0.14) * cellW
+            let jy = rng.nextDouble(in: -0.12...0.12) * cellH
             let nx = DeterministicMath.clamp(padX + (Double(c) + 0.5) * cellW + jx, min: 0.10, max: 0.90)
             let ny = DeterministicMath.clamp(padY + (Double(r) + 0.5) * cellH + jy, min: 0.11, max: 0.89)
             built.append(ConnectMazeNode(id: order, label: label, isLetter: isLetter, normX: nx, normY: ny))
@@ -510,7 +510,7 @@ public enum CruncherColor: Int, CaseIterable, Codable, Hashable, Sendable {
         switch self {
         case .red: return 0xDC2626
         case .blue: return 0x2563EB
-        case .green: return 0x16A34A
+        case .green: return 0x059669
         case .ink: return 0x1F2937
         }
     }
@@ -618,7 +618,7 @@ public struct NumberCruncherEngine: Sendable, Equatable {
             query = .highestValue
         }
 
-        let targetCount = rng.nextInt(in: 2...min(7, itemCount - 2))
+        let targetCount = rng.nextInt(in: 1...min(8, itemCount - 2))
         let matchIndices = Set(rng.shuffled(Array(0..<itemCount)).prefix(targetCount))
         let maxValForHighest = rng.nextInt(in: 5...9)
         let highestIdx = rng.nextInt(in: 0...(itemCount - 1))
@@ -628,8 +628,10 @@ public struct NumberCruncherEngine: Sendable, Equatable {
 
         for i in 0..<itemCount {
             let (r, c) = chosenSlots[i]
-            let nx = 0.13 + (Double(c) + 0.5) * 0.185 + rng.nextDouble(in: -0.025...0.025)
-            let ny = 0.14 + (Double(r) + 0.5) * 0.18 + rng.nextDouble(in: -0.025...0.025)
+            let rawX = 0.14 + Double(c) * 0.24 + rng.nextDouble(in: -0.020...0.020)
+            let rawY = 0.15 + Double(r) * 0.233 + rng.nextDouble(in: -0.018...0.018)
+            let nx = DeterministicMath.clamp(rawX, min: 0.11, max: 0.89)
+            let ny = DeterministicMath.clamp(rawY, min: 0.11, max: 0.89)
             let phase = rng.nextDouble(in: 0...(Double.pi * 2.0))
 
             var val = rng.nextInt(in: 1...9)
@@ -791,7 +793,7 @@ public struct TimeLapseEngine: Sendable, Equatable {
         let startSteps = rng.nextInt(in: 0...(720 / step - 1))
         let startMinutes = startSteps * step
 
-        // Elapsed duration stays within 30m .. 6h 30m so forward clock delta is unambiguous
+        // Elapsed duration stays within 30m .. 6h 00m (Normal) / 6h 55m (Hard) so forward clock delta is unambiguous
         let minElapsedSteps = 30 / step
         let maxElapsedSteps = (difficulty >= 2 ? 415 : 360) / step
         let elapsedMinutes = rng.nextInt(in: minElapsedSteps...maxElapsedSteps) * step
@@ -814,7 +816,7 @@ public struct TimeLapseEngine: Sendable, Equatable {
             fallback += step
         }
 
-        let builtOptions = rng.shuffled(Array(optionMins)).map {
+        let builtOptions = rng.shuffled(optionMins.sorted()).map {
             TimeLapseOption(minutes: $0, label: formatDuration(minutes: $0))
         }
 

@@ -1,13 +1,15 @@
 import SwiftUI
 
-/// Unified full-screen host for all 12 Lumosity-style & DS Brain Age minigames.
+/// Unified full-screen host for all Brain Training minigames.
 /// Provides signature themed backdrops, non-overlapping top HUD, live joined-players-only P2P strip,
 /// synchronized 3-2-1-GO countdown overlay, exit confirmation dialog, disconnect banner, and results podium.
 public struct BrainGameHostView: View {
     @ObservedObject var session: BrainSessionViewModel
     let onExit: () -> Void
 
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showExitConfirm = false
+    @State private var isRestarting = false
 
     public init(session: BrainSessionViewModel, onExit: @escaping () -> Void) {
         self.session = session
@@ -28,6 +30,8 @@ public struct BrainGameHostView: View {
                     isLightTheme: isLightTheme,
                     accentColor: accentColor,
                     onPlayAgain: { difficulty in
+                        guard !isRestarting, session.phase == .finished else { return }
+                        isRestarting = true
                         if session.mode == .solo {
                             session.startSolo(
                                 gameId: session.gameId,
@@ -42,6 +46,8 @@ public struct BrainGameHostView: View {
                         }
                     },
                     onPlayAgainWithConfig: { nextConfig in
+                        guard !isRestarting, session.phase == .finished else { return }
+                        isRestarting = true
                         if session.mode == .solo {
                             session.saveSoloModePreference(
                                 useLives: nextConfig.resolvedUsesLives(for: session.gameId),
@@ -49,6 +55,7 @@ public struct BrainGameHostView: View {
                             )
                             session.startSolo(gameId: session.gameId, config: nextConfig)
                         } else if session.isHost {
+                            session.p2pSession.brainConfig = nextConfig
                             session.startMultiplayerAsHost(gameId: session.gameId)
                         }
                     },
@@ -57,8 +64,9 @@ public struct BrainGameHostView: View {
                         onExit()
                     }
                 )
+                .id(session.matchInstanceId)
             } else {
-                VStack(spacing: 8) {
+                VStack(spacing: 6) {
                     BrainTopHUD(
                         session: session,
                         isLightTheme: isLightTheme,
@@ -79,6 +87,7 @@ public struct BrainGameHostView: View {
                     ZStack {
                         activeGameBody
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .allowsHitTesting(session.phase == .playing && !session.isLocalEliminated)
 
                         if session.mode != .solo,
                            session.usesLives,
@@ -90,24 +99,32 @@ public struct BrainGameHostView: View {
                                     .font(.system(size: 30, weight: .bold))
                                     .foregroundStyle(ArcadeTheme.stampRed)
                                 Text("Out of lives")
-                                    .font(.system(size: 20, weight: .black, design: isLightTheme ? .serif : .rounded))
-                                    .foregroundStyle(ArcadeTheme.textPrimary)
+                                    .font(.system(size: 20, weight: isLightTheme ? .bold : .black, design: isLightTheme ? .serif : .rounded))
+                                    .foregroundStyle(isLightTheme ? ArcadeTheme.paperInk : ArcadeTheme.textPrimary)
                                 Text("Score \(session.localScore) — watching remaining players…")
-                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                    .font(.system(size: 12.5, weight: .semibold))
                                     .monospacedDigit()
-                                    .foregroundStyle(ArcadeTheme.textSecondary)
+                                    .foregroundStyle(isLightTheme ? ArcadeTheme.paperMuted : ArcadeTheme.textSecondary)
                                     .multilineTextAlignment(.center)
                             }
                             .padding(.horizontal, 24)
                             .padding(.vertical, 20)
-                            .consolePanel(cornerRadius: 22, fill: ArcadeTheme.surfaceRaised.opacity(0.95), borderColor: ArcadeTheme.stampRed.opacity(0.45))
+                            .background(
+                                (isLightTheme ? Color(hex: 0xFAF6EC).opacity(0.97) : ArcadeTheme.surfaceRaised.opacity(0.95)),
+                                in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .strokeBorder(ArcadeTheme.stampRed.opacity(0.45), lineWidth: 1.4)
+                            )
+                            .shadow(color: Color.black.opacity(isLightTheme ? 0.16 : 0.42), radius: 16, y: 6)
                             .padding(24)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .padding(.horizontal, 14)
-                .padding(.top, 6)
+                .padding(.top, 2)
                 .padding(.bottom, 12)
             }
 
@@ -133,7 +150,30 @@ public struct BrainGameHostView: View {
                 disconnectOverlay(message: msg)
             }
         }
+        .environment(\.colorScheme, isLightTheme ? .light : .dark)
         .statusBarHidden(true)
+        .onChange(of: session.matchInstanceId) { _, _ in
+            isRestarting = false
+        }
+        .onChange(of: session.phase) { _, newPhase in
+            if newPhase != .finished {
+                isRestarting = false
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if showExitConfirm {
+                session.pauseSolo()
+            } else {
+                session.handleScenePhase(newPhase)
+            }
+        }
+        .onChange(of: showExitConfirm) { _, isShowing in
+            if isShowing {
+                session.pauseSolo()
+            } else if scenePhase == .active {
+                session.resumeSolo()
+            }
+        }
         .confirmationDialog("Leave \(def.shortTitle)?", isPresented: $showExitConfirm, titleVisibility: .visible) {
             Button("Leave Game", role: .destructive) {
                 session.leaveMatch()
@@ -148,44 +188,60 @@ public struct BrainGameHostView: View {
         if isLightTheme {
             DSNotebookBackdrop()
         } else {
-            switch session.gameId {
-            case .speedMatch:
+            let palette = brainGymBackdropPalette(for: session.gameId)
+            ZStack {
                 LinearGradient(
-                    colors: [Color(red: 0.28, green: 0.12, blue: 0.10), Color(red: 0.12, green: 0.06, blue: 0.10)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ).ignoresSafeArea()
-            case .memoryMatrix:
-                LinearGradient(
-                    colors: [Color(red: 0.06, green: 0.17, blue: 0.21), Color(red: 0.04, green: 0.08, blue: 0.13)],
+                    colors: [palette.top, palette.bottom],
                     startPoint: .top,
                     endPoint: .bottom
-                ).ignoresSafeArea()
-            case .lostInMigration:
-                LinearGradient(
-                    colors: [Color(red: 0.30, green: 0.14, blue: 0.24), Color(red: 0.12, green: 0.08, blue: 0.18)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ).ignoresSafeArea()
-            case .colorMatch:
-                LinearGradient(
-                    colors: [Color(red: 0.20, green: 0.10, blue: 0.34), Color(red: 0.08, green: 0.06, blue: 0.16)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ).ignoresSafeArea()
-            case .chalkboardChallenge:
-                LinearGradient(
-                    colors: [Color(red: 0.07, green: 0.15, blue: 0.11), Color(red: 0.04, green: 0.08, blue: 0.06)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ).ignoresSafeArea()
-            default:
-                LinearGradient(
-                    colors: [Color(red: 0.04, green: 0.18, blue: 0.24), Color(red: 0.03, green: 0.09, blue: 0.14)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ).ignoresSafeArea()
+                )
+
+                RadialGradient(
+                    colors: [
+                        palette.primaryGlow.opacity(0.34),
+                        palette.primaryGlow.opacity(0.10),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.78, y: 0.14),
+                    startRadius: 12,
+                    endRadius: 340
+                )
+
+                RadialGradient(
+                    colors: [
+                        palette.secondaryGlow.opacity(0.22),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.18, y: 0.84),
+                    startRadius: 16,
+                    endRadius: 300
+                )
+
+                StageFilmGrainOverlay(opacity: 0.034)
             }
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func brainGymBackdropPalette(
+        for id: MinigameID
+    ) -> (top: Color, bottom: Color, primaryGlow: Color, secondaryGlow: Color) {
+        switch id {
+        case .speedMatch:
+            return (Color(hex: 0x1D0E0D), Color(hex: 0x0A080B), Color(hex: 0xE05A2B), Color(hex: 0x8F2418))
+        case .memoryMatrix:
+            return (Color(hex: 0x0A1B20), Color(hex: 0x080A0F), Color(hex: 0x14B8A6), Color(hex: 0x0F5C6E))
+        case .lostInMigration:
+            return (Color(hex: 0x1F101B), Color(hex: 0x0B0812), Color(hex: 0xE1486C), Color(hex: 0x6D2856))
+        case .colorMatch:
+            return (Color(hex: 0x170E26), Color(hex: 0x090810), Color(hex: 0x7C3AED), Color(hex: 0x4C1D95))
+        case .chalkboardChallenge:
+            return (Color(hex: 0x0B1A12), Color(hex: 0x080B09), Color(hex: 0x229954), Color(hex: 0x14532D))
+        case .echoPulse:
+            return (Color(hex: 0x1F190A), Color(hex: 0x0A0B12), Color(hex: 0xF59E0B), Color(hex: 0x0E7490))
+        default:
+            return (Color(hex: 0x081B22), Color(hex: 0x070A10), Color(hex: 0x10B981), Color(hex: 0x0E7490))
         }
     }
 
@@ -204,6 +260,8 @@ public struct BrainGameHostView: View {
             ChalkboardChallengeGameView(session: session)
         case .ebbAndFlow:
             EbbAndFlowGameView(session: session)
+        case .echoPulse:
+            EchoPulseGameView(session: session)
         case .lowToHigh:
             LowToHighGameView(session: session)
         case .headCount:
@@ -216,27 +274,34 @@ public struct BrainGameHostView: View {
             NumberCruncherGameView(session: session)
         case .timeLapse:
             TimeLapseGameView(session: session)
-        case .wanted, .timber, .mathletics:
+        case .wanted, .timber, .mathletics, .overload, .starSnatch:
             EmptyView()
         }
     }
 
     private func countdownSubtitle(for id: MinigameID) -> String {
+        let base: String
         switch id {
-        case .speedMatch: return "Match each card to the one before it"
-        case .memoryMatrix: return "Remember the glowing tiles (3 lives)"
-        case .lostInMigration: return "Swipe the way the center bird faces"
-        case .colorMatch: return "Compare top word meaning to bottom ink"
-        case .chalkboardChallenge: return "Pick the greater expression"
-        case .ebbAndFlow: return "Green means pointing, orange means moving"
-        case .lowToHigh: return "Tap 1 to hide, then recall in order (3 lives)"
-        case .headCount: return "Count who stays inside (3 lives)"
-        case .triangleMath: return "Solve down to the bottom tip"
-        case .connectMaze: return "Link A, 1, B, 2, C, 3 in order"
-        case .numberCruncher: return "Read the prompt and count fast"
-        case .timeLapse: return "Find the elapsed time between clocks"
-        case .wanted, .timber, .mathletics: return "Get ready"
+        case .speedMatch: base = "Match each card N cards back as levels rise"
+        case .memoryMatrix: base = "Remember the glowing tiles"
+        case .lostInMigration: base = "Swipe the way the center bird faces"
+        case .colorMatch: base = "Compare top word meaning to bottom ink"
+        case .chalkboardChallenge: base = "Pick the greater expression"
+        case .ebbAndFlow: base = "Green means pointing, orange means moving"
+        case .echoPulse: base = "Watch the ring glow, then echo the notes"
+        case .lowToHigh: base = "Tap 1 to hide, then recall in order"
+        case .headCount: base = "Count who stays inside"
+        case .triangleMath: base = "Solve down to the bottom tip"
+        case .connectMaze: base = "Link A, 1, B, 2, C, 3 in order"
+        case .numberCruncher: base = "Read the prompt and count fast"
+        case .timeLapse: base = "Find the elapsed time between clocks"
+        case .wanted, .timber, .mathletics, .overload, .starSnatch:
+            return "Get ready"
         }
+        let rule = session.usesLives
+            ? "\(session.maxLives) lives"
+            : "\(Int(session.config.durationSeconds.rounded()))s"
+        return "\(base) · \(rule)"
     }
 
     private func disconnectOverlay(message: String) -> some View {
@@ -247,7 +312,7 @@ public struct BrainGameHostView: View {
                     .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(ArcadeTheme.gold)
                 Text(message)
-                    .font(.system(size: 17, weight: .heavy, design: .rounded))
+                    .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(ArcadeTheme.textPrimary)
                     .multilineTextAlignment(.center)
                 Button {
@@ -255,22 +320,18 @@ public struct BrainGameHostView: View {
                     onExit()
                 } label: {
                     Text("Back to home")
-                        .font(.system(size: 15, weight: .black, design: .rounded))
-                        .foregroundStyle(ArcadeTheme.inkOnGold)
+                        .font(.system(size: 15.5, weight: .bold))
+                        .foregroundStyle(ArcadeTheme.stageInk)
                         .padding(.horizontal, 26)
-                        .padding(.vertical, 12)
+                        .frame(minHeight: 48)
                 }
-                .buttonStyle(
-                    TactileKeycapStyle(
-                        fill: ArcadeTheme.goldButtonGradient,
-                        lipColor: ArcadeTheme.goldLip,
-                        cornerRadius: 15,
-                        lipHeight: 3.5
-                    )
-                )
+                .buttonStyle(StageActionButtonStyle(variant: .primaryWhite, cornerRadius: 13))
             }
             .padding(26)
-            .consolePanel(cornerRadius: 24, fill: ArcadeTheme.surfaceRaised)
+            .background(ArcadeTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.45), radius: 20, y: 8)
+            .padding(24)
         }
     }
 }

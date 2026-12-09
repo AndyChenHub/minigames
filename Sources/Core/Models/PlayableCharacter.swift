@@ -36,6 +36,14 @@ public enum PlayableCharacter: String, Codable, Hashable, CaseIterable, Sendable
         }
     }
 
+    /// WCAG AA-safe tint for small character-name text placed on dark matte surfaces (`#0F1013` / `#1B1D22`).
+    public var darkSurfaceLabelHex: UInt32 {
+        switch self {
+        case .mario: return 0xFF5A5E
+        case .luigi, .peach, .yoshi: return primaryHex
+        }
+    }
+
     public var accentHex: UInt32 {
         switch self {
         case .mario: return 0x1D58C8
@@ -49,11 +57,15 @@ public enum PlayableCharacter: String, Codable, Hashable, CaseIterable, Sendable
         Color(hex: primaryHex)
     }
 
+    public var darkSurfaceLabelColor: Color {
+        Color(hex: darkSurfaceLabelHex)
+    }
+
     public var accentColor: Color {
         Color(hex: accentHex)
     }
 
-    /// Returns the other 3 characters in deterministic order for Solo AI party rosters.
+    /// Returns the other 3 characters in deterministic order.
     public var otherCharacters: [PlayableCharacter] {
         Self.allCases.filter { $0 != self }
     }

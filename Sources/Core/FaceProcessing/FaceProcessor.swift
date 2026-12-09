@@ -24,6 +24,9 @@ public enum FaceProcessor {
     public static let canonicalHeadOvalRect = CGRect(x: 12, y: 6, width: 232, height: 244)
 
     private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
+    private static let cachedOvalMaskCI: CIImage = buildFeatheredHeadOvalMaskCI(
+        size: CGSize(width: canonicalCanvasSize, height: canonicalCanvasSize)
+    )
 
     /// Processes a single uploaded UIImage and returns 1..6 uniformly refined 256x256 face cutouts.
     /// Runs off the main actor for silky UI responsiveness.
@@ -43,10 +46,6 @@ public enum FaceProcessor {
         let normalized = normalizeOrientationAndDownscale(rawImage, maxEdge: 1600)
         guard let cgImage = normalized.cgImage else { return [] }
 
-        let imgWidth = CGFloat(cgImage.width)
-        let imgHeight = CGFloat(cgImage.height)
-
-        // 1. Detect faces & landmarks via Vision
         let landmarksRequest = VNDetectFaceLandmarksRequest()
         let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
         do {
@@ -60,8 +59,8 @@ public enum FaceProcessor {
             .sorted { ($0.boundingBox.width * $0.boundingBox.height) > ($1.boundingBox.width * $1.boundingBox.height) }
             .prefix(maxFacesPerPhoto)
 
-        // 2. Attempt person segmentation once per photo (gracefully optional)
-        let personMaskImage = generatePersonMaskImage(for: cgImage, targetSize: CGSize(width: imgWidth, height: imgHeight))
+        // 2. Reuse the same Vision handler for optional person segmentation at native mask resolution
+        let personMaskImage = generatePersonMaskImage(using: handler)
 
         if detectedFaces.isEmpty {
             if let fallback = renderCenterFallbackCutout(from: normalized, personMask: personMaskImage) {
@@ -108,6 +107,7 @@ public enum FaceProcessor {
         var targetAnchor = CGPoint(x: canonicalCanvasSize * 0.5, y: 132.0)
         var referenceHeight = max(boxRect.width, boxRect.height)
 
+        var alignedFromEyes = false
         if let landmarks = observation.landmarks,
            let leftEyeCenter = averageLandmarkPoint(landmarks.leftEye, inside: bbox, imgW: imgW, imgH: imgH),
            let rightEyeCenter = averageLandmarkPoint(landmarks.rightEye, inside: bbox, imgW: imgW, imgH: imgH) {
@@ -128,9 +128,12 @@ public enum FaceProcessor {
                 // across different hairstyles, beards, and camera angles.
                 let eyeDerivedHeight = interOcular * 2.25
                 referenceHeight = (boxRect.height * 0.55) + (eyeDerivedHeight * 0.45)
+                alignedFromEyes = true
             }
-        } else if let rollNumber = observation.roll {
-            let rawRoll = CGFloat(rollNumber.doubleValue)
+        }
+        if !alignedFromEyes, let rollNumber = observation.roll {
+            // Vision reports roll CCW-positive (bottom-left coords), opposite UIKit top-left atan2(dy, dx).
+            let rawRoll = -CGFloat(rollNumber.doubleValue)
             rollRadians = max(-0.55, min(0.55, rawRoll))
         }
 
@@ -152,13 +155,14 @@ public enum FaceProcessor {
         // Render aligned person mask if available
         var usedSegmentation = false
         let alignedMask: UIImage?
-        if let personMask {
+        if let personMask, personMask.size.width > 0, personMask.size.height > 0 {
             let projected = renderAligned(
                 image: personMask,
                 sourceAnchor: sourceAnchor,
                 targetAnchor: targetAnchor,
                 rollRadians: rollRadians,
-                scale: uniformScale
+                scale: uniformScale,
+                drawSize: image.size
             )
             // Validate mask actually covers the center face region (guards against non-human subjects)
             if maskHasSufficientCenterCoverage(projected) {
@@ -209,13 +213,14 @@ public enum FaceProcessor {
 
         var usedSeg = false
         var alignedMask: UIImage?
-        if let personMask {
+        if let personMask, personMask.size.width > 0, personMask.size.height > 0 {
             let projected = renderAligned(
                 image: personMask,
                 sourceAnchor: sourceAnchor,
                 targetAnchor: targetAnchor,
                 rollRadians: 0,
-                scale: uniformScale
+                scale: uniformScale,
+                drawSize: image.size
             )
             if maskHasSufficientCenterCoverage(projected) {
                 alignedMask = projected
@@ -241,13 +246,15 @@ public enum FaceProcessor {
         sourceAnchor: CGPoint,
         targetAnchor: CGPoint,
         rollRadians: CGFloat,
-        scale: CGFloat
+        scale: CGFloat,
+        drawSize: CGSize? = nil
     ) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
         format.opaque = false
         let canvas = CGSize(width: canonicalCanvasSize, height: canonicalCanvasSize)
         let renderer = UIGraphicsImageRenderer(size: canvas, format: format)
+        let resolvedDrawSize = drawSize ?? image.size
 
         return renderer.image { ctx in
             let cg = ctx.cgContext
@@ -256,7 +263,7 @@ public enum FaceProcessor {
             cg.rotate(by: -rollRadians)
             cg.scaleBy(x: scale, y: scale)
             cg.translateBy(x: -sourceAnchor.x, y: -sourceAnchor.y)
-            image.draw(in: CGRect(origin: .zero, size: image.size))
+            image.draw(in: CGRect(origin: .zero, size: resolvedDrawSize))
         }
     }
 
@@ -273,7 +280,7 @@ public enum FaceProcessor {
         let maskedFace: UIImage
         if let faceCG = faceImage.cgImage {
             let faceCI = CIImage(cgImage: faceCG)
-            let ovalMaskCI = makeFeatheredHeadOvalMaskCI(size: canvasSize)
+            let ovalMaskCI = cachedOvalMaskCI
 
             let combinedMaskCI: CIImage
             if let personMaskCG = personMask?.cgImage {
@@ -309,9 +316,11 @@ public enum FaceProcessor {
             maskedFace = faceImage
         }
 
-        // Normalize visible opaque pixel bounds so EVERY cutout (segmented human, short/tall hair,
-        // or oval fallback) occupies the exact same canonical 232px visual diameter inside 256x256!
-        let sizeMatchedFace = normalizeVisibleBounds(of: maskedFace, targetSpan: 232.0)
+        // Only rescale visible opaque bounds when person segmentation altered the silhouette.
+        // Unsegmented portraits already fill `canonicalHeadOvalRect` flush with the oval sticker rim.
+        let sizeMatchedFace = (personMask != nil)
+            ? normalizeVisibleBounds(of: maskedFace, targetSpan: 232.0)
+            : maskedFace
 
         // Add subtle crisp arcade rim/drop shadow so heads separate crisply when overlapping
         let format = UIGraphicsImageRendererFormat()
@@ -417,7 +426,7 @@ public enum FaceProcessor {
         }
     }
 
-    private static func makeFeatheredHeadOvalMaskCI(size: CGSize) -> CIImage {
+    private static func buildFeatheredHeadOvalMaskCI(size: CGSize) -> CIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
         format.opaque = true
@@ -440,23 +449,17 @@ public enum FaceProcessor {
             .cropped(to: rect)
     }
 
-    private static func generatePersonMaskImage(for cgImage: CGImage, targetSize: CGSize) -> UIImage? {
+    private static func generatePersonMaskImage(using handler: VNImageRequestHandler) -> UIImage? {
         let request = VNGeneratePersonSegmentationRequest()
         request.qualityLevel = .balanced
         request.outputPixelFormat = kCVPixelFormatType_OneComponent8
 
-        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
         do {
             try handler.perform([request])
             guard let pixelBuffer = request.results?.first?.pixelBuffer else { return nil }
             let maskCI = CIImage(cvPixelBuffer: pixelBuffer)
-            let scaleX = targetSize.width / max(1, maskCI.extent.width)
-            let scaleY = targetSize.height / max(1, maskCI.extent.height)
-            let scaled = maskCI.transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
-            guard let outCG = sharedCIContext.createCGImage(
-                scaled,
-                from: CGRect(origin: .zero, size: targetSize)
-            ) else {
+            guard !maskCI.extent.isEmpty,
+                  let outCG = sharedCIContext.createCGImage(maskCI, from: maskCI.extent) else {
                 return nil
             }
             return UIImage(cgImage: outCG, scale: 1.0, orientation: .up)
@@ -549,11 +552,14 @@ public enum FaceProcessor {
     private static func normalizeOrientationAndDownscale(_ image: UIImage, maxEdge: CGFloat) -> UIImage {
         let origSize = image.size
         guard origSize.width > 0 && origSize.height > 0 else { return image }
-        let longest = max(origSize.width, origSize.height)
+        let imgScale = max(1.0, image.scale)
+        let pixelW = origSize.width * imgScale
+        let pixelH = origSize.height * imgScale
+        let longest = max(pixelW, pixelH)
         let ratio = longest > maxEdge ? (maxEdge / longest) : 1.0
         let targetSize = CGSize(
-            width: max(1, (origSize.width * ratio).rounded()),
-            height: max(1, (origSize.height * ratio).rounded())
+            width: max(1, (pixelW * ratio).rounded()),
+            height: max(1, (pixelH * ratio).rounded())
         )
 
         let format = UIGraphicsImageRendererFormat()

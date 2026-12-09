@@ -79,7 +79,7 @@ public struct GitHubUpdateInfo: Equatable, Sendable {
     }
 }
 
-/// Summary of the latest commit on `main`, mirrored from `doggydaycare`'s updater readout.
+/// Summary of the latest commit on `main` displayed in the sideload updater modal.
 public struct GitHubCommitInfo: Equatable, Sendable {
     public let sha: String
     public let message: String
@@ -97,22 +97,81 @@ public struct GitHubCommitInfo: Equatable, Sendable {
 }
 
 public enum UpdateInstallRoute: Equatable, Sendable {
-    /// Native iOS `itms-services://` OTA self-install (available whenever CI signs the `.ipa` with a cert).
+    /// Signed OTA manifest self-install when release artifacts include an enterprise/ad-hoc certificate.
     case nativeOTA(URL)
-    /// Direct remote-IPA handoff to an installed sideloader supporting a documented install URL scheme.
+    /// Direct remote-package handoff to an installed sideloader supporting a documented install URL scheme.
     case sideloaderScheme(name: String, url: URL)
-    /// Download the `.ipa` inside the app with live progress, then auto-present "Open In" (e.g. FlareStore).
+    /// Download the release package inside the app with live progress, then present "Open In".
     case inAppDownloadAndOpenIn(ipaURL: URL, detectedSignerName: String?)
-    /// Fallback web page when no `.ipa` URL is available.
+    /// Fallback web page when no direct archive URL is available.
     case webFallback(URL)
 }
 
+#if APP_STORE_BUILD
+/// Inert version readout stub compiled when targeting App Store distribution so no external update checks,
+/// sideloader scheme queries, manifest installers, or package download hooks are present in the binary.
+@MainActor
+public final class GitHubUpdater: ObservableObject {
+    @Published public private(set) var latestRelease: GitHubUpdateInfo? = nil
+    @Published public private(set) var isUpdateAvailable: Bool = false
+    @Published public private(set) var isChecking: Bool = false
+    @Published public private(set) var isDownloading: Bool = false
+    @Published public private(set) var downloadProgress: Double = 0.0
+    @Published public private(set) var downloadedBytes: Int64 = 0
+    @Published public private(set) var expectedBytes: Int64 = 0
+    @Published public private(set) var downloadedIPAURL: URL? = nil
+    @Published public private(set) var downloadedVersion: String? = nil
+    @Published public private(set) var lastCheckedAt: Date? = nil
+    @Published public private(set) var statusMessage: String? = nil
+    @Published public private(set) var latestCommit: GitHubCommitInfo? = nil
+    @Published public private(set) var remoteOTAManifest: OTAManifestDTO? = nil
+    @Published public private(set) var activeOTAMetadata: OTABundleMetadata? = nil
+    @Published public private(set) var isOTAUpdateAvailable: Bool = false
+    @Published public private(set) var isApplyingOTA: Bool = false
+    @Published public private(set) var otaProgress: Double = 0.0
+    @Published public private(set) var otaStatusMessage: String? = nil
+    @Published public private(set) var otaRevision: Int = 0
+    @Published public var autoSyncAssetsOnLaunch: Bool = false
+
+    public var onOTAAssetsChanged: (() -> Void)?
+    public let installedVersion: String
+    public let installedBuild: Int
+
+    public var hasAnyUpdateAvailable: Bool { false }
+    public var usesInAppDownloadFlow: Bool { false }
+    public var activeBannerMessage: String? { nil }
+
+    public var installedSemVer: SemVer {
+        SemVer(parsing: installedVersion, build: installedBuild) ?? SemVer(major: 1, minor: 0, patch: 0, build: installedBuild)
+    }
+
+    public init(otaStore: OTAAssetStore = .shared) {
+        _ = otaStore
+        let info = Bundle.main.infoDictionary ?? [:]
+        self.installedVersion = (info["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+        self.installedBuild = Int((info["CFBundleVersion"] as? String) ?? "1") ?? 1
+    }
+
+    public func checkForUpdates(silent: Bool = false) async {
+        _ = silent
+    }
+
+    public func runInstantOTAUpdate(silent: Bool = false) async {
+        _ = silent
+    }
+
+    public func revertOTAUpdate() {}
+    public func performOneTapUpdate() {}
+    public func cancelDownload() {}
+    public func openDownloadedIPAInInstaller() {}
+}
+#else
 /// Checks GitHub Releases and the AltStore/SideStore/FlareStore `source.json` feed directly
-/// so the user can update the iOS app in one tap:
+/// so sideload builds can update smoothly:
 /// 1. Signed OTA (`itms-services://`) -> native iOS automatic download & install in place.
 /// 2. Supported direct-install sideloader schemes (`sidestore`, `altstore`, `altstore-classic`, `livecontainer`, `feather`).
-/// 3. In-app `.ipa` download with live progress + automatic `UIDocumentInteractionController` / Share Sheet handoff
-///    straight into **FlareStore** (or ESign / KSign / any installed `.ipa` signer) without Safari Downloads clutter.
+/// 3. In-app `.ipa` download with live progress + `UIDocumentInteractionController` / Share Sheet handoff
+///    into FlareStore (or ESign / KSign / any installed `.ipa` signer).
 @MainActor
 public final class GitHubUpdater: ObservableObject {
     @Published public private(set) var latestRelease: GitHubUpdateInfo?
@@ -127,7 +186,7 @@ public final class GitHubUpdater: ObservableObject {
     @Published public private(set) var lastCheckedAt: Date?
     @Published public private(set) var statusMessage: String?
 
-    // Instant raw-GitHub OTA asset/config sync state (mirrors doggydaycare's boot.js / ui.js updater)
+    // Instant raw-GitHub OTA asset/config sync state
     @Published public private(set) var latestCommit: GitHubCommitInfo?
     @Published public private(set) var remoteOTAManifest: OTAManifestDTO?
     @Published public private(set) var activeOTAMetadata: OTABundleMetadata?
@@ -151,22 +210,56 @@ public final class GitHubUpdater: ObservableObject {
     public let installedBuild: Int
 
     private static let autoSyncDefaultsKey = "minigames.autoSyncAssetsOnLaunch"
+    private static let defaultRepoSlug = "AndyChenHub/minigames"
+
+    private static let byteCountFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = [.useMB, .useKB]
+        formatter.countStyle = .file
+        return formatter
+    }()
+
+    private static let isoFractionalParser: ISO8601DateFormatter = {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return parser
+    }()
+
+    private static let isoBasicParser = ISO8601DateFormatter()
+
+    private static let commitDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
     private let otaStore: OTAAssetStore
     private var activeDownloadSession: URLSession?
     private var activeDownloadTask: URLSessionDownloadTask?
     private var activeDownloadDelegate: IPADownloadDelegate?
     private var documentInteractionController: UIDocumentInteractionController?
 
+    private static func safeURL(_ string: String, fallback: String = "https://github.com/AndyChenHub/minigames/releases") -> URL {
+        URL(string: string) ?? URL(string: fallback) ?? URL(fileURLWithPath: "/")
+    }
+
     public var rawMainBaseURLString: String {
         "https://raw.githubusercontent.com/\(repoSlug)/main/"
     }
 
     public var otaManifestRawURL: URL {
-        URL(string: "\(rawMainBaseURLString)docs/ota-manifest.json")!
+        Self.safeURL(
+            "\(rawMainBaseURLString)docs/ota-manifest.json",
+            fallback: "https://raw.githubusercontent.com/\(Self.defaultRepoSlug)/main/docs/ota-manifest.json"
+        )
     }
 
     public var sourceJSONURL: URL {
-        URL(string: "https://raw.githubusercontent.com/\(repoSlug)/main/docs/source.json")!
+        Self.safeURL(
+            "https://raw.githubusercontent.com/\(repoSlug)/main/docs/source.json",
+            fallback: "https://raw.githubusercontent.com/\(Self.defaultRepoSlug)/main/docs/source.json"
+        )
     }
 
     public var installPortalURL: URL {
@@ -174,7 +267,7 @@ public final class GitHubUpdater: ObservableObject {
     }
 
     public var repoReleasesURL: URL {
-        URL(string: "https://github.com/\(repoSlug)/releases")!
+        Self.safeURL("https://github.com/\(repoSlug)/releases")
     }
 
     public var directIPADownloadOrReleasesURL: URL {
@@ -223,7 +316,9 @@ public final class GitHubUpdater: ObservableObject {
     public init(otaStore: OTAAssetStore = .shared) {
         let info = Bundle.main.infoDictionary ?? [:]
         self.otaStore = otaStore
-        self.repoSlug = (info["MinigamesGitHubRepo"] as? String) ?? "AndyChenHub/minigames"
+        let rawSlug = ((info["MinigamesGitHubRepo"] as? String) ?? Self.defaultRepoSlug)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.repoSlug = rawSlug.isEmpty ? Self.defaultRepoSlug : rawSlug
         self.pagesBaseURLString = ((info["MinigamesPagesURL"] as? String) ?? "https://andychenhub.github.io/minigames")
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         self.installedVersion = (info["CFBundleShortVersionString"] as? String) ?? "1.0.0"
@@ -379,7 +474,6 @@ public final class GitHubUpdater: ObservableObject {
             lastCheckedAt = Date()
         }
 
-        // Fetch AltStore source.json, GitHub Releases API, live OTA asset manifest, and latest main commit in parallel.
         async let sourceResult = fetchFromAltStoreSource()
         async let apiResult = fetchFromGitHubReleasesAPI()
         async let otaResult = fetchOTAManifest()
@@ -408,7 +502,7 @@ public final class GitHubUpdater: ObservableObject {
             if !silent && remoteOTAManifest == nil && latestCommit == nil {
                 statusMessage = "Could not reach GitHub right now — check your internet connection."
             } else if !silent && isOTAUpdateAvailable, let m = remoteOTAManifest {
-                statusMessage = "Live asset update v\(m.assetVersion) is ready from GitHub!"
+                statusMessage = "Live asset update v\(m.assetVersion) is ready from GitHub."
             }
             if silent && shouldAutoSyncOTA {
                 await runInstantOTAUpdate(silent: true)
@@ -416,7 +510,6 @@ public final class GitHubUpdater: ObservableObject {
             return
         }
 
-        // Preserve otaManifestURL when GitHub API and source.json point to the same version
         if best.otaManifestURL == nil,
            let matchingManifest = candidates.first(where: { $0.version == best.version && $0.otaManifestURL != nil })?.otaManifestURL {
             best = GitHubUpdateInfo(
@@ -457,7 +550,7 @@ public final class GitHubUpdater: ObservableObject {
         autoSyncAssetsOnLaunch
             && isOTAUpdateAvailable
             && !isApplyingOTA
-            && !ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
+            && !ArcadeTheme.isUITestQuiesce
     }
 
     private func refreshOTAAvailability() {
@@ -474,7 +567,7 @@ public final class GitHubUpdater: ObservableObject {
     }
 
     /// Pulls `docs/ota-manifest.json` and every listed portrait/config asset straight from
-    /// `raw.githubusercontent.com/<repo>/main/`, verifies integrity (SHA-256 + PNG/JSON validation),
+    /// `raw.githubusercontent.com/<repo>/main/`, verifies SHA-256 and PNG/JSON payloads once off the main actor,
     /// swaps atomically into `Application Support`, and reloads portrait caches immediately.
     public func runInstantOTAUpdate(silent: Bool = false) async {
         guard !isApplyingOTA else { return }
@@ -508,9 +601,14 @@ public final class GitHubUpdater: ObservableObject {
         remoteOTAManifest = manifest
 
         do {
-            try OTAAssetStore.validateManifest(manifest, installedVersion: installedSemVer)
+            let installedVer = installedSemVer
+            try OTAAssetStore.validateManifest(manifest, installedVersion: installedVer)
 
             var payloads: [String: Data] = [:]
+            var decodedPayloads: [String: OTAAssetStore.ValidatedPayload] = [:]
+            payloads.reserveCapacity(manifest.files.count)
+            decodedPayloads.reserveCapacity(manifest.files.count)
+
             let total = manifest.files.count
             for (offset, entry) in manifest.files.enumerated() {
                 let step = offset + 1
@@ -524,17 +622,28 @@ public final class GitHubUpdater: ObservableObject {
                     throw OTAAssetError.invalidRemotePath(entry.path)
                 }
                 let data = try await fetchRawBytes(from: fileURL)
-                try OTAAssetStore.validatePayload(data, for: entry)
+                let decoded = try await Task.detached(priority: .userInitiated) {
+                    try OTAAssetStore.validateAndDecodePayload(data, for: entry)
+                }.value
                 payloads[entry.key] = data
+                decodedPayloads[entry.key] = decoded
             }
 
-            let activated = try otaStore.stageAndActivate(
-                manifest: manifest,
-                payloads: payloads,
-                commitSHA: latestCommit?.sha,
-                commitMessage: latestCommit?.message,
-                installedVersion: installedSemVer
-            )
+            let store = otaStore
+            let immutablePayloads = payloads
+            let immutableDecoded = decodedPayloads
+            let commitSHA = latestCommit?.sha
+            let commitMessage = latestCommit?.message
+            let activated = try await Task.detached(priority: .userInitiated) {
+                try store.stageAndActivatePrevalidated(
+                    manifest: manifest,
+                    payloads: immutablePayloads,
+                    decodedPayloads: immutableDecoded,
+                    commitSHA: commitSHA,
+                    commitMessage: commitMessage,
+                    installedVersion: installedVer
+                )
+            }.value
 
             activeOTAMetadata = activated
             isOTAUpdateAvailable = false
@@ -543,7 +652,7 @@ public final class GitHubUpdater: ObservableObject {
             onOTAAssetsChanged?()
 
             let shaNote = activated.shortSHA.map { " · #\($0)" } ?? ""
-            otaStatusMessage = "Live assets synced (v\(activated.assetVersion)\(shaNote)) — reloaded in-app!"
+            otaStatusMessage = "Live assets synced (v\(activated.assetVersion)\(shaNote)) — reloaded in-app."
             if !silent {
                 ArcadeFeedback.shared.playButtonTap()
             }
@@ -654,15 +763,10 @@ public final class GitHubUpdater: ObservableObject {
         }
     }
 
-    /// Executes the single-tap update flow automatically:
-    /// - Signed OTA builds open `itms-services://` (native iOS install alert straight onto Home Screen).
-    /// - Documented sideloader schemes hand the remote `.ipa` straight to SideStore/AltStore/LiveContainer/Feather.
-    /// - Unsigned builds on FlareStore / other devices download the `.ipa` inside the app with live progress
-    ///   and immediately open iOS's **Open In / Share** sheet straight to FlareStore!
+    /// Executes the single-tap update flow automatically based on the resolved sideload install route.
     public func performOneTapUpdate() {
         guard !isDownloading else { return }
 
-        // If we already downloaded this exact version's `.ipa`, re-present the installer handoff immediately!
         if let cached = downloadedIPAURL,
            downloadedVersion == latestRelease?.version,
            FileManager.default.fileExists(atPath: cached.path) {
@@ -739,9 +843,7 @@ public final class GitHubUpdater: ObservableObject {
     }
 
     public var formattedDownloadBytes: String {
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useMB, .useKB]
-        formatter.countStyle = .file
+        let formatter = Self.byteCountFormatter
         let got = formatter.string(fromByteCount: downloadedBytes)
         if expectedBytes > 0 {
             let total = formatter.string(fromByteCount: expectedBytes)
@@ -752,8 +854,25 @@ public final class GitHubUpdater: ObservableObject {
 
     // MARK: - In-App .IPA Download & Native Open-In Handoff
 
+    private func pruneStaleDownloadedIPAs() {
+        let fm = FileManager.default
+        let tmpDir = fm.temporaryDirectory
+        guard let items = try? fm.contentsOfDirectory(at: tmpDir, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for url in items {
+            let name = url.lastPathComponent
+            if name.hasPrefix("Minigames-") && name.hasSuffix(".ipa") {
+                try? fm.removeItem(at: url)
+            }
+        }
+    }
+
     private func startInAppIPADownload(from url: URL, version: String, signerHint: String?) {
         cancelDownload()
+        pruneStaleDownloadedIPAs()
+        downloadedIPAURL = nil
+        downloadedVersion = nil
         isDownloading = true
         downloadProgress = 0.0
         downloadedBytes = 0
@@ -791,7 +910,7 @@ public final class GitHubUpdater: ObservableObject {
                         self.downloadedIPAURL = localURL
                         self.downloadedVersion = version
                         let targetName = signerHint ?? "FlareStore"
-                        self.statusMessage = "Downloaded v\(version)! Choose \(targetName) to sign & install."
+                        self.statusMessage = "Downloaded v\(version). Choose \(targetName) to sign & install."
                         self.presentInstallerHandoff(for: localURL, signerHint: signerHint)
 
                     case .failure(let error):
@@ -820,7 +939,7 @@ public final class GitHubUpdater: ObservableObject {
 
     private func presentInstallerHandoff(for localIPAURL: URL, signerHint: String?) {
         guard let presenter = Self.topmostViewController() else {
-            statusMessage = "Downloaded! Tap Install again to open in \(signerHint ?? "FlareStore")."
+            statusMessage = "Downloaded. Tap Install again to open in \(signerHint ?? "FlareStore")."
             return
         }
 
@@ -831,7 +950,6 @@ public final class GitHubUpdater: ObservableObject {
             height: 2
         )
 
-        // Prefer UIDocumentInteractionController's native "Open In..." menu (surfaces FlareStore / ESign / KSign directly)
         let docController = UIDocumentInteractionController(url: localIPAURL)
         docController.uti = "com.apple.itunes.ipa"
         docController.name = localIPAURL.lastPathComponent
@@ -841,7 +959,6 @@ public final class GitHubUpdater: ObservableObject {
             return
         }
 
-        // Fallback to standard iOS Share Sheet with the downloaded .ipa file URL
         let activity = UIActivityViewController(activityItems: [localIPAURL], applicationActivities: nil)
         if let popover = activity.popoverPresentationController {
             popover.sourceView = presenter.view
@@ -958,11 +1075,17 @@ public final class GitHubUpdater: ObservableObject {
             let ipaAssets = dto.assets.filter { $0.name.lowercased().hasSuffix(".ipa") }
             let ipaAsset = ipaAssets.first(where: { !$0.name.lowercased().contains("latest") }) ?? ipaAssets.first
             let buildNum = extractBuildNumber(from: dto.tag_name) ?? extractBuildNumber(from: dto.body ?? "") ?? 0
+            let notes: String
+            if let body = dto.body, !body.isEmpty {
+                notes = body
+            } else {
+                notes = "Automated build from GitHub."
+            }
 
             return GitHubUpdateInfo(
                 version: cleanVersion,
                 buildNumber: buildNum,
-                releaseNotes: (dto.body?.isEmpty == false ? dto.body! : "Automated build from GitHub."),
+                releaseNotes: notes,
                 publishedDate: dto.published_at,
                 ipaDownloadURL: ipaAsset.flatMap { URL(string: $0.browser_download_url) },
                 otaManifestURL: nil,
@@ -1047,14 +1170,9 @@ public final class GitHubUpdater: ObservableObject {
     }
 
     private static func formatCommitDate(_ iso: String) -> String? {
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = parser.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
+        let date = isoFractionalParser.date(from: iso) ?? isoBasicParser.date(from: iso)
         guard let date else { return nil }
-        let out = DateFormatter()
-        out.dateStyle = .medium
-        out.timeStyle = .short
-        return out.string(from: date)
+        return commitDateFormatter.string(from: date)
     }
 
     private func extractBuildNumber(from text: String) -> Int? {
@@ -1133,8 +1251,8 @@ private final class IPADownloadDelegate: NSObject, URLSessionDownloadDelegate, @
             let header = try handle.read(upToCount: 2) ?? Data()
             try handle.close()
 
-            let attrs = try FileManager.default.attributesOfItem(atPath: location.path)
-            let fileSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+            let values = try location.resourceValues(forKeys: [.fileSizeKey])
+            let fileSize = Int64(values.fileSize ?? 0)
 
             // Valid .ipa archives are ZIP files starting with "PK" (0x50, 0x4B)
             guard fileSize > 10_000, header.count == 2, header[0] == 0x50, header[1] == 0x4B else {
@@ -1174,3 +1292,4 @@ private final class IPADownloadDelegate: NSObject, URLSessionDownloadDelegate, @
         onCompletion(result)
     }
 }
+#endif

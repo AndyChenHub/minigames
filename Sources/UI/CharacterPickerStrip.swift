@@ -9,7 +9,7 @@ public enum CharacterPortraitCache {
         if let cached = images[character] {
             return cached
         }
-        let rendered = CharacterSpriteRenderer.renderPortrait(for: character, size: 256)
+        let rendered = CharacterSpriteRenderer.renderPortrait(for: character, size: 384)
         images[character] = rendered
         return rendered
     }
@@ -20,15 +20,16 @@ public enum CharacterPortraitCache {
     }
 }
 
-/// Sleek tactile 4-character selector dock for Mario, Luigi, Peach, and Yoshi.
-/// Supports standalone display on Home and borderless embedded display inside Lobby.
+/// Tactile 4-character selector dock for Mario, Luigi, Peach, and Yoshi aligned with the
+/// pure-white active stage grammar shared with `HomeView`.
 public struct CharacterPickerStrip: View {
     @Binding var selected: PlayableCharacter
     var title: String = "Playing as"
     var isEmbedded: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
+    @ScaledMetric(relativeTo: .caption) private var headerSize: CGFloat = 12
+    @ScaledMetric(relativeTo: .caption2) private var chipLabelSize: CGFloat = 11.5
 
     public init(
         selected: Binding<PlayableCharacter>,
@@ -44,25 +45,25 @@ public struct CharacterPickerStrip: View {
         let content = VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text(title)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .font(.system(size: min(headerSize, 15), weight: .semibold))
                     .foregroundStyle(ArcadeTheme.textSecondary)
 
                 Text(selected.displayName)
-                    .font(.system(size: 12, weight: .heavy, design: .rounded))
-                    .foregroundStyle(selected.primaryColor)
+                    .font(.system(size: min(headerSize, 15), weight: .bold))
+                    .foregroundStyle(selected.darkSurfaceLabelColor)
 
                 Spacer()
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 ForEach(PlayableCharacter.allCases) { character in
                     let isSelected = (character == selected)
                     Button {
                         ArcadeFeedback.shared.playButtonTap()
-                        if isUITestQuiesce || reduceMotion {
+                        if ArcadeTheme.isUITestQuiesce || reduceMotion {
                             selected = character
                         } else {
-                            withAnimation(.spring(response: 0.24, dampingFraction: 0.72)) {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.74)) {
                                 selected = character
                             }
                         }
@@ -71,60 +72,60 @@ public struct CharacterPickerStrip: View {
                             ZStack {
                                 Circle()
                                     .fill(
-                                        isSelected
-                                            ? character.primaryColor.opacity(0.28)
-                                            : ArcadeTheme.surfaceWell
+                                        character.primaryColor.opacity(isSelected ? 0.24 : 0.22)
                                     )
-                                    .frame(width: 44, height: 44)
+                                    .frame(width: 40, height: 40)
 
                                 Image(uiImage: CharacterPortraitCache.portrait(for: character))
                                     .resizable()
                                     .interpolation(.high)
                                     .scaledToFit()
-                                    .frame(width: 36, height: 36)
-                                    .saturation(isSelected ? 1.08 : 0.78)
-                                    .opacity(isSelected ? 1.0 : 0.80)
+                                    .frame(width: 32, height: 32)
+                                    .opacity(isSelected ? 1.0 : 0.84)
                             }
                             .overlay(
                                 Circle()
                                     .stroke(
-                                        isSelected ? character.primaryColor : Color.white.opacity(0.10),
-                                        lineWidth: isSelected ? 2.4 : 1.0
+                                        isSelected ? character.primaryColor : Color.white.opacity(0.18),
+                                        lineWidth: isSelected ? 2.2 : 1.0
                                     )
                             )
-                            .shadow(
-                                color: isSelected ? character.primaryColor.opacity(0.38) : .clear,
-                                radius: 6,
-                                y: 2
-                            )
-                            .scaleEffect(isSelected ? 1.04 : 0.96)
 
                             Text(character.displayName)
-                                .font(.system(size: 11, weight: isSelected ? .heavy : .semibold, design: .rounded))
-                                .foregroundStyle(isSelected ? ArcadeTheme.textPrimary : ArcadeTheme.textTertiary)
+                                .font(.system(size: min(chipLabelSize, 13.5), weight: isSelected ? .bold : .semibold))
+                                .foregroundStyle(isSelected ? ArcadeTheme.stageInk : ArcadeTheme.stageWhite)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-
-                            Capsule()
-                                .fill(isSelected ? character.primaryColor : Color.clear)
-                                .frame(width: 16, height: 3)
+                                .minimumScaleFactor(0.82)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.top, 7)
-                        .padding(.bottom, 5)
+                        .frame(minHeight: 68)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 6)
                         .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(isSelected ? character.primaryColor.opacity(0.12) : Color.clear)
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .fill(isSelected ? ArcadeTheme.stageWhite : Color.white.opacity(0.06))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? Color.white : Color.white.opacity(0.12),
+                                    lineWidth: 1.0
+                                )
+                        )
+                        .shadow(
+                            color: isSelected ? Color.black.opacity(0.28) : .clear,
+                            radius: 8,
+                            y: 4
                         )
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Play as \(character.displayName)\(isSelected ? ", selected" : "")")
+                    .accessibilityLabel("Play as \(character.displayName)")
                     .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                     .accessibilityIdentifier("character.\(character.rawValue)")
                 }
             }
             .padding(4)
-            .background(ArcadeTheme.surfaceWell.opacity(0.85), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+            .background(ArcadeTheme.surfaceWell.opacity(0.90), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
 
         if isEmbedded {
@@ -135,7 +136,7 @@ public struct CharacterPickerStrip: View {
             content
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .consolePanel(cornerRadius: 21, fill: ArcadeTheme.surfaceRaised)
+                .consolePanel(cornerRadius: 20, fill: ArcadeTheme.surfaceRaised)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("characterPicker.container")
         }

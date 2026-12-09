@@ -69,7 +69,7 @@ public struct MathleticsEngine: Sendable, Equatable {
     }
 
     /// Evaluates the player's submitted integer answer in O(1) time and advances immediately
-    /// to the next deterministic question for zero-latency 60-second speed play.
+    /// to the next deterministic question for zero-latency speed play.
     @discardableResult
     public mutating func submitAnswer(_ submitted: Int) -> MathleticsSubmitOutcome {
         let answered = currentQuestion
@@ -89,12 +89,54 @@ public struct MathleticsEngine: Sendable, Equatable {
         }
     }
 
-    /// Deterministically generates question `index` for `(seed, level)`.
-    /// Guarantees clean, positive integer answers with no remainders or negative numbers.
+    /// Deterministically generates question `index` for `(seed, level)` in O(1) time.
+    /// Guarantees clean, positive integer answers with no remainders, no negatives,
+    /// and suppresses back-to-back identical expressions via stateless re-salting.
     public static func question(at index: Int, seed: UInt64, level: Int) -> MathleticsQuestion {
         let safeIndex = max(0, index)
         let clampedLevel = max(1, min(3, level))
-        let salt = UInt64(safeIndex &+ 1) &* 0x9E37_79B9_7F4A_7C15 ^ UInt64(clampedLevel &* 31)
+        let base = rawQuestion(at: safeIndex, seed: seed, level: clampedLevel, attempt: 0)
+        guard safeIndex > 0 else { return base }
+
+        let prev = resolvedPreviousBase(at: safeIndex - 1, seed: seed, level: clampedLevel)
+        if !isSameExpression(base, prev) {
+            return base
+        }
+        for attempt in UInt64(1)...6 {
+            let candidate = rawQuestion(at: safeIndex, seed: seed, level: clampedLevel, attempt: attempt)
+            if !isSameExpression(candidate, prev) {
+                return candidate
+            }
+        }
+        return base
+    }
+
+    private static func resolvedPreviousBase(at prevIndex: Int, seed: UInt64, level: Int) -> MathleticsQuestion {
+        let p0 = rawQuestion(at: prevIndex, seed: seed, level: level, attempt: 0)
+        guard prevIndex > 0 else { return p0 }
+        let pp0 = rawQuestion(at: prevIndex - 1, seed: seed, level: level, attempt: 0)
+        guard isSameExpression(p0, pp0) else { return p0 }
+        for attempt in UInt64(1)...6 {
+            let alt = rawQuestion(at: prevIndex, seed: seed, level: level, attempt: attempt)
+            if !isSameExpression(alt, pp0) {
+                return alt
+            }
+        }
+        return p0
+    }
+
+    private static func isSameExpression(_ lhs: MathleticsQuestion, _ rhs: MathleticsQuestion) -> Bool {
+        lhs.op == rhs.op && lhs.lhs == rhs.lhs && lhs.rhs == rhs.rhs
+    }
+
+    private static func rawQuestion(
+        at safeIndex: Int,
+        seed: UInt64,
+        level clampedLevel: Int,
+        attempt: UInt64
+    ) -> MathleticsQuestion {
+        let baseSalt = UInt64(safeIndex &+ 1) &* 0x9E37_79B9_7F4A_7C15 ^ UInt64(clampedLevel &* 31)
+        let salt = attempt == 0 ? baseSalt : (baseSalt ^ (attempt &* 0xBF58_476D_1CE4_E5B9))
         var rng = SplitMix64(seed: SplitMix64.deriveSeed(base: seed, salt: salt))
 
         let roll = rng.nextInt(in: 0...99)
@@ -116,7 +158,6 @@ public struct MathleticsEngine: Sendable, Equatable {
         case 2:
             // Level 2 (Classic Live Mathletics): Add, Subtract, Multiply (e.g. 2 + 23, 20 - 5, 4 × 10)
             if roll < 38 {
-                // Mix of 1-digit + 2-digit and 2-digit + 1-digit/2-digit
                 let a = rng.nextBool(probability: 0.5) ? rng.nextInt(in: 2...19) : rng.nextInt(in: 10...45)
                 let b = rng.nextInt(in: 2...29)
                 return MathleticsQuestion(index: safeIndex, lhs: a, rhs: b, op: .add, answer: a + b)

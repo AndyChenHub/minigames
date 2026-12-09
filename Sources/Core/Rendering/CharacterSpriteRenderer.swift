@@ -34,7 +34,19 @@ public enum CharacterSpriteRenderer {
                 cg.setAllowsAntialiasing(true)
                 cg.setShouldAntialias(true)
                 cg.interpolationQuality = .high
-                sourceImage.draw(in: CGRect(x: 0, y: 0, width: size, height: size))
+                let srcSize = sourceImage.size
+                if srcSize.width > 0 && srcSize.height > 0 {
+                    let fitScale = min(size / srcSize.width, size / srcSize.height)
+                    let drawW = srcSize.width * fitScale
+                    let drawH = srcSize.height * fitScale
+                    let drawRect = CGRect(
+                        x: (size - drawW) * 0.5,
+                        y: (size - drawH) * 0.5,
+                        width: drawW,
+                        height: drawH
+                    )
+                    sourceImage.draw(in: drawRect)
+                }
             }
         }
 
@@ -314,6 +326,164 @@ public enum CharacterSpriteRenderer {
         outline.setStroke(); smile.lineWidth = 6; smile.lineCapStyle = .round; smile.stroke()
     }
 
+    // MARK: - Shared Chop Timing & Hand Rig Helpers
+
+    /// Shared 3-beat timber chop arc mapped from normalized progress `raw` in `[0, 1]`.
+    /// Negative values represent brief overhead anticipation wind-up (`0..<0.16`),
+    /// peaking at `1.0` on impact (`0.58`), followed by eased follow-through return (`0.58...1.0`).
+    public static func chopSwingProgress(raw: Double) -> Double {
+        let u = max(0.0, min(1.0, raw))
+        if u < 0.16 {
+            let a = u / 0.16
+            return -(a * a) * 0.24
+        } else if u < 0.58 {
+            let k = (u - 0.16) / 0.42
+            let snap = 1.0 - pow(1.0 - k, 3.0)
+            return -0.24 + snap * 1.24
+        } else {
+            let r = (u - 0.58) / 0.42
+            return 1.0 - (r * r) * 0.88
+        }
+    }
+
+    /// Computes the front glove center in `drawFullBody`'s unscaled local coordinate space
+    /// relative to the character's foot-ground origin `(0, 0)`.
+    public static func choppingHandAnchor(
+        for character: PlayableCharacter,
+        actionProgress: Double,
+        idleTime: Double,
+        facingRight: Bool
+    ) -> CGPoint {
+        let clampedAction = max(0.0, min(1.0, actionProgress))
+        let isSwinging = clampedAction > 0.0001 && clampedAction < 0.9999
+        let pose: CharacterAnimPose = isSwinging ? .chopping : .idle
+        let xform = computeBodyTransform(pose: pose, time: idleTime, velocityY: 0, clampedAction: clampedAction)
+        let heightBoost: CGFloat = (character == .luigi) ? 5.5 : 0.0
+        let idleBobY: CGFloat = (pose == .idle) ? CGFloat(sin(idleTime * 4.4) * 1.6) : 0.0
+        let shoulder = CGPoint(x: 3, y: -35 - heightBoost + idleBobY)
+        let armAngle = computeArmAngle(
+            pose: pose,
+            isFront: true,
+            strideCycle: 0,
+            actionProgress: clampedAction,
+            time: idleTime
+        )
+        let gloveReach: CGFloat = 15.5
+        let armPoint = CGPoint(
+            x: shoulder.x + CGFloat(cos(armAngle)) * gloveReach,
+            y: shoulder.y + CGFloat(sin(armAngle)) * gloveReach
+        )
+        let cosL = CGFloat(cos(xform.leanRad))
+        let sinL = CGFloat(sin(xform.leanRad))
+        let leanedX = armPoint.x * cosL - armPoint.y * sinL
+        let leanedY = armPoint.x * sinL + armPoint.y * cosL
+        let sign: CGFloat = facingRight ? 1.0 : -1.0
+        return CGPoint(x: leanedX * sign * xform.stretchX, y: leanedY * xform.stretchY)
+    }
+
+    private struct BodyTransform {
+        let stretchX: CGFloat
+        let stretchY: CGFloat
+        let leanRad: Double
+        let celebHopY: CGFloat
+    }
+
+    private static func computeBodyTransform(
+        pose: CharacterAnimPose,
+        time: Double,
+        velocityY: Double,
+        clampedAction: Double
+    ) -> BodyTransform {
+        var stretchX: CGFloat = 1.0
+        var stretchY: CGFloat = 1.0
+        var leanRad: Double = 0.0
+        var celebHopY: CGFloat = 0.0
+
+        switch pose {
+        case .squished:
+            stretchX = 1.40
+            stretchY = 0.24
+        case .jumping:
+            let vClamped = max(-1.8, min(2.0, velocityY))
+            stretchY = CGFloat(1.0 + vClamped * 0.09)
+            stretchX = CGFloat(pow(1.0 / max(0.70, Double(stretchY)), 0.68))
+            leanRad = 0.09
+        case .running:
+            let bounce = abs(sin(time * 16.0))
+            stretchY = CGFloat(0.94 + bounce * 0.11)
+            stretchX = CGFloat(pow(1.0 / Double(stretchY), 0.70))
+            leanRad = 0.15 + cos(time * 16.0) * 0.03
+        case .pushing:
+            let stride = abs(sin(time * 13.0))
+            stretchY = CGFloat(0.93 + stride * 0.07)
+            stretchX = CGFloat(pow(1.0 / Double(stretchY), 0.72))
+            leanRad = 0.23
+        case .chopping:
+            let swing = chopSwingProgress(raw: clampedAction)
+            let windUp = max(0.0, -swing / 0.24)
+            let strike = max(0.0, swing)
+            stretchX = CGFloat(1.0 - windUp * 0.05 + strike * 0.13)
+            stretchY = CGFloat(1.0 + windUp * 0.05 - strike * 0.10)
+            leanRad = -0.20 * windUp + strike * 0.34
+        case .throwing:
+            let toss = sin(clampedAction * .pi)
+            stretchX = CGFloat(1.0 + toss * 0.12)
+            stretchY = CGFloat(pow(1.0 / Double(stretchX), 0.72))
+            leanRad = -0.12 + toss * 0.38
+        case .celebrating:
+            let hop = abs(sin(time * 9.5))
+            celebHopY = -CGFloat(hop * 17.0)
+            stretchY = CGFloat(0.91 + hop * 0.18)
+            stretchX = CGFloat(pow(1.0 / Double(stretchY), 0.68))
+            leanRad = sin(time * 4.75) * 0.06
+        case .eliminated:
+            let wobble = sin(time * 11.0)
+            stretchX = CGFloat(1.06 + wobble * 0.025)
+            stretchY = CGFloat(0.94 - wobble * 0.020)
+            leanRad = wobble * 0.08
+        case .idle:
+            let breathe = sin(time * 4.2)
+            stretchY = CGFloat(1.0 + breathe * 0.028)
+            stretchX = CGFloat(pow(1.0 / Double(stretchY), 0.68))
+        }
+
+        return BodyTransform(stretchX: stretchX, stretchY: stretchY, leanRad: leanRad, celebHopY: celebHopY)
+    }
+
+    private static func computeArmAngle(
+        pose: CharacterAnimPose,
+        isFront: Bool,
+        strideCycle: Double,
+        actionProgress: Double,
+        time: Double
+    ) -> Double {
+        switch pose {
+        case .jumping:
+            return isFront ? -2.25 : 0.75
+        case .celebrating:
+            let wave = sin(time * 12.0 + (isFront ? 0 : .pi)) * 0.25
+            return isFront ? (-2.35 + wave) : (-2.05 - wave)
+        case .pushing:
+            return isFront ? (-0.15 + strideCycle * 0.12) : (0.12 - strideCycle * 0.12)
+        case .throwing:
+            let toss = sin(actionProgress * .pi)
+            return isFront ? (-1.2 + toss * 1.45) : (0.9 - toss * 0.5)
+        case .chopping:
+            let swing = chopSwingProgress(raw: actionProgress)
+            return isFront ? (-1.18 + swing * 1.98) : (0.52 - max(0.0, swing) * 0.38)
+        case .running:
+            return isFront ? (0.45 - strideCycle * 0.95) : (0.45 + strideCycle * 0.95)
+        case .eliminated:
+            let flail = sin(time * 24.0 + (isFront ? 0 : .pi)) * 0.65
+            return -1.6 + flail
+        case .squished:
+            return isFront ? 0.2 : 2.9
+        case .idle:
+            let sway = sin(time * 4.4 + (isFront ? 0 : 0.6)) * 0.08
+            return isFront ? (0.65 + sway) : (0.95 - sway)
+        }
+    }
+
     // MARK: - Articulated 120Hz Mario Party Full-Body Sprite
 
     /// Draws a richly shaded, articulated Mario Party character sprite centered at `footPoint.x`
@@ -352,58 +522,11 @@ public enum CharacterSpriteRenderer {
         }
 
         // 2. Volume-Preserving Squash-and-Stretch + Anticipation / Lean Computation
-        var stretchX: CGFloat = 1.0
-        var stretchY: CGFloat = 1.0
-        var leanRad: Double = 0.0
-        var celebHopY: CGFloat = 0.0
-
-        switch pose {
-        case .squished:
-            stretchX = 1.40
-            stretchY = 0.24
-        case .jumping:
-            let vClamped = max(-1.8, min(2.0, velocityY))
-            stretchY = CGFloat(1.0 + vClamped * 0.09)
-            stretchX = CGFloat(pow(1.0 / max(0.70, Double(stretchY)), 0.68))
-            leanRad = 0.09
-        case .running:
-            let bounce = abs(sin(time * 16.0))
-            stretchY = CGFloat(0.94 + bounce * 0.11)
-            stretchX = CGFloat(pow(1.0 / Double(stretchY), 0.70))
-            leanRad = 0.15 + cos(time * 16.0) * 0.03
-        case .pushing:
-            let stride = abs(sin(time * 13.0))
-            stretchY = CGFloat(0.93 + stride * 0.07)
-            stretchX = CGFloat(pow(1.0 / Double(stretchY), 0.72))
-            leanRad = 0.23
-        case .chopping:
-            // Distinct 3-beat arc: anticipation wind-up -> crisp hit snap -> elastic follow-through
-            let anticipation = clampedAction < 0.18 ? (clampedAction / 0.18) : 0.0
-            let hitPeak = clampedAction >= 0.18 ? sin(((clampedAction - 0.18) / 0.82) * .pi) : 0.0
-            stretchX = CGFloat(1.0 - anticipation * 0.05 + hitPeak * 0.14)
-            stretchY = CGFloat(1.0 + anticipation * 0.05 - hitPeak * 0.11)
-            leanRad = -0.18 * (1.0 - hitPeak) - anticipation * 0.08 + hitPeak * 0.38
-        case .throwing:
-            let toss = sin(clampedAction * .pi)
-            stretchX = CGFloat(1.0 + toss * 0.12)
-            stretchY = CGFloat(pow(1.0 / Double(stretchX), 0.72))
-            leanRad = -0.12 + toss * 0.38
-        case .celebrating:
-            let hop = abs(sin(time * 9.5))
-            celebHopY = -CGFloat(hop * 17.0)
-            stretchY = CGFloat(0.91 + hop * 0.18)
-            stretchX = CGFloat(pow(1.0 / Double(stretchY), 0.68))
-            leanRad = sin(time * 4.75) * 0.06
-        case .eliminated:
-            let wobble = sin(time * 11.0)
-            stretchX = CGFloat(1.06 + wobble * 0.025)
-            stretchY = CGFloat(0.94 - wobble * 0.020)
-            leanRad = wobble * 0.08
-        case .idle:
-            let breathe = sin(time * 4.2)
-            stretchY = CGFloat(1.0 + breathe * 0.028)
-            stretchX = CGFloat(pow(1.0 / Double(stretchY), 0.68))
-        }
+        let baseTransform = computeBodyTransform(pose: pose, time: time, velocityY: velocityY, clampedAction: clampedAction)
+        var stretchX = baseTransform.stretchX
+        var stretchY = baseTransform.stretchY
+        let leanRad = baseTransform.leanRad
+        let celebHopY = baseTransform.celebHopY
 
         // Apply elastic landing squash on top when touching down
         if clampedSquash > 0.005 && pose != .squished {
@@ -446,6 +569,7 @@ public enum CharacterSpriteRenderer {
             time: time,
             sleeveColor: sleeveColor(for: character),
             gloveColor: gloveColor,
+            hasGloveCuff: character != .yoshi,
             outline: outline
         )
 
@@ -596,7 +720,7 @@ public enum CharacterSpriteRenderer {
         }()
         let blinkCycle = (time + charBlinkPhaseOffset).truncatingRemainder(dividingBy: 3.4)
         let isBlinking = !isDizzy && !isHappy && !isEffort && time > 0.01 && blinkCycle > 3.24 && blinkCycle < 3.37
-        let capLagX: CGFloat = isMoving ? CGFloat(-strideCycle * 1.4) : (pose == .chopping ? CGFloat(-sin(actionProgress * .pi) * 1.8) : 0)
+        let capLagX: CGFloat = isMoving ? CGFloat(-strideCycle * 1.4) : (pose == .chopping ? CGFloat(-sin(clampedAction * .pi) * 1.8) : 0)
         let capLagY: CGFloat = (pose == .jumping && velocityY < 0) ? -1.4 : (pose == .celebrating ? CGFloat(-abs(sin(time * 9.5 - 0.4)) * 1.6) : 0)
 
         switch character {
@@ -635,8 +759,18 @@ public enum CharacterSpriteRenderer {
             ctx.fill(Path(roundedRect: CGRect(x: 1 + capLagX, y: headTopY + 3.8 + capLagY, width: 16, height: 2.0), cornerRadius: 1), with: .color(Color.white.opacity(0.28)))
             ctx.stroke(Path(roundedRect: capDome, cornerRadius: 8), with: .color(outline), lineWidth: 2.1)
             ctx.stroke(Path(roundedRect: brim, cornerRadius: 3.2), with: .color(outline), lineWidth: 1.8)
-            ctx.fill(Path(ellipseIn: CGRect(x: 4 + capLagX, y: headTopY - 5.5 + capLagY, width: 9.5, height: 8.5)), with: .color(.white))
-            ctx.stroke(Path(ellipseIn: CGRect(x: 4 + capLagX, y: headTopY - 5.5 + capLagY, width: 9.5, height: 8.5)), with: .color(outline), lineWidth: 1.0)
+            let emblemRect = CGRect(x: 4 + capLagX, y: headTopY - 5.5 + capLagY, width: 9.5, height: 8.5)
+            ctx.fill(Path(ellipseIn: emblemRect), with: .color(.white))
+            ctx.stroke(Path(ellipseIn: emblemRect), with: .color(outline), lineWidth: 1.0)
+            var emblemTextCtx = ctx
+            emblemTextCtx.translateBy(x: emblemRect.midX, y: emblemRect.midY)
+            if !facingRight {
+                emblemTextCtx.scaleBy(x: -1.0, y: 1.0)
+            }
+            let badgeGlyph = Text(character.badgeLetter)
+                .font(.system(size: 6.2, weight: .black))
+                .foregroundStyle(character.primaryColor)
+            emblemTextCtx.draw(badgeGlyph, at: .zero)
 
             // Expressive Eyebrow + Eye (blink, chop effort, happy crescent, dizzy X)
             var brow = Path()
@@ -682,7 +816,7 @@ public enum CharacterSpriteRenderer {
             // Springy Flowing Blonde Hair (secondary lag on running, jumping, chopping & celebrating!)
             let hairLift: CGFloat = (pose == .jumping)
                 ? -5.5
-                : (isMoving ? CGFloat(sin(time * 16.0 - 0.85) * 3.4) : (pose == .chopping ? CGFloat(-sin(actionProgress * .pi) * 4.2) : CGFloat(sin(time * 4.2 - 0.6) * 0.9)))
+                : (isMoving ? CGFloat(sin(time * 16.0 - 0.85) * 3.4) : (pose == .chopping ? CGFloat(-sin(clampedAction * .pi) * 4.2) : CGFloat(sin(time * 4.2 - 0.6) * 0.9)))
             let hairBack = CGRect(x: -23, y: headTopY - 2 + hairLift, width: 37, height: 39)
             ctx.fill(
                 Path(ellipseIn: hairBack),
@@ -765,11 +899,23 @@ public enum CharacterSpriteRenderer {
                 )
                 ctx.stroke(Path(ellipseIn: sp), with: .color(outline), lineWidth: 1.5)
             }
+            // Far peeking eye dome edge for iconic dual-dome silhouette
+            let farDome = CGRect(x: 0.5, y: headTopY - 8.5, width: 13.5, height: 18.0)
+            ctx.fill(Path(ellipseIn: farDome), with: .color(Color(red: 0.22, green: 0.74, blue: 0.18)))
+            ctx.stroke(Path(ellipseIn: farDome), with: .color(outline), lineWidth: 1.7)
             // Eye Dome + White Cheek + Glossy Green Snout
             ctx.fill(Path(ellipseIn: CGRect(x: -12, y: headTopY - 9, width: 21, height: 25)), with: .color(character.primaryColor))
             ctx.stroke(Path(ellipseIn: CGRect(x: -12, y: headTopY - 9, width: 21, height: 25)), with: .color(outline), lineWidth: 2.0)
             ctx.fill(Path(ellipseIn: CGRect(x: -12, y: headTopY + 8, width: 27, height: 20)), with: .color(.white))
             ctx.stroke(Path(ellipseIn: CGRect(x: -12, y: headTopY + 8, width: 27, height: 20)), with: .color(outline.opacity(0.65)), lineWidth: 1.4)
+            // Cheerful tucked smile arc under snout
+            var yoshiSmile = Path()
+            yoshiSmile.move(to: CGPoint(x: 0.5, y: headTopY + 21.5))
+            yoshiSmile.addQuadCurve(
+                to: CGPoint(x: 11.8, y: headTopY + (isHappy ? 18.8 : 20.4)),
+                control: CGPoint(x: 6.5, y: headTopY + (isHappy ? 25.6 : 24.0))
+            )
+            ctx.stroke(yoshiSmile, with: .color(outline.opacity(0.85)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
             let snout = CGRect(x: 2, y: headTopY + 1, width: 23.5, height: 20.5)
             ctx.fill(
                 Path(ellipseIn: snout),
@@ -824,18 +970,24 @@ public enum CharacterSpriteRenderer {
             time: time,
             sleeveColor: sleeveColor(for: character),
             gloveColor: gloveColor,
+            hasGloveCuff: character != .yoshi,
             outline: outline
         )
 
-        // 9. Mario Party Orbiting Golden 5-Point Dizzy Stars (when eliminated or squished!)
+        // 9. Orbiting Golden 5-Point Dizzy Stars drawn outside the squash matrix so they stay crisp!
         if isDizzy {
-            let starCenterY = (pose == .squished) ? (headTopY - 30) : (headTopY - 18)
+            var starCtx = context
+            starCtx.translateBy(x: footPoint.x, y: footPoint.y + celebHopY * scale)
+            starCtx.scaleBy(x: scale, y: scale)
+            let starCenterY: CGFloat = (pose == .squished)
+                ? -32.0
+                : (headTopY * stretchY - 18.0)
             for i in 0..<3 {
                 let a = time * 8.5 + Double(i) * (2.0 * .pi / 3.0)
                 let sx = CGFloat(cos(a) * 19.0)
                 let sy = starCenterY + CGFloat(sin(a) * 5.5)
                 drawCartoonStar(
-                    context: &ctx,
+                    context: &starCtx,
                     center: CGPoint(x: sx, y: sy),
                     outerRadius: 5.5,
                     rotation: time * 5.0 + Double(i),
@@ -882,35 +1034,16 @@ public enum CharacterSpriteRenderer {
         time: Double,
         sleeveColor: Color,
         gloveColor: Color,
+        hasGloveCuff: Bool,
         outline: Color
     ) {
-        let angle: Double
-        switch pose {
-        case .jumping:
-            // Classic Mario fist-up + counterbalance back arm!
-            angle = isFront ? -2.25 : 0.75
-        case .celebrating:
-            let wave = sin(time * 12.0 + (isFront ? 0 : .pi)) * 0.25
-            angle = isFront ? (-2.35 + wave) : (-2.05 - wave)
-        case .pushing:
-            angle = isFront ? (-0.15 + strideCycle * 0.12) : (0.12 - strideCycle * 0.12)
-        case .throwing:
-            let toss = sin(actionProgress * .pi)
-            angle = isFront ? (-1.2 + toss * 1.45) : (0.9 - toss * 0.5)
-        case .chopping:
-            let chop = sin(actionProgress * .pi)
-            angle = isFront ? (-1.65 + chop * 2.15) : (0.55 - chop * 0.4)
-        case .running:
-            angle = isFront ? (0.45 - strideCycle * 0.95) : (0.45 + strideCycle * 0.95)
-        case .eliminated:
-            let flail = sin(time * 24.0 + (isFront ? 0 : .pi)) * 0.65
-            angle = -1.6 + flail
-        case .squished:
-            angle = isFront ? 0.2 : 2.9
-        case .idle:
-            let sway = sin(time * 4.4 + (isFront ? 0 : 0.6)) * 0.08
-            angle = isFront ? (0.65 + sway) : (0.95 - sway)
-        }
+        let angle = computeArmAngle(
+            pose: pose,
+            isFront: isFront,
+            strideCycle: strideCycle,
+            actionProgress: actionProgress,
+            time: time
+        )
 
         var aCtx = ctx
         aCtx.translateBy(x: shoulder.x, y: shoulder.y)
@@ -924,9 +1057,19 @@ public enum CharacterSpriteRenderer {
         aCtx.fill(Path(roundedRect: armRect, cornerRadius: 4.5), with: .color(sleeveColor))
         aCtx.stroke(Path(roundedRect: armRect, cornerRadius: 4.5), with: .color(outline), lineWidth: 1.8)
 
-        // Puffy Cartoon Glove
+        if hasGloveCuff {
+            let cuffRect = CGRect(x: 7.2, y: -5.8, width: 3.8, height: 11.6)
+            aCtx.fill(Path(roundedRect: cuffRect, cornerRadius: 1.8), with: .color(gloveColor))
+            aCtx.stroke(Path(roundedRect: cuffRect, cornerRadius: 1.8), with: .color(outline.opacity(0.85)), lineWidth: 1.2)
+        }
+
+        // Puffy Cartoon Glove with subtle rim light
         let gloveRect = CGRect(x: 9, y: -6.5, width: 13, height: 13)
         aCtx.fill(Path(ellipseIn: gloveRect), with: .color(gloveColor))
+        aCtx.fill(
+            Path(ellipseIn: CGRect(x: 11.2, y: -4.8, width: 6.4, height: 3.4)),
+            with: .color(Color.white.opacity(hasGloveCuff ? 0.65 : 0.36))
+        )
         aCtx.stroke(Path(ellipseIn: gloveRect), with: .color(outline), lineWidth: 1.9)
     }
 

@@ -9,10 +9,15 @@ struct SpeedMatchGameView: View {
     @State private var autoBeginTask: Task<Void, Never>?
     @State private var deckEffectTask: Task<Void, Never>?
     @State private var lastOutcomeFlash: Color?
+    @State private var lastOutcomeWasCorrect: Bool = true
+    @State private var lastSwipeMatched: Bool = true
     @State private var discardBump: Bool = false
+    @State private var starterFillProgress: CGFloat = 0.0
+    @State private var matchingInputUnlockAt: Double = 0.0
+    @State private var levelUpShimmer: Bool = false
 
-    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
-    private var isMotionOff: Bool { isUITestQuiesce || reduceMotion }
+    private var isMotionOff: Bool { ArcadeTheme.isUITestQuiesce || reduceMotion }
+    private var canInteract: Bool { session.phase == .playing && !session.isLocalEliminated }
 
     init(session: BrainSessionViewModel) {
         self.session = session
@@ -44,94 +49,127 @@ struct SpeedMatchGameView: View {
 
             HStack(spacing: 7) {
                 Text(promptText)
-                    .font(.system(size: 13, weight: .black, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.95))
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(ArcadeTheme.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.84)
 
                 if !engine.hasStartedMatching && engine.nBack > 1 {
-                    HStack(spacing: 4) {
-                        ForEach(0..<engine.nBack, id: \.self) { idx in
-                            Circle()
-                                .fill(idx < engine.primingCardNumber ? Color(hex: 0xFFE082) : Color.white.opacity(0.28))
-                                .frame(width: 6, height: 6)
+                    if engine.nBack <= 6 {
+                        HStack(spacing: 4) {
+                            ForEach(0..<engine.nBack, id: \.self) { idx in
+                                Circle()
+                                    .fill(idx < engine.primingCardNumber ? Color(hex: 0xFFE082) : Color.white.opacity(0.28))
+                                    .frame(width: 6, height: 6)
+                            }
                         }
+                        .accessibilityHidden(true)
+                    } else {
+                        Text("\(engine.primingCardNumber)/\(engine.nBack)")
+                            .font(.system(size: 11, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(ArcadeTheme.inkOnGold)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color(hex: 0xFFE082), in: Capsule())
+                            .accessibilityHidden(true)
                     }
-                    .accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
-            .background(Color.black.opacity(0.26), in: Capsule())
+            .background(Color.black.opacity(0.30), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
 
-            Spacer(minLength: 2)
+            // Adaptive layered draw/discard piles with keyed deck-deal slide transition per cardIndex
+            GeometryReader { geo in
+                let cardH = max(172, min(232, geo.size.height - 22))
+                let cardW = min(214, cardH * 0.91)
+                let backW = cardW * 0.95
+                let backH = cardH * 0.95
 
-            // Layered draw/discard piles with keyed deck-deal slide transition per cardIndex
-            ZStack {
-                faceDownPileCard
-                    .offset(x: 18, y: 8)
-                    .rotationEffect(.degrees(5))
-                    .opacity(0.75)
+                ZStack {
+                    faceDownPileCard(width: backW, height: backH)
+                        .offset(x: 24, y: 11)
+                        .rotationEffect(.degrees(7.5))
+                        .opacity(0.45)
 
-                if engine.cardIndex > 0 {
-                    faceDownPileCard
-                        .offset(x: -18, y: 8)
-                        .rotationEffect(.degrees(-5))
-                        .scaleEffect(discardBump ? 1.05 : 1.0)
+                    faceDownPileCard(width: backW, height: backH)
+                        .offset(x: 16, y: 7)
+                        .rotationEffect(.degrees(4.5))
+                        .opacity(0.82)
+
+                    if engine.cardIndex > 0 {
+                        let tilt: Double = lastSwipeMatched ? -5.0 : -8.5
+                        faceDownPileCard(width: backW, height: backH)
+                            .offset(x: -16, y: 7)
+                            .rotationEffect(.degrees(discardBump ? tilt : -4.5))
+                            .scaleEffect(discardBump ? 1.05 : 1.0)
+                    }
+
+                    activeCard(
+                        symbol: engine.currentSymbol,
+                        cardNumber: engine.cardIndex + 1,
+                        isStarter: !engine.hasStartedMatching,
+                        primingNumber: engine.primingCardNumber,
+                        nBack: engine.nBack,
+                        width: cardW,
+                        height: cardH
+                    )
+                    .id(engine.cardIndex)
+                    .transition(
+                        isMotionOff
+                            ? .identity
+                            : .asymmetric(
+                                insertion: .move(edge: .trailing)
+                                    .combined(with: .scale(scale: 0.87))
+                                    .combined(with: .opacity),
+                                removal: .move(edge: .leading)
+                                    .combined(with: .scale(scale: 0.84))
+                                    .combined(with: .opacity)
+                            )
+                    )
+
+                    if let flashColor = lastOutcomeFlash {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .strokeBorder(flashColor, lineWidth: 3.5)
+                            .frame(width: cardW + 4, height: cardH + 4)
+                            .overlay(alignment: .bottomTrailing) {
+                                Image(systemName: lastOutcomeWasCorrect ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                    .font(.system(size: 24, weight: .black))
+                                    .foregroundStyle(flashColor)
+                                    .background(Color(hex: 0x161414), in: Circle())
+                                    .padding(12)
+                            }
+                            .allowsHitTesting(false)
+                    }
                 }
-
-                activeCard(
-                    symbol: engine.currentSymbol,
-                    cardNumber: engine.cardIndex + 1,
-                    isStarter: !engine.hasStartedMatching,
-                    primingNumber: engine.primingCardNumber,
-                    nBack: engine.nBack
-                )
-                .id(engine.cardIndex)
-                .transition(
-                    isMotionOff
-                        ? .identity
-                        : .asymmetric(
-                            insertion: .move(edge: .trailing)
-                                .combined(with: .scale(scale: 0.86))
-                                .combined(with: .opacity),
-                            removal: .move(edge: .leading)
-                                .combined(with: .scale(scale: 0.84))
-                                .combined(with: .opacity)
-                        )
-                )
-
-                if let flashColor = lastOutcomeFlash {
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .stroke(flashColor, lineWidth: 3.5)
-                        .frame(width: 214, height: 232)
-                        .allowsHitTesting(false)
-                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 260)
+            .frame(maxWidth: .infinity, maxHeight: 256)
             .contentShape(Rectangle())
             .clipped()
-            .modifier(BrainShakeEffect(animatableData: isMotionOff ? 0 : CGFloat(session.shakeTrigger)))
+            .brainShake(trigger: session.shakeTrigger, disabled: isMotionOff)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("brain.stage")
             .onTapGesture {
-                if !engine.hasStartedMatching && session.phase == .playing {
-                    advanceStarter()
+                if !engine.hasStartedMatching && canInteract {
+                    advanceStarter(triggeredAutomatically: false)
                 }
             }
 
             if !engine.hasStartedMatching && session.phase == .playing {
                 Text(engine.primingCardNumber < engine.nBack ? "Showing next starter… or tap card" : "Dealing match card… or tap card")
-                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.84))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(ArcadeTheme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
             } else {
-                Text("Streak: \(session.localStreak)  •  Multiplier: \(session.streakMultiplier)×")
-                    .font(.system(size: 12, weight: .black, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.88))
+                Text("Streak \(session.localStreak) · \(session.streakMultiplier)× multiplier")
+                    .font(.system(size: 12, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(ArcadeTheme.textSecondary)
             }
-
-            Spacer(minLength: 2)
 
             Group {
                 if engine.hasStartedMatching {
@@ -139,68 +177,99 @@ struct SpeedMatchGameView: View {
                         BrainTouchButton(
                             accessibilityLabel: "No Match",
                             accessibilityId: "speedMatch.noButton",
-                            isEnabled: session.phase == .playing,
+                            isEnabled: canInteract,
                             onTouchDown: { submit(matches: false) }
                         ) { pressed in
                             HStack(spacing: 8) {
                                 Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 22, weight: .black))
+                                    .font(.system(size: 21, weight: .bold))
                                 Text("NO")
-                                    .font(.system(size: 22, weight: .black, design: .rounded))
+                                    .font(.system(size: 21, weight: .black))
+                                    .fontWidth(.condensed)
                             }
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 62)
+                            .frame(height: 60)
                             .background(
-                                Color(red: 0.88, green: 0.24, blue: 0.26).opacity(pressed ? 0.78 : 1.0),
-                                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                LinearGradient(
+                                    colors: [
+                                        Color(hex: 0xDC2626).opacity(pressed ? 0.80 : 1.0),
+                                        Color(hex: 0xB91C1C).opacity(pressed ? 0.80 : 1.0)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                             )
-                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.35), lineWidth: 1.5))
+                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.28), lineWidth: 1.2))
+                            .shadow(color: Color.black.opacity(pressed ? 0.16 : 0.34), radius: pressed ? 4 : 10, y: pressed ? 2 : 5)
                         }
 
                         BrainTouchButton(
                             accessibilityLabel: "Yes Match",
                             accessibilityId: "speedMatch.yesButton",
-                            isEnabled: session.phase == .playing,
+                            isEnabled: canInteract,
                             onTouchDown: { submit(matches: true) }
                         ) { pressed in
                             HStack(spacing: 8) {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 22, weight: .black))
+                                    .font(.system(size: 21, weight: .bold))
                                 Text("YES")
-                                    .font(.system(size: 22, weight: .black, design: .rounded))
+                                    .font(.system(size: 21, weight: .black))
+                                    .fontWidth(.condensed)
                             }
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 62)
+                            .frame(height: 60)
                             .background(
-                                Color(red: 0.12, green: 0.72, blue: 0.42).opacity(pressed ? 0.78 : 1.0),
-                                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                LinearGradient(
+                                    colors: [
+                                        Color(hex: 0x16A34A).opacity(pressed ? 0.80 : 1.0),
+                                        Color(hex: 0x15803D).opacity(pressed ? 0.80 : 1.0)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                             )
-                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.35), lineWidth: 1.5))
+                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.28), lineWidth: 1.2))
+                            .shadow(color: Color.black.opacity(pressed ? 0.16 : 0.34), radius: pressed ? 4 : 10, y: pressed ? 2 : 5)
                         }
                     }
                 } else {
                     BrainTouchButton(
                         accessibilityLabel: starterActionTitle,
                         accessibilityId: "speedMatch.nextStarterButton",
-                        isEnabled: session.phase == .playing,
-                        onTouchDown: { advanceStarter() }
+                        isEnabled: canInteract,
+                        onTouchDown: { advanceStarter(triggeredAutomatically: false) }
                     ) { pressed in
-                        HStack(spacing: 8) {
-                            Text(starterActionTitle)
-                                .font(.system(size: 18, weight: .black, design: .rounded))
-                            Image(systemName: "arrow.right.circle.fill")
-                                .font(.system(size: 20, weight: .black))
+                        ZStack(alignment: .bottomLeading) {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(Color(hex: 0xFCD34D).opacity(pressed ? 0.84 : 1.0))
+
+                            if !isMotionOff && session.phase == .playing {
+                                GeometryReader { barGeo in
+                                    Rectangle()
+                                        .fill(Color(hex: 0x92400E).opacity(0.28))
+                                        .frame(width: barGeo.size.width * starterFillProgress, height: 5)
+                                        .frame(maxHeight: .infinity, alignment: .bottom)
+                                }
+                            }
+
+                            HStack(spacing: 8) {
+                                Text(starterActionTitle)
+                                    .font(.system(size: 17, weight: .black))
+                                Image(systemName: "arrow.right.circle.fill")
+                                    .font(.system(size: 19, weight: .bold))
+                            }
+                            .foregroundStyle(ArcadeTheme.inkOnGold)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                        .foregroundStyle(Color(hex: 0x1A1E28))
                         .frame(maxWidth: .infinity)
-                        .frame(height: 62)
-                        .background(
-                            Color(hex: 0xFFE082).opacity(pressed ? 0.80 : 1.0),
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        )
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.45), lineWidth: 1.5))
+                        .frame(height: 60)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.45), lineWidth: 1.2))
+                        .shadow(color: Color.black.opacity(pressed ? 0.14 : 0.32), radius: pressed ? 4 : 10, y: pressed ? 2 : 5)
                     }
                 }
             }
@@ -211,14 +280,21 @@ struct SpeedMatchGameView: View {
             resetEngine()
         }
         .onChange(of: session.phase) { _, newPhase in
-            if newPhase == .playing && !engine.hasStartedMatching {
+            if newPhase == .playing && !engine.hasStartedMatching && !session.isLocalEliminated {
                 scheduleStarterAdvance()
             } else if newPhase != .playing {
                 autoBeginTask?.cancel()
+                starterFillProgress = 0.0
+            }
+        }
+        .onChange(of: session.isLocalEliminated) { _, eliminated in
+            if eliminated {
+                autoBeginTask?.cancel()
+                starterFillProgress = 0.0
             }
         }
         .onAppear {
-            if session.phase == .playing && !engine.hasStartedMatching {
+            if canInteract && !engine.hasStartedMatching {
                 scheduleStarterAdvance()
             }
         }
@@ -241,9 +317,9 @@ struct SpeedMatchGameView: View {
                 session.switchSoloMode(useLives: true)
             }
         }
-        .padding(3)
-        .background(Color.black.opacity(0.26), in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 1))
+        .padding(2)
+        .background(Color.black.opacity(0.30), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("speedMatch.modeToggle")
     }
@@ -257,17 +333,14 @@ struct SpeedMatchGameView: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 11, weight: .black))
+                    .font(.system(size: 11, weight: .bold))
                 Text(title)
-                    .font(.system(size: 12, weight: .black, design: .rounded))
+                    .font(.system(size: 12, weight: .bold))
             }
-            .foregroundStyle(isSelected ? Color(hex: 0x1A1E28) : .white.opacity(0.86))
-            .padding(.horizontal, 13)
-            .frame(minHeight: 38)
-            .background(
-                isSelected ? Color.white : Color.clear,
-                in: Capsule()
-            )
+            .foregroundStyle(isSelected ? ArcadeTheme.stageInk : ArcadeTheme.textPrimary.opacity(0.86))
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .background(isSelected ? ArcadeTheme.stageWhite : Color.clear, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -275,56 +348,95 @@ struct SpeedMatchGameView: View {
     }
 
     private var levelProgressBar: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 5) {
             HStack(spacing: 7) {
                 Text("LEVEL \(engine.level)")
-                    .font(.system(size: 12, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 12, weight: .black))
+                    .foregroundStyle(ArcadeTheme.textPrimary)
                 Text("\(engine.nBack)-BACK")
-                    .font(.system(size: 11, weight: .black, design: .monospaced))
-                    .foregroundStyle(Color(hex: 0x1A1E28))
+                    .font(.system(size: 11, weight: .black))
+                    .monospacedDigit()
+                    .foregroundStyle(ArcadeTheme.inkOnGold)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
-                    .background(Color(hex: 0xFFE082), in: Capsule())
+                    .background(Color(hex: 0xFCD34D), in: Capsule())
                 Spacer()
                 Text("\(engine.levelProgress)/\(engine.cardsPerLevel)")
-                    .font(.system(size: 12, weight: .black, design: .monospaced))
+                    .font(.system(size: 12, weight: .bold))
                     .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(ArcadeTheme.textPrimary.opacity(0.92))
             }
 
             HStack(spacing: 4) {
                 ForEach(0..<engine.cardsPerLevel, id: \.self) { idx in
                     Capsule()
-                        .fill(idx < engine.levelProgress ? Color(hex: 0x34D399) : Color.white.opacity(0.22))
-                        .frame(height: 6)
+                        .fill(idx < engine.levelProgress ? Color(hex: 0x34D399) : Color.white.opacity(0.20))
+                        .frame(height: 5.5)
                 }
             }
             .animation(isMotionOff ? nil : .spring(response: 0.24, dampingFraction: 0.80), value: engine.levelProgress)
         }
         .padding(.horizontal, 13)
-        .padding(.vertical, 8)
-        .frame(maxWidth: 320)
-        .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 1))
+        .padding(.vertical, 7)
+        .frame(maxWidth: 324)
+        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(levelUpShimmer ? ArcadeTheme.gold.opacity(0.88) : Color.white.opacity(0.14), lineWidth: levelUpShimmer ? 1.8 : 1)
+        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Level \(engine.level), \(engine.nBack) back, \(engine.levelProgress) of \(engine.cardsPerLevel) completed")
     }
 
-    private var faceDownPileCard: some View {
-        RoundedRectangle(cornerRadius: 26, style: .continuous)
-            .fill(Color.white.opacity(0.16))
-            .frame(width: 202, height: 218)
+    private func faceDownPileCard(width: CGFloat, height: CGFloat) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color(hex: 0x4A1D1B), Color(hex: 0x261014)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            Canvas { context, size in
+                let step: CGFloat = 16
+                var lattice = Path()
+                var x: CGFloat = -size.height
+                while x < size.width + size.height {
+                    lattice.move(to: CGPoint(x: x, y: 0))
+                    lattice.addLine(to: CGPoint(x: x + size.height, y: size.height))
+                    lattice.move(to: CGPoint(x: x, y: size.height))
+                    lattice.addLine(to: CGPoint(x: x + size.height, y: 0))
+                    x += step
+                }
+                context.stroke(lattice, with: .color(Color(hex: 0xFCD34D).opacity(0.13)), lineWidth: 1)
+
+                let cx = size.width * 0.5
+                let cy = size.height * 0.5
+                let r: CGFloat = min(size.width, size.height) * 0.14
+                var crest = Path()
+                crest.move(to: CGPoint(x: cx, y: cy - r))
+                crest.addLine(to: CGPoint(x: cx + r * 0.78, y: cy))
+                crest.addLine(to: CGPoint(x: cx, y: cy + r))
+                crest.addLine(to: CGPoint(x: cx - r * 0.78, y: cy))
+                crest.closeSubpath()
+                context.fill(crest, with: .color(Color(hex: 0xFCD34D).opacity(0.24)))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .stroke(Color.white.opacity(0.26), lineWidth: 1.2)
+                RoundedRectangle(cornerRadius: 19, style: .continuous)
+                    .strokeBorder(Color(hex: 0xFCD34D).opacity(0.30), lineWidth: 1)
             )
-            .overlay(
-                Image(systemName: "suit.diamond.fill")
-                    .font(.system(size: 32, weight: .bold))
-                    .foregroundStyle(Color.white.opacity(0.16))
-            )
-            .accessibilityHidden(true)
+            .padding(8)
+            .drawingGroup()
+        }
+        .frame(width: width, height: height)
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.24), lineWidth: 1.2)
+        )
+        .shadow(color: Color.black.opacity(0.36), radius: 10, y: 5)
+        .accessibilityHidden(true)
     }
 
     private func activeCard(
@@ -332,52 +444,85 @@ struct SpeedMatchGameView: View {
         cardNumber: Int,
         isStarter: Bool,
         primingNumber: Int,
-        nBack: Int
+        nBack: Int,
+        width: CGFloat,
+        height: CGFloat
     ) -> some View {
-        RoundedRectangle(cornerRadius: 26, style: .continuous)
-            .fill(Color.white)
-            .frame(width: 210, height: 228)
-            .shadow(color: Color.black.opacity(0.28), radius: 14, y: 6)
+        let emblemSide = min(width * 0.54, height * 0.48)
+        let pipSide: CGFloat = 17
+
+        return RoundedRectangle(cornerRadius: 24, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [Color(hex: 0xFDFBF7), Color(hex: 0xEFE9DC)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .frame(width: width, height: height)
             .overlay(
-                VStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: 19, style: .continuous)
+                    .strokeBorder(Color(hex: symbol.colorHex).opacity(0.22), lineWidth: 1)
+                    .padding(6)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.90), lineWidth: 1.4)
+            )
+            .shadow(color: Color.black.opacity(0.40), radius: 16, y: 8)
+            .overlay(
+                VStack(spacing: 6) {
                     HStack {
-                        Text("CARD #\(cardNumber)")
-                            .font(.system(size: 11, weight: .black, design: .monospaced))
-                            .foregroundStyle(Color.black.opacity(0.50))
+                        HStack(spacing: 5) {
+                            SpeedMatchEmblemCanvas(symbol: symbol, isPip: true)
+                                .frame(width: pipSide, height: pipSide)
+                            Text("#\(cardNumber)")
+                                .font(.system(size: 11, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(Color(hex: 0x3D3A36))
+                        }
                         Spacer()
                         if isStarter {
                             Text(nBack > 1 ? "STARTER \(primingNumber)/\(nBack)" : "STARTER")
-                                .font(.system(size: 11, weight: .black, design: .rounded))
+                                .font(.system(size: 11, weight: .black))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color(hex: 0xC85A17), in: Capsule())
+                                .padding(.vertical, 2.5)
+                                .background(Color(hex: 0xB45309), in: Capsule())
                         } else {
                             Text("\(nBack)-BACK")
-                                .font(.system(size: 11, weight: .black, design: .monospaced))
-                                .foregroundStyle(Color.black.opacity(0.56))
+                                .font(.system(size: 11, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(Color(hex: 0x3D3A36))
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(Color.black.opacity(0.07), in: Capsule())
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 14)
 
-                    Spacer()
+                    Spacer(minLength: 2)
 
-                    Image(systemName: symbol.systemImage)
-                        .font(.system(size: 92, weight: .bold))
-                        .foregroundStyle(Color(hex: symbol.colorHex))
-                        .shadow(color: Color(hex: symbol.colorHex).opacity(0.32), radius: 8, y: 4)
+                    SpeedMatchEmblemCanvas(symbol: symbol, isPip: false)
+                        .frame(width: emblemSide, height: emblemSide)
+                        .shadow(color: Color(hex: symbol.deepColorHex).opacity(0.28), radius: 8, y: 4)
 
                     Text(symbol.displayName.uppercased())
-                        .font(.system(size: 13, weight: .black, design: .rounded))
-                        .tracking(1.8)
-                        .foregroundStyle(Color.black.opacity(0.56))
+                        .font(.system(size: 12.5, weight: .black))
+                        .tracking(1.6)
+                        .foregroundStyle(Color(hex: 0x3A3632))
 
-                    Spacer()
+                    Spacer(minLength: 0)
+
+                    HStack {
+                        Spacer()
+                        SpeedMatchEmblemCanvas(symbol: symbol, isPip: true)
+                            .frame(width: pipSide, height: pipSide)
+                            .rotationEffect(.degrees(180))
+                    }
+                    .padding(.horizontal, 14)
                 }
-                .padding(.vertical, 15)
+                .padding(.vertical, 12)
             )
     }
 
@@ -386,31 +531,43 @@ struct SpeedMatchGameView: View {
         deckEffectTask?.cancel()
         lastOutcomeFlash = nil
         discardBump = false
+        starterFillProgress = 0.0
+        matchingInputUnlockAt = 0.0
+        levelUpShimmer = false
         engine = SpeedMatchEngine(seed: session.seed, difficulty: session.config.difficulty)
-        if session.phase == .playing {
+        if canInteract {
             scheduleStarterAdvance()
         }
     }
 
     private func scheduleStarterAdvance() {
         autoBeginTask?.cancel()
-        guard !isUITestQuiesce else {
+        guard !ArcadeTheme.isUITestQuiesce else {
             engine.beginMatching()
             return
         }
-        let delayNs: UInt64 = engine.level == 1 ? 1_050_000_000 : 1_450_000_000
+        let delaySeconds: Double = engine.level == 1 ? 1.05 : 1.45
+        let delayNs = UInt64(delaySeconds * 1_000_000_000.0)
+        starterFillProgress = 0.0
+        if !isMotionOff {
+            withAnimation(.linear(duration: delaySeconds)) {
+                starterFillProgress = 1.0
+            }
+        }
         autoBeginTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: delayNs)
             guard !Task.isCancelled else { return }
-            if !engine.hasStartedMatching && session.phase == .playing {
-                advanceStarter()
+            if !engine.hasStartedMatching && canInteract {
+                advanceStarter(triggeredAutomatically: true)
             }
         }
     }
 
-    private func advanceStarter() {
-        guard !engine.hasStartedMatching, session.phase == .playing else { return }
+    private func advanceStarter(triggeredAutomatically: Bool) {
+        guard !engine.hasStartedMatching, canInteract else { return }
         autoBeginTask?.cancel()
+        starterFillProgress = 0.0
+        lastSwipeMatched = true
         let startedMatching: Bool
         if isMotionOff {
             startedMatching = engine.advanceStarterCard()
@@ -419,15 +576,23 @@ struct SpeedMatchGameView: View {
                 engine.advanceStarterCard()
             }
         }
+        if startedMatching && triggeredAutomatically {
+            // Brief latch prevents a thumb reaching for "Start matching" from tripping NO/YES on frame 0.
+            matchingInputUnlockAt = MonotonicClock.nowSeconds() + 0.20
+        } else {
+            matchingInputUnlockAt = 0.0
+        }
         ArcadeFeedback.shared.playKeyClick()
-        triggerDeckEffect(flash: nil)
-        if !startedMatching && session.phase == .playing {
+        triggerDeckEffect(flash: nil, wasCorrect: true, didLevelUp: false)
+        if !startedMatching && canInteract {
             scheduleStarterAdvance()
         }
     }
 
     private func submit(matches: Bool) {
-        guard session.phase == .playing, engine.hasStartedMatching else { return }
+        guard canInteract, engine.hasStartedMatching else { return }
+        guard MonotonicClock.nowSeconds() >= matchingInputUnlockAt else { return }
+        lastSwipeMatched = matches
         let outcome: SpeedMatchAnswerOutcome?
         if isMotionOff {
             outcome = engine.submitAnswer(matchesTarget: matches)
@@ -445,8 +610,8 @@ struct SpeedMatchGameView: View {
                     roundCompleted: true,
                     feedbackText: "LEVEL \(outcome.newLevel)! \(outcome.newLevel) CARDS BACK"
                 )
-                triggerDeckEffect(flash: Color(hex: 0xFFE082).opacity(0.95))
-                if session.phase == .playing {
+                triggerDeckEffect(flash: ArcadeTheme.gold, wasCorrect: true, didLevelUp: true)
+                if canInteract {
                     scheduleStarterAdvance()
                 }
             } else {
@@ -454,7 +619,7 @@ struct SpeedMatchGameView: View {
                     points: pts,
                     feedbackText: matches ? "MATCH! +\(pts)" : "DIFFERENT! +\(pts)"
                 )
-                triggerDeckEffect(flash: Color(hex: 0x34D399).opacity(0.88))
+                triggerDeckEffect(flash: Color(hex: 0x22C55E), wasCorrect: true, didLevelUp: false)
             }
         } else {
             let expectedName = outcome.expectedSymbol.displayName.uppercased()
@@ -462,14 +627,18 @@ struct SpeedMatchGameView: View {
                 ? "PREVIOUS WAS \(expectedName)"
                 : "\(outcome.previousLevel) BACK WAS \(expectedName)"
             session.recordWrong(feedbackText: message)
-            triggerDeckEffect(flash: Color(red: 0.96, green: 0.30, blue: 0.32).opacity(0.92))
+            triggerDeckEffect(flash: Color(hex: 0xEF4444), wasCorrect: false, didLevelUp: false)
         }
     }
 
-    private func triggerDeckEffect(flash: Color?) {
+    private func triggerDeckEffect(flash: Color?, wasCorrect: Bool, didLevelUp: Bool) {
         guard !isMotionOff else { return }
         deckEffectTask?.cancel()
+        lastOutcomeWasCorrect = wasCorrect
         lastOutcomeFlash = flash
+        if didLevelUp {
+            levelUpShimmer = true
+        }
         withAnimation(.easeOut(duration: 0.09)) {
             discardBump = true
         }
@@ -479,13 +648,109 @@ struct SpeedMatchGameView: View {
             withAnimation(.easeOut(duration: 0.14)) {
                 discardBump = false
             }
-            if flash != nil {
-                try? await Task.sleep(nanoseconds: 150_000_000)
+            if flash != nil || didLevelUp {
+                try? await Task.sleep(nanoseconds: didLevelUp ? 340_000_000 : 150_000_000)
                 guard !Task.isCancelled else { return }
                 withAnimation(.easeOut(duration: 0.14)) {
                     lastOutcomeFlash = nil
+                    levelUpShimmer = false
                 }
             }
+        }
+    }
+}
+
+private struct SpeedMatchEmblemCanvas: View {
+    let symbol: SpeedMatchSymbol
+    let isPip: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let s = min(size.width, size.height)
+            let cx = size.width * 0.5
+            let cy = size.height * 0.5
+            let r = s * 0.44
+            let light = Color(hex: symbol.colorHex)
+            let deep = Color(hex: symbol.deepColorHex)
+            let fill = GraphicsContext.Shading.linearGradient(
+                Gradient(colors: [light, deep]),
+                startPoint: CGPoint(x: cx - r, y: cy - r),
+                endPoint: CGPoint(x: cx + r, y: cy + r)
+            )
+            let shape = emblemPath(center: CGPoint(x: cx, y: cy), radius: r)
+            context.fill(shape, with: fill)
+
+            if !isPip {
+                var inner = Path()
+                let ir = r * 0.56
+                inner.addEllipse(in: CGRect(x: cx - ir * 0.85, y: cy - ir * 1.05, width: ir * 1.4, height: ir * 0.9))
+                context.drawLayer { layer in
+                    layer.clip(to: shape)
+                    layer.fill(inner, with: .color(Color.white.opacity(0.28)))
+                }
+                context.stroke(shape, with: .color(deep.opacity(0.55)), lineWidth: 2.0)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func emblemPath(center c: CGPoint, radius r: CGFloat) -> Path {
+        switch symbol {
+        case .circle:
+            return Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+        case .square:
+            let side = r * 1.76
+            return Path(roundedRect: CGRect(x: c.x - side * 0.5, y: c.y - side * 0.5, width: side, height: side), cornerRadius: r * 0.24)
+        case .triangle:
+            var p = Path()
+            for i in 0..<3 {
+                let a = Double(i) * (.pi * 2.0 / 3.0) - .pi * 0.5
+                let pt = CGPoint(x: c.x + CGFloat(cos(a)) * r * 1.06, y: c.y + r * 0.14 + CGFloat(sin(a)) * r * 1.06)
+                if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+            }
+            p.closeSubpath()
+            return p
+        case .diamond:
+            var p = Path()
+            p.move(to: CGPoint(x: c.x, y: c.y - r * 1.08))
+            p.addLine(to: CGPoint(x: c.x + r * 0.86, y: c.y))
+            p.addLine(to: CGPoint(x: c.x, y: c.y + r * 1.08))
+            p.addLine(to: CGPoint(x: c.x - r * 0.86, y: c.y))
+            p.closeSubpath()
+            return p
+        case .star:
+            var p = Path()
+            let innerR = r * 0.46
+            for i in 0..<10 {
+                let rad = i.isMultiple(of: 2) ? r * 1.08 : innerR
+                let a = Double(i) * (.pi / 5.0) - .pi * 0.5
+                let pt = CGPoint(x: c.x + CGFloat(cos(a)) * rad, y: c.y + r * 0.05 + CGFloat(sin(a)) * rad)
+                if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+            }
+            p.closeSubpath()
+            return p
+        case .hexagon:
+            var p = Path()
+            for i in 0..<6 {
+                let a = Double(i) * (.pi / 3.0) - .pi * 0.5
+                let pt = CGPoint(x: c.x + CGFloat(cos(a)) * r * 1.02, y: c.y + CGFloat(sin(a)) * r * 1.02)
+                if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+            }
+            p.closeSubpath()
+            return p
+        case .clover:
+            var p = Path()
+            let lobeR = r * 0.44
+            let offsets: [(CGFloat, CGFloat)] = [(0, -r * 0.40), (-r * 0.42, r * 0.16), (r * 0.42, r * 0.16)]
+            for (ox, oy) in offsets {
+                p.addEllipse(in: CGRect(x: c.x + ox - lobeR, y: c.y + oy - lobeR, width: lobeR * 2, height: lobeR * 2))
+            }
+            p.move(to: CGPoint(x: c.x - r * 0.10, y: c.y + r * 0.25))
+            p.addLine(to: CGPoint(x: c.x + r * 0.10, y: c.y + r * 0.25))
+            p.addLine(to: CGPoint(x: c.x + r * 0.20, y: c.y + r * 0.94))
+            p.addLine(to: CGPoint(x: c.x - r * 0.20, y: c.y + r * 0.94))
+            p.closeSubpath()
+            return p
         }
     }
 }
@@ -498,9 +763,11 @@ struct MemoryMatrixGameView: View {
     @State private var engine: MemoryMatrixEngine
     @State private var isPreviewing: Bool = true
     @State private var isRevealingOutcome: Bool = false
+    @State private var previewProgress: CGFloat = 1.0
+    @State private var clearPulse: Bool = false
     @State private var phaseTask: Task<Void, Never>?
 
-    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
+    private var isMotionOff: Bool { ArcadeTheme.isUITestQuiesce || reduceMotion }
 
     init(session: BrainSessionViewModel) {
         self.session = session
@@ -509,44 +776,96 @@ struct MemoryMatrixGameView: View {
 
     var body: some View {
         let remainingCount = max(0, engine.targetTiles.count - engine.foundTiles.count)
-
-        VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                Label("\(engine.rows)×\(engine.cols) GRID", systemImage: "square.grid.3x3.fill")
-                    .font(.system(size: 12, weight: .black, design: .rounded))
-                    .foregroundStyle(Color(hex: 0x2DD4BF))
-                Text("•")
-                    .foregroundStyle(.white.opacity(0.4))
-                Text(isPreviewing ? "MEMORIZE \(engine.tileCount) TILES" : "FIND \(remainingCount) LEFT")
-                    .font(.system(size: 12, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
+        let statusLabel: String = {
+            if isPreviewing {
+                return "MEMORIZE \(engine.tileCount) TILES"
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(Color.white.opacity(0.10), in: Capsule())
+            if isRevealingOutcome {
+                return engine.wrongTile == nil ? "BOARD CLEARED!" : "MISSED — STUDY PATTERN"
+            }
+            return "FIND \(remainingCount) LEFT"
+        }()
+
+        VStack(spacing: 10) {
+            VStack(spacing: 6) {
+                HStack(spacing: 10) {
+                    Label("\(engine.rows)×\(engine.cols) GRID", systemImage: "square.grid.3x3.fill")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Color(hex: 0x2DD4BF))
+                    Text("·")
+                        .foregroundStyle(.white.opacity(0.4))
+                    Text(statusLabel)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(ArcadeTheme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(Color.black.opacity(0.30), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+
+                GeometryReader { barGeo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.10))
+                        Capsule()
+                            .fill(Color(hex: 0x2DD4BF))
+                            .frame(width: barGeo.size.width * (isPreviewing ? previewProgress : 0.0))
+                    }
+                }
+                .frame(maxWidth: 220)
+                .frame(height: 3.5)
+                .opacity(isPreviewing ? 1.0 : 0.0)
+            }
 
             GeometryReader { geo in
-                let maxBoardW = max(120, geo.size.width - 28)
-                let maxBoardH = max(120, geo.size.height - 28)
+                let maxBoardW = max(120, geo.size.width - 36)
+                let maxBoardH = max(120, geo.size.height - 36)
                 let spacing: CGFloat = engine.cols >= 6 ? 6 : 8
                 let tileW = (maxBoardW - spacing * CGFloat(engine.cols - 1)) / CGFloat(engine.cols)
                 let tileH = (maxBoardH - spacing * CGFloat(engine.rows - 1)) / CGFloat(engine.rows)
                 let tileSide = max(28, min(tileW, tileH, 76))
 
-                VStack(spacing: spacing) {
-                    ForEach(Array(0..<engine.rows), id: \.self) { row in
-                        HStack(spacing: spacing) {
-                            ForEach(Array(0..<engine.cols), id: \.self) { col in
-                                let coord = MatrixCoord(row: row, col: col)
-                                tileView(coord: coord, side: tileSide)
+                ZStack {
+                    VStack(spacing: spacing) {
+                        ForEach(Array(0..<engine.rows), id: \.self) { row in
+                            HStack(spacing: spacing) {
+                                ForEach(Array(0..<engine.cols), id: \.self) { col in
+                                    let coord = MatrixCoord(row: row, col: col)
+                                    tileView(coord: coord, side: tileSide)
+                                }
                             }
                         }
                     }
+                    .id(engine.boardIndex)
+                    .padding(14)
+                    .background(
+                        LinearGradient(
+                            colors: [Color(hex: 0x101C22).opacity(0.92), Color(hex: 0x0A1116).opacity(0.96)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(
+                                clearPulse ? Color(hex: 0x2DD4BF).opacity(0.85) : Color.white.opacity(0.14),
+                                lineWidth: clearPulse ? 2.2 : 1.3
+                            )
+                    )
+                    .shadow(color: Color.black.opacity(0.42), radius: 18, y: 8)
+                    .brainShake(trigger: session.shakeTrigger, disabled: isMotionOff)
+
+                    if clearPulse && !isMotionOff {
+                        Circle()
+                            .stroke(Color(hex: 0x5EEAD4).opacity(0.45), lineWidth: 3)
+                            .frame(width: min(maxBoardW, maxBoardH) * 0.85, height: min(maxBoardW, maxBoardH) * 0.85)
+                            .allowsHitTesting(false)
+                            .transition(.scale(scale: 0.45).combined(with: .opacity))
+                    }
                 }
-                .padding(12)
-                .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1.5))
-                .modifier(BrainShakeEffect(animatableData: CGFloat(session.shakeTrigger)))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .accessibilityElement(children: .contain)
@@ -555,13 +874,15 @@ struct MemoryMatrixGameView: View {
             HStack {
                 Text("BOARD #\(engine.boardIndex + 1)")
                 Spacer()
-                Text("PEAK: \(engine.peakTileCount) TILES")
+                Text("PEAK \(engine.peakTileCount) TILES")
             }
-            .font(.system(size: 11, weight: .black, design: .monospaced))
-            .foregroundStyle(.white.opacity(0.75))
+            .font(.system(size: 11, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(ArcadeTheme.textSecondary)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("brain.controls")
         }
@@ -569,12 +890,19 @@ struct MemoryMatrixGameView: View {
             resetEngine()
         }
         .onChange(of: session.phase) { _, newPhase in
-            if newPhase == .playing {
+            if newPhase == .playing && !session.isLocalEliminated {
                 startPreviewTimer()
+            } else {
+                phaseTask?.cancel()
+            }
+        }
+        .onChange(of: session.isLocalEliminated) { _, eliminated in
+            if eliminated {
+                phaseTask?.cancel()
             }
         }
         .onAppear {
-            if session.phase == .playing {
+            if session.phase == .playing && !session.isLocalEliminated {
                 startPreviewTimer()
             }
         }
@@ -587,18 +915,18 @@ struct MemoryMatrixGameView: View {
         let isTarget = engine.targetTiles.contains(coord)
         let isFound = engine.foundTiles.contains(coord)
         let isWrong = (engine.wrongTile == coord)
+        let isMissedReveal = isRevealingOutcome && isTarget && !isFound
 
         let fill: Color = {
-            if isWrong { return Color(red: 0.92, green: 0.28, blue: 0.30) }
-            if isFound { return Color(hex: 0x2DD4BF) }
-            if isPreviewing && isTarget { return Color(hex: 0x5EEAD4) }
-            if isRevealingOutcome && isTarget { return Color(hex: 0x2DD4BF).opacity(0.55) }
-            return Color(red: 0.14, green: 0.22, blue: 0.26)
+            if isWrong { return Color(hex: 0xDC2626) }
+            if isFound { return Color(hex: 0x14B8A6) }
+            if isPreviewing && isTarget { return Color(hex: 0x2DD4BF) }
+            if isMissedReveal { return Color(hex: 0x0F766E).opacity(0.55) }
+            return Color(hex: 0x17262E)
         }()
 
         let canTap = session.phase == .playing && !session.isLocalEliminated && !isPreviewing && !isRevealingOutcome && !isFound
-
-        let isLit = (isPreviewing && isTarget) || isFound || (isRevealingOutcome && isTarget)
+        let isLit = (isPreviewing && isTarget) || isFound || isMissedReveal
         let corner = min(14, side * 0.22)
 
         return BrainTouchButton(
@@ -610,49 +938,71 @@ struct MemoryMatrixGameView: View {
                 handleTap(coord)
             }
         ) { pressed in
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: isLit
-                            ? [fill, fill.opacity(0.82)]
-                            : [fill, Color(red: 0.10, green: 0.16, blue: 0.20)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: corner, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.white.opacity(isLit ? 0.32 : 0.07), .clear],
-                                startPoint: .top,
-                                endPoint: .center
-                            )
+            ZStack {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: isLit
+                                ? [fill, fill.opacity(0.80)]
+                                : [fill, Color(hex: 0x101A20)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
                         )
-                        .padding(1.5)
-                )
-                .overlay(
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: corner, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(isLit ? 0.30 : 0.06), .clear],
+                                    startPoint: .top,
+                                    endPoint: .center
+                                )
+                            )
+                            .padding(1.5)
+                    )
+
+                if isMissedReveal {
                     RoundedRectangle(cornerRadius: corner, style: .continuous)
-                        .stroke(Color.white.opacity((isPreviewing && isTarget) || isFound ? 0.88 : 0.16), lineWidth: isFound ? 2.0 : 1.4)
-                )
-                .shadow(color: (isPreviewing && isTarget) || isFound ? Color(hex: 0x2DD4BF).opacity(0.48) : Color.black.opacity(0.24), radius: isLit ? 8 : 3, y: 2)
-                .rotation3DEffect(
-                    .degrees((!reduceMotion && !isUITestQuiesce) ? (isWrong ? 14 : (isLit ? 0 : -15)) : 0),
-                    axis: (x: 1, y: 0, z: 0),
-                    perspective: 0.52
-                )
-                .scaleEffect(pressed ? 0.92 : (isFound ? 1.04 : (isWrong ? 0.93 : 1.0)))
-                .animation(
-                    (isUITestQuiesce || reduceMotion)
-                        ? nil
-                        : .spring(response: 0.26, dampingFraction: 0.68).delay(isPreviewing ? Double(coord.row + coord.col) * 0.022 : 0),
-                    value: isLit
-                )
-                .animation(
-                    (isUITestQuiesce || reduceMotion) ? nil : .spring(response: 0.18, dampingFraction: 0.62),
-                    value: isFound
-                )
-                .frame(width: side, height: side)
+                        .strokeBorder(Color(hex: 0x5EEAD4).opacity(0.92), style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
+                } else {
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .strokeBorder(
+                            Color.white.opacity((isPreviewing && isTarget) || isFound ? 0.85 : 0.14),
+                            lineWidth: isFound ? 1.8 : 1.2
+                        )
+                }
+
+                if isWrong {
+                    Image(systemName: "xmark")
+                        .font(.system(size: max(12, side * 0.36), weight: .black))
+                        .foregroundStyle(.white)
+                        .accessibilityHidden(true)
+                } else if (isPreviewing && isTarget) || isFound {
+                    Image(systemName: "diamond.fill")
+                        .font(.system(size: max(9, side * 0.24), weight: .bold))
+                        .foregroundStyle(Color.white.opacity(isFound ? 0.72 : 0.42))
+                        .accessibilityHidden(true)
+                }
+            }
+            .shadow(
+                color: Color.black.opacity(isLit ? 0.30 : 0.24),
+                radius: isLit ? 6 : 3,
+                y: 2
+            )
+            .rotation3DEffect(
+                .degrees(!isMotionOff ? (isWrong ? 14 : (isLit ? 0 : -15)) : 0),
+                axis: (x: 1, y: 0, z: 0),
+                perspective: 0.52
+            )
+            .scaleEffect((pressed && canTap) ? 0.92 : (isFound ? 1.03 : (isWrong ? 0.93 : 1.0)))
+            .animation(
+                isMotionOff
+                    ? nil
+                    : .spring(response: 0.25, dampingFraction: 0.70).delay(isPreviewing ? Double(coord.row + coord.col) * 0.022 : 0),
+                value: isLit
+            )
+            .animation(isMotionOff ? nil : .spring(response: 0.18, dampingFraction: 0.64), value: isFound)
+            .frame(width: side, height: side)
         }
     }
 
@@ -661,24 +1011,35 @@ struct MemoryMatrixGameView: View {
         engine = MemoryMatrixEngine(seed: session.seed, difficulty: session.config.difficulty)
         isPreviewing = true
         isRevealingOutcome = false
+        previewProgress = 1.0
+        clearPulse = false
+        if session.phase == .playing && !session.isLocalEliminated {
+            startPreviewTimer()
+        }
     }
 
     private func startPreviewTimer() {
         phaseTask?.cancel()
         isPreviewing = true
         isRevealingOutcome = false
-        guard !isUITestQuiesce else { return }
-        let previewNs = UInt64(engine.previewDurationSeconds * 1_000_000_000.0)
-        phaseTask = Task {
+        clearPulse = false
+        previewProgress = 1.0
+        guard !ArcadeTheme.isUITestQuiesce else { return }
+        let previewSecs = engine.previewDurationSeconds
+        let previewNs = UInt64(previewSecs * 1_000_000_000.0)
+        if !isMotionOff {
+            withAnimation(.linear(duration: previewSecs)) {
+                previewProgress = 0.0
+            }
+        }
+        phaseTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: previewNs)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                if isUITestQuiesce || reduceMotion {
+            guard !Task.isCancelled, session.phase == .playing, !session.isLocalEliminated else { return }
+            if isMotionOff {
+                isPreviewing = false
+            } else {
+                withAnimation(.easeOut(duration: 0.16)) {
                     isPreviewing = false
-                } else {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        isPreviewing = false
-                    }
                 }
             }
         }
@@ -693,6 +1054,11 @@ struct MemoryMatrixGameView: View {
             session.recordCorrect(points: 35, playSound: false)
         case .boardCleared(let cleared, let nextCount):
             let bonus = cleared * 40
+            if !isMotionOff {
+                withAnimation(.easeOut(duration: 0.28)) {
+                    clearPulse = true
+                }
+            }
             session.recordCorrect(points: bonus, roundCompleted: true, feedbackText: "PERFECT \(cleared)! +\(bonus) → \(nextCount) TILES")
             scheduleNextBoard(delayNs: 420_000_000)
         case .miss:
@@ -705,14 +1071,11 @@ struct MemoryMatrixGameView: View {
         isRevealingOutcome = true
         phaseTask?.cancel()
         guard !session.isLocalEliminated else { return }
-        phaseTask = Task {
+        phaseTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: delayNs)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                guard session.phase == .playing, !session.isLocalEliminated else { return }
-                engine.advanceToNextBoard()
-                startPreviewTimer()
-            }
+            guard !Task.isCancelled, session.phase == .playing, !session.isLocalEliminated else { return }
+            engine.advanceToNextBoard()
+            startPreviewTimer()
         }
     }
 }
@@ -736,7 +1099,7 @@ struct LostInMigrationGameView: View {
     @State private var activeHintDir: CardinalDirection? = nil
     @State private var hintClearTask: Task<Void, Never>?
 
-    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
+    private var canInteract: Bool { session.phase == .playing && !session.isLocalEliminated }
 
     init(session: BrainSessionViewModel) {
         self.session = session
@@ -744,25 +1107,26 @@ struct LostInMigrationGameView: View {
     }
 
     var body: some View {
-        let isMotionOff = isUITestQuiesce || reduceMotion
+        let isMotionOff = ArcadeTheme.isUITestQuiesce || reduceMotion
+        let isTimelinePaused = isMotionOff || scenePhase != .active || session.phase == .finished
 
         VStack(spacing: 10) {
-            Text("Swipe the direction the CENTER bird faces")
-                .font(.system(size: 12, weight: .black, design: .rounded))
-                .foregroundStyle(.white.opacity(0.95))
+            Text("Swipe the direction the center bird faces")
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundStyle(ArcadeTheme.textPrimary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.82)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
-                .background(Color.black.opacity(0.24), in: Capsule())
+                .background(Color.black.opacity(0.28), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
 
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: isMotionOff)) { _ in
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: isTimelinePaused)) { _ in
                 let t = isMotionOff ? 0.0 : MonotonicClock.nowSeconds()
                 let elapsed = isMotionOff ? 1.0 : max(0.0, t - transitionStartTime)
                 Canvas { context, size in
                     drawSunsetSky(context: &context, size: size, time: t)
 
-                    // Exiting flock sweeps away smoothly along the swiped direction
                     if let prev = departingTrial, elapsed < 0.24 {
                         drawDepartingFlock(
                             context: &context,
@@ -773,7 +1137,17 @@ struct LostInMigrationGameView: View {
                         )
                     }
 
-                    // Entering / active flock with gentle wingbeats and subtle drag lean
+                    if let prev = departingTrial, elapsed < 0.30, !isMotionOff {
+                        drawFeatherPuffs(
+                            context: &context,
+                            size: size,
+                            origin: flockCenter(for: prev, in: size),
+                            direction: departingSwipeDir,
+                            seedIndex: prev.index,
+                            elapsed: elapsed
+                        )
+                    }
+
                     drawActiveFlock(
                         context: &context,
                         size: size,
@@ -797,20 +1171,24 @@ struct LostInMigrationGameView: View {
             .background(
                 LinearGradient(
                     colors: [
-                        Color(red: 0.99, green: 0.56, blue: 0.40),
-                        Color(red: 0.99, green: 0.78, blue: 0.52),
-                        Color(red: 0.64, green: 0.30, blue: 0.46)
+                        Color(red: 0.96, green: 0.52, blue: 0.38),
+                        Color(red: 0.98, green: 0.76, blue: 0.50),
+                        Color(red: 0.56, green: 0.26, blue: 0.44)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             )
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.36), lineWidth: 1.6))
-            .shadow(color: Color.black.opacity(0.22), radius: 12, y: 4)
-            .modifier(BrainShakeEffect(animatableData: isMotionOff ? 0 : CGFloat(session.shakeTrigger)))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.white.opacity(0.32), lineWidth: 1.4))
+            .shadow(color: Color.black.opacity(0.32), radius: 14, y: 6)
+            .brainShake(trigger: session.shakeTrigger, disabled: isMotionOff)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Bird flock arena. Swipe up, down, left, or right.")
+            .accessibilityAction(named: "Swipe Up") { handleAnswer(.up) }
+            .accessibilityAction(named: "Swipe Down") { handleAnswer(.down) }
+            .accessibilityAction(named: "Swipe Left") { handleAnswer(.left) }
+            .accessibilityAction(named: "Swipe Right") { handleAnswer(.right) }
             .accessibilityIdentifier("brain.stage")
 
             BrainSwipeHintBar(
@@ -825,37 +1203,38 @@ struct LostInMigrationGameView: View {
         }
         .contentShape(Rectangle())
         .gesture(
-            DragGesture(minimumDistance: 14)
+            DragGesture(minimumDistance: 12)
                 .updating($isSwipeActive) { _, state, _ in
                     state = true
                 }
                 .onChanged { value in
-                    guard !swipeHandled, session.phase == .playing else { return }
+                    guard !swipeHandled, canInteract else { return }
                     let dx = value.translation.width
                     let dy = value.translation.height
                     let dist = hypot(dx, dy)
-                    if dist >= 20 {
-                        swipeHandled = true
-                        liveDragOffset = .zero
-                        dragReleaseOrigin = .zero
-                        let dir: CardinalDirection
-                        if abs(dx) >= abs(dy) {
-                            dir = dx > 0 ? .right : .left
-                        } else {
-                            dir = dy > 0 ? .down : .up
-                        }
-                        handleAnswer(dir)
-                    } else if !isUITestQuiesce {
+                    if dist >= 18 {
+                        commitSwipe(dx: dx, dy: dy)
+                    } else if !ArcadeTheme.isUITestQuiesce {
                         liveDragOffset = CGSize(
-                            width: min(max(dx * 0.45, -14), 14),
-                            height: min(max(dy * 0.45, -14), 14)
+                            width: min(max(dx * 0.42, -12), 12),
+                            height: min(max(dy * 0.42, -12), 12)
                         )
                     }
                 }
-                .onEnded { _ in
+                .onEnded { value in
+                    if !swipeHandled, canInteract {
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        let pdx = value.predictedEndTranslation.width
+                        let pdy = value.predictedEndTranslation.height
+                        if hypot(dx, dy) >= 12 && hypot(pdx, pdy) >= 28 {
+                            commitSwipe(dx: abs(dx) + abs(dy) > 0 ? dx : pdx, dy: abs(dx) + abs(dy) > 0 ? dy : pdy)
+                        }
+                    }
+                    let wasHandled = swipeHandled
                     swipeHandled = false
-                    if liveDragOffset != .zero {
-                        if !isUITestQuiesce {
+                    if !wasHandled && liveDragOffset != .zero {
+                        if !ArcadeTheme.isUITestQuiesce {
                             dragReleaseOrigin = liveDragOffset
                             dragReleaseTime = MonotonicClock.nowSeconds()
                         }
@@ -865,6 +1244,10 @@ struct LostInMigrationGameView: View {
         )
         .onChange(of: isSwipeActive) { _, active in
             if !active {
+                if !swipeHandled && liveDragOffset != .zero && !ArcadeTheme.isUITestQuiesce {
+                    dragReleaseOrigin = liveDragOffset
+                    dragReleaseTime = MonotonicClock.nowSeconds()
+                }
                 swipeHandled = false
                 if liveDragOffset != .zero { liveDragOffset = .zero }
             }
@@ -881,6 +1264,12 @@ struct LostInMigrationGameView: View {
                 liveDragOffset = .zero
             }
         }
+        .onChange(of: session.isLocalEliminated) { _, eliminated in
+            if eliminated {
+                swipeHandled = false
+                liveDragOffset = .zero
+            }
+        }
         .onChange(of: session.matchInstanceId) { _, _ in
             resetState()
         }
@@ -889,6 +1278,19 @@ struct LostInMigrationGameView: View {
             liveDragOffset = .zero
             hintClearTask?.cancel()
         }
+    }
+
+    private func commitSwipe(dx: CGFloat, dy: CGFloat) {
+        swipeHandled = true
+        liveDragOffset = .zero
+        dragReleaseOrigin = .zero
+        let dir: CardinalDirection
+        if abs(dx) >= abs(dy) {
+            dir = dx > 0 ? .right : .left
+        } else {
+            dir = dy > 0 ? .down : .up
+        }
+        handleAnswer(dir)
     }
 
     private func resetState() {
@@ -904,7 +1306,7 @@ struct LostInMigrationGameView: View {
     }
 
     private func effectiveDragOffset(at time: Double) -> CGSize {
-        if liveDragOffset != .zero || isUITestQuiesce || reduceMotion {
+        if liveDragOffset != .zero || ArcadeTheme.isUITestQuiesce || reduceMotion {
             return liveDragOffset
         }
         let dt = time - dragReleaseTime
@@ -916,12 +1318,12 @@ struct LostInMigrationGameView: View {
     }
 
     private func handleAnswer(_ dir: CardinalDirection) {
-        guard session.phase == .playing else { return }
+        guard canInteract else { return }
         let previousTrial = engine.currentTrial
         let expected = previousTrial.centerDirection
         let ok = engine.answer(dir)
 
-        if !isUITestQuiesce {
+        if !ArcadeTheme.isUITestQuiesce {
             departingWasCorrect = ok
             if !reduceMotion {
                 departingTrial = previousTrial
@@ -932,18 +1334,16 @@ struct LostInMigrationGameView: View {
             }
             activeHintDir = dir
             hintClearTask?.cancel()
-            hintClearTask = Task {
+            hintClearTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    activeHintDir = nil
-                }
+                activeHintDir = nil
             }
         }
 
         if ok {
             let pts = 50 * session.streakMultiplier
-            session.recordCorrect(points: pts, feedbackText: "\(expected.label) ✓  +\(pts)")
+            session.recordCorrect(points: pts, feedbackText: "\(expected.label)  +\(pts)")
         } else {
             session.recordWrong(feedbackText: "CENTER FACED \(expected.label)")
         }
@@ -951,13 +1351,53 @@ struct LostInMigrationGameView: View {
 
     private func flockCenter(for trial: BirdFlockTrial, in size: CGSize) -> CGPoint {
         let unit = min(size.width, size.height)
-        let safeMargin = unit * 0.41
+        let spread = unit * 0.72
+        let radius = unit * 0.076
+        let pad = radius * 1.65 + 14.0
+        let ext = trial.formation.maxExtents
+        let minX = CGFloat(ext.negX) * spread + pad
+        let maxX = size.width - (CGFloat(ext.posX) * spread + pad)
+        let minY = CGFloat(ext.negY) * spread + pad
+        let maxY = size.height - (CGFloat(ext.posY) * spread + pad)
         let rawX = size.width * 0.5 + CGFloat(trial.centerOffsetX) * size.width
         let rawY = size.height * 0.5 + CGFloat(trial.centerOffsetY) * size.height
-        return CGPoint(
-            x: min(max(rawX, safeMargin), max(safeMargin, size.width - safeMargin)),
-            y: min(max(rawY, safeMargin), max(safeMargin, size.height - safeMargin))
-        )
+        let clampedX = minX <= maxX ? min(max(rawX, minX), maxX) : size.width * 0.5
+        let clampedY = minY <= maxY ? min(max(rawY, minY), maxY) : size.height * 0.5
+        return CGPoint(x: clampedX, y: clampedY)
+    }
+
+    private func drawFeatherPuffs(
+        context: inout GraphicsContext,
+        size: CGSize,
+        origin: CGPoint,
+        direction: CardinalDirection,
+        seedIndex: Int,
+        elapsed: Double
+    ) {
+        let p = elapsed / 0.30
+        let inv = 1.0 - p
+        let ease = 1.0 - inv * inv
+        let unit = min(size.width, size.height)
+        let vec = direction.unitVector
+        let perpX = -vec.dy
+        let perpY = vec.dx
+
+        for i in 0..<6 {
+            let spreadLat = (Double(i) - 2.5) * 0.085
+            let driftLen = 0.09 + Double((seedIndex + i * 3) % 4) * 0.048
+            let px = origin.x + CGFloat(vec.dx * driftLen * ease + perpX * spreadLat * (0.65 + 0.5 * ease)) * unit
+            let py = origin.y + CGFloat(vec.dy * driftLen * ease + perpY * spreadLat * (0.65 + 0.5 * ease)) * unit
+            let rot = direction.angleRadians + spreadLat * 2.8 + p * (i.isMultiple(of: 2) ? 1.1 : -1.1)
+            let fw = max(4.5, unit * 0.022) * CGFloat(0.65 + 0.35 * inv)
+            let fh = fw * 0.36
+            var fCtx = context
+            fCtx.translateBy(x: px, y: py)
+            fCtx.rotate(by: .radians(rot))
+            fCtx.fill(
+                Path(ellipseIn: CGRect(x: -fw * 0.5, y: -fh * 0.5, width: fw, height: fh)),
+                with: .color(Color(red: 0.16, green: 0.20, blue: 0.38).opacity(inv * 0.58))
+            )
+        }
     }
 
     private func drawDepartingFlock(
@@ -970,7 +1410,7 @@ struct LostInMigrationGameView: View {
         let inv = 1.0 - progress
         let ease = 1.0 - inv * inv * inv
         let unit = min(size.width, size.height)
-        let spread = unit * 0.78
+        let spread = unit * 0.72
         let baseCenter = flockCenter(for: trial, in: size)
         let vec = departingSwipeDir.unitVector
 
@@ -978,8 +1418,8 @@ struct LostInMigrationGameView: View {
         let shiftY: CGFloat
         let scale: CGFloat
         if departingWasCorrect {
-            shiftX = CGFloat(vec.dx) * unit * CGFloat(0.56 * ease)
-            shiftY = CGFloat(vec.dy) * unit * CGFloat(0.56 * ease)
+            shiftX = CGFloat(vec.dx) * unit * CGFloat(0.54 * ease)
+            shiftY = CGFloat(vec.dy) * unit * CGFloat(0.54 * ease)
             scale = CGFloat(1.0 + 0.08 * ease)
         } else {
             shiftX = CGFloat(vec.dx) * unit * CGFloat(0.06 * sin(progress * .pi))
@@ -991,25 +1431,18 @@ struct LostInMigrationGameView: View {
         layer.opacity = max(0.0, inv * inv)
 
         let offsets = trial.formation.relativeOffsets
-        let drawOrder = offsets.indices.sorted { lhs, rhs in
-            offsets[lhs].dy == offsets[rhs].dy
-                ? offsets[lhs].dx < offsets[rhs].dx
-                : offsets[lhs].dy < offsets[rhs].dy
-        }
-        for idx in drawOrder {
+        for idx in trial.formation.sortedDrawOrder {
             let off = offsets[idx]
-            let isTarget = (idx == 0)
             let px = baseCenter.x + CGFloat(off.dx) * spread * scale + shiftX
             let py = baseCenter.y + CGFloat(off.dy) * spread * scale + shiftY
-            let dir = isTarget ? trial.centerDirection : trial.flankerDirection
+            let dir = (idx == 0) ? trial.centerDirection : trial.flankerDirection
             let phase = Double(trial.index) * 1.7 + Double(idx) * 0.85
-            let flap = sin(time * 18.0 + phase)
             drawBird(
                 context: &layer,
                 at: CGPoint(x: px, y: py),
-                radius: unit * 0.078 * scale,
+                radius: unit * 0.076 * scale,
                 angle: dir.angleRadians,
-                flap: flap
+                flap: sin(time * 18.0 + phase)
             )
         }
     }
@@ -1021,19 +1454,20 @@ struct LostInMigrationGameView: View {
         time: Double,
         enterElapsed: Double
     ) {
+        let isMotionOff = ArcadeTheme.isUITestQuiesce || reduceMotion
         let enterDur = 0.21
         let p = min(1.0, max(0.0, enterElapsed / enterDur))
         let inv = 1.0 - p
         let ease = 1.0 - inv * inv * inv
         let popScale: CGFloat = p < 1.0
-            ? CGFloat(0.76 + 0.24 * ease + sin(p * .pi) * 0.045)
+            ? CGFloat(0.76 + 0.24 * ease + sin(p * .pi) * 0.04)
             : 1.0
         let vec = departingSwipeDir.unitVector
         let unit = min(size.width, size.height)
-        let entryShiftX: CGFloat = p < 1.0 ? -CGFloat(vec.dx) * unit * CGFloat(0.14 * (1.0 - ease)) : 0
-        let entryShiftY: CGFloat = p < 1.0 ? -CGFloat(vec.dy) * unit * CGFloat(0.14 * (1.0 - ease)) : 0
+        let entryShiftX: CGFloat = p < 1.0 ? -CGFloat(vec.dx) * unit * CGFloat(0.13 * (1.0 - ease)) : 0
+        let entryShiftY: CGFloat = p < 1.0 ? -CGFloat(vec.dy) * unit * CGFloat(0.13 * (1.0 - ease)) : 0
 
-        let spread = unit * 0.78
+        let spread = unit * 0.72
         let baseCenter = flockCenter(for: trial, in: size)
         let dragOffset = effectiveDragOffset(at: time)
 
@@ -1041,24 +1475,18 @@ struct LostInMigrationGameView: View {
         layer.opacity = p < 1.0 ? min(1.0, p * 2.4) : 1.0
 
         let offsets = trial.formation.relativeOffsets
-        let drawOrder = offsets.indices.sorted { lhs, rhs in
-            offsets[lhs].dy == offsets[rhs].dy
-                ? offsets[lhs].dx < offsets[rhs].dx
-                : offsets[lhs].dy < offsets[rhs].dy
-        }
-        for idx in drawOrder {
+        for idx in trial.formation.sortedDrawOrder {
             let off = offsets[idx]
-            let isTarget = (idx == 0)
             let phase = Double(trial.index) * 1.7 + Double(idx) * 0.92
-            let flap = (isUITestQuiesce || reduceMotion) ? 0.18 : sin(time * 10.2 + phase)
-            let bobY = (isUITestQuiesce || reduceMotion) ? CGFloat(0) : CGFloat(sin(time * 5.1 + phase) * Double(unit) * 0.0085)
+            let flap = isMotionOff ? 0.18 : sin(time * 10.2 + phase)
+            let bobY = isMotionOff ? CGFloat(0) : CGFloat(sin(time * 5.1 + phase) * Double(unit) * 0.008)
             let px = baseCenter.x + CGFloat(off.dx) * spread * popScale + entryShiftX + dragOffset.width
             let py = baseCenter.y + CGFloat(off.dy) * spread * popScale + entryShiftY + dragOffset.height + bobY
-            let dir = isTarget ? trial.centerDirection : trial.flankerDirection
+            let dir = (idx == 0) ? trial.centerDirection : trial.flankerDirection
             drawBird(
                 context: &layer,
                 at: CGPoint(x: px, y: py),
-                radius: unit * 0.078 * popScale,
+                radius: unit * 0.076 * popScale,
                 angle: dir.angleRadians,
                 flap: flap
             )
@@ -1066,29 +1494,61 @@ struct LostInMigrationGameView: View {
     }
 
     private func drawSunsetSky(context: inout GraphicsContext, size: CGSize, time: Double) {
+        let isMotionOff = ArcadeTheme.isUITestQuiesce || reduceMotion
         let unit = min(size.width, size.height)
-        let pulse = (isUITestQuiesce || reduceMotion) ? 0.0 : sin(time * 0.95) * 0.03
-        let sunCenter = CGPoint(x: size.width * 0.5, y: size.height * 0.66)
-        let sunR = unit * CGFloat(0.20 + pulse * 0.18)
+        let pulse = isMotionOff ? 0.0 : sin(time * 0.95) * 0.03
+        let sunCenter = CGPoint(x: size.width * 0.5, y: size.height * 0.68)
+        let sunR = unit * CGFloat(0.19 + pulse * 0.16)
 
-        // Warm layered sun glow
+        // Warm layered radial sun glow (no starburst rays)
         let glowGrad = GraphicsContext.Shading.radialGradient(
             Gradient(colors: [
-                Color(red: 1.0, green: 0.96, blue: 0.82).opacity(0.42),
+                Color(red: 1.0, green: 0.96, blue: 0.82).opacity(0.44),
                 Color(red: 1.0, green: 0.84, blue: 0.58).opacity(0.16),
                 Color.clear
             ]),
             center: sunCenter,
-            startRadius: sunR * 0.4,
-            endRadius: sunR * 2.4
+            startRadius: sunR * 0.35,
+            endRadius: sunR * 2.35
         )
         context.fill(
-            Path(ellipseIn: CGRect(x: sunCenter.x - sunR * 2.4, y: sunCenter.y - sunR * 2.4, width: sunR * 4.8, height: sunR * 4.8)),
+            Path(ellipseIn: CGRect(x: sunCenter.x - sunR * 2.35, y: sunCenter.y - sunR * 2.35, width: sunR * 4.7, height: sunR * 4.7)),
             with: glowGrad
         )
 
-        let coreRect = CGRect(x: sunCenter.x - sunR * 0.88, y: sunCenter.y - sunR * 0.88, width: sunR * 1.76, height: sunR * 1.76)
-        context.fill(Path(ellipseIn: coreRect), with: .color(Color(red: 1.0, green: 0.95, blue: 0.84).opacity(0.32)))
+        let coreRect = CGRect(x: sunCenter.x - sunR * 0.86, y: sunCenter.y - sunR * 0.86, width: sunR * 1.72, height: sunR * 1.72)
+        context.fill(Path(ellipseIn: coreRect), with: .color(Color(red: 1.0, green: 0.96, blue: 0.86).opacity(0.36)))
+
+        // Subtle atmospheric horizon haze strip
+        let hazeRect = CGRect(x: 0, y: size.height * 0.62, width: size.width, height: size.height * 0.30)
+        context.fill(
+            Path(hazeRect),
+            with: .linearGradient(
+                Gradient(colors: [Color.clear, Color(red: 1.0, green: 0.86, blue: 0.68).opacity(0.20), Color.clear]),
+                startPoint: CGPoint(x: 0, y: hazeRect.minY),
+                endPoint: CGPoint(x: 0, y: hazeRect.maxY)
+            )
+        )
+
+        // Delicate high-altitude wind ribbons drifting horizontally
+        let ribbonSpecs: [(baseX: Double, y: Double, len: Double, speed: Double)] = [
+            (0.16, 0.25, 0.24, 0.042),
+            (0.72, 0.44, 0.20, 0.034),
+            (0.40, 0.71, 0.26, 0.028)
+        ]
+        for spec in ribbonSpecs {
+            let rx = CGFloat(DeterministicMath.wrap(value: spec.baseX + time * spec.speed, minBound: -0.32, maxBound: 1.32)) * size.width
+            let ry = size.height * CGFloat(spec.y)
+            let len = size.width * CGFloat(spec.len)
+            var ribbon = Path()
+            ribbon.move(to: CGPoint(x: rx - len * 0.5, y: ry))
+            ribbon.addCurve(
+                to: CGPoint(x: rx + len * 0.5, y: ry - 2),
+                control1: CGPoint(x: rx - len * 0.18, y: ry - 7),
+                control2: CGPoint(x: rx + len * 0.18, y: ry + 5)
+            )
+            context.stroke(ribbon, with: .color(Color.white.opacity(0.18)), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+        }
 
         // Drifting layered clouds wrapped seamlessly beyond card edges
         let cloudSpecs: [(baseX: Double, y: Double, w: Double, h: Double, speed: Double, opacity: Double)] = [
@@ -1099,40 +1559,49 @@ struct LostInMigrationGameView: View {
             (0.18, 0.81, 0.28, 14, 0.011, 0.15)
         ]
         for spec in cloudSpecs {
-            let nx = DeterministicMath.wrap(
-                value: spec.baseX + time * spec.speed,
-                minBound: -0.36,
-                maxBound: 1.36
-            )
+            let nx = DeterministicMath.wrap(value: spec.baseX + time * spec.speed, minBound: -0.36, maxBound: 1.36)
             let w = size.width * CGFloat(spec.w)
             let h = CGFloat(spec.h)
             let cx = CGFloat(nx) * size.width
             let cy = size.height * CGFloat(spec.y)
             let color = Color.white.opacity(spec.opacity)
-
-            let baseRect = CGRect(x: cx - w * 0.5, y: cy, width: w, height: h)
-            let puffLeft = CGRect(x: cx - w * 0.32, y: cy - h * 0.45, width: w * 0.38, height: h * 1.15)
-            let puffRight = CGRect(x: cx - w * 0.02, y: cy - h * 0.62, width: w * 0.42, height: h * 1.32)
-            context.fill(Path(roundedRect: baseRect, cornerRadius: h * 0.5), with: .color(color))
-            context.fill(Path(ellipseIn: puffLeft), with: .color(color))
-            context.fill(Path(ellipseIn: puffRight), with: .color(color))
+            context.fill(Path(roundedRect: CGRect(x: cx - w * 0.5, y: cy, width: w, height: h), cornerRadius: h * 0.5), with: .color(color))
+            context.fill(Path(ellipseIn: CGRect(x: cx - w * 0.32, y: cy - h * 0.45, width: w * 0.38, height: h * 1.15)), with: .color(color))
+            context.fill(Path(ellipseIn: CGRect(x: cx - w * 0.02, y: cy - h * 0.62, width: w * 0.42, height: h * 1.32)), with: .color(color))
         }
 
-        // Distant soft horizon hills at bottom edge
-        var farHill = Path()
-        farHill.move(to: CGPoint(x: 0, y: size.height))
-        farHill.addLine(to: CGPoint(x: 0, y: size.height * 0.90))
-        farHill.addQuadCurve(
-            to: CGPoint(x: size.width * 0.54, y: size.height * 0.88),
-            control: CGPoint(x: size.width * 0.26, y: size.height * 0.82)
+        // Parallax distant mountain ridge
+        let farShift = isMotionOff ? CGFloat(0) : CGFloat(sin(time * 0.22) * 8.0)
+        var distantRidge = Path()
+        distantRidge.move(to: CGPoint(x: -16, y: size.height))
+        distantRidge.addLine(to: CGPoint(x: -16, y: size.height * 0.87))
+        distantRidge.addQuadCurve(
+            to: CGPoint(x: size.width * 0.42 + farShift, y: size.height * 0.84),
+            control: CGPoint(x: size.width * 0.18 + farShift, y: size.height * 0.77)
         )
-        farHill.addQuadCurve(
-            to: CGPoint(x: size.width, y: size.height * 0.91),
-            control: CGPoint(x: size.width * 0.80, y: size.height * 0.84)
+        distantRidge.addQuadCurve(
+            to: CGPoint(x: size.width + 16, y: size.height * 0.86),
+            control: CGPoint(x: size.width * 0.74 + farShift, y: size.height * 0.76)
         )
-        farHill.addLine(to: CGPoint(x: size.width, y: size.height))
-        farHill.closeSubpath()
-        context.fill(farHill, with: .color(Color(red: 0.36, green: 0.16, blue: 0.32).opacity(0.32)))
+        distantRidge.addLine(to: CGPoint(x: size.width + 16, y: size.height))
+        distantRidge.closeSubpath()
+        context.fill(distantRidge, with: .color(Color(red: 0.44, green: 0.20, blue: 0.38).opacity(0.26)))
+
+        // Closer twilight horizon hill silhouette
+        var nearHill = Path()
+        nearHill.move(to: CGPoint(x: 0, y: size.height))
+        nearHill.addLine(to: CGPoint(x: 0, y: size.height * 0.91))
+        nearHill.addQuadCurve(
+            to: CGPoint(x: size.width * 0.56, y: size.height * 0.89),
+            control: CGPoint(x: size.width * 0.28, y: size.height * 0.83)
+        )
+        nearHill.addQuadCurve(
+            to: CGPoint(x: size.width, y: size.height * 0.92),
+            control: CGPoint(x: size.width * 0.82, y: size.height * 0.85)
+        )
+        nearHill.addLine(to: CGPoint(x: size.width, y: size.height))
+        nearHill.closeSubpath()
+        context.fill(nearHill, with: .color(Color(red: 0.30, green: 0.13, blue: 0.28).opacity(0.42)))
     }
 
     private func birdSilhouettePath(radius r: CGFloat, flap: Double) -> Path {
@@ -1140,43 +1609,31 @@ struct LostInMigrationGameView: View {
         let wingSpan = r * (0.98 + f * 0.22)
         let wingSweep = r * (-0.36 - f * 0.14)
         let wingFrontCtrlY = r * (-0.56 - f * 0.08)
-        let wingBackCtrlX = r * (-0.64 - f * 0.08)
+        let wingBackCtrlX = r * (-0.60 - f * 0.08)
         let tailSpread = r * (0.36 - f * 0.05)
 
         var body = Path()
         body.move(to: CGPoint(x: r * 1.12, y: 0))
-        body.addQuadCurve(
-            to: CGPoint(x: r * 0.22, y: -r * 0.30),
-            control: CGPoint(x: r * 0.72, y: -r * 0.34)
-        )
-        body.addQuadCurve(
-            to: CGPoint(x: wingSweep, y: -wingSpan),
-            control: CGPoint(x: r * 0.06, y: wingFrontCtrlY)
-        )
-        body.addQuadCurve(
-            to: CGPoint(x: -r * 0.48, y: -r * 0.24),
-            control: CGPoint(x: wingBackCtrlX, y: -wingSpan * 0.56)
-        )
+        body.addQuadCurve(to: CGPoint(x: r * 0.22, y: -r * 0.30), control: CGPoint(x: r * 0.72, y: -r * 0.34))
+        body.addQuadCurve(to: CGPoint(x: wingSweep, y: -wingSpan), control: CGPoint(x: r * 0.06, y: wingFrontCtrlY))
+        // Subtle feathered primary wingtip notch (identical across every bird in the flock)
+        body.addLine(to: CGPoint(x: wingSweep - r * 0.14, y: -wingSpan * 0.80))
+        body.addLine(to: CGPoint(x: wingSweep - r * 0.04, y: -wingSpan * 0.72))
+        body.addQuadCurve(to: CGPoint(x: -r * 0.48, y: -r * 0.24), control: CGPoint(x: wingBackCtrlX, y: -wingSpan * 0.52))
         body.addLine(to: CGPoint(x: -r * 1.06, y: -tailSpread))
         body.addLine(to: CGPoint(x: -r * 0.78, y: 0))
         body.addLine(to: CGPoint(x: -r * 1.06, y: tailSpread))
         body.addLine(to: CGPoint(x: -r * 0.48, y: r * 0.24))
-        body.addQuadCurve(
-            to: CGPoint(x: wingSweep, y: wingSpan),
-            control: CGPoint(x: wingBackCtrlX, y: wingSpan * 0.56)
-        )
-        body.addQuadCurve(
-            to: CGPoint(x: r * 0.22, y: r * 0.30),
-            control: CGPoint(x: r * 0.06, y: -wingFrontCtrlY)
-        )
-        body.addQuadCurve(
-            to: CGPoint(x: r * 1.12, y: 0),
-            control: CGPoint(x: r * 0.72, y: r * 0.34)
-        )
+        body.addQuadCurve(to: CGPoint(x: wingSweep - r * 0.04, y: wingSpan * 0.72), control: CGPoint(x: wingBackCtrlX, y: wingSpan * 0.52))
+        body.addLine(to: CGPoint(x: wingSweep - r * 0.14, y: wingSpan * 0.80))
+        body.addLine(to: CGPoint(x: wingSweep, y: wingSpan))
+        body.addQuadCurve(to: CGPoint(x: r * 0.22, y: r * 0.30), control: CGPoint(x: r * 0.06, y: -wingFrontCtrlY))
+        body.addQuadCurve(to: CGPoint(x: r * 1.12, y: 0), control: CGPoint(x: r * 0.72, y: r * 0.34))
         body.closeSubpath()
         return body
     }
 
+    /// Draws an intentionally uniform, unhighlighted bird silhouette matching every flock member equally.
     private func drawBird(
         context: inout GraphicsContext,
         at point: CGPoint,
@@ -1186,7 +1643,6 @@ struct LostInMigrationGameView: View {
     ) {
         let silhouette = birdSilhouettePath(radius: r, flap: flap)
 
-        // World-space soft drop shadow beneath each bird (uniform across entire flock)
         var shadowCtx = context
         shadowCtx.translateBy(x: point.x + 2, y: point.y + max(5, r * 0.26))
         shadowCtx.rotate(by: .radians(angle))
@@ -1205,17 +1661,16 @@ struct LostInMigrationGameView: View {
         )
         ctx.fill(silhouette, with: bodyShading)
 
-        // Subtle feathered wing-ridge specular sheen giving layered 3D plumage depth
         let sweepY = CGFloat(flap) * r * 0.28
         var featherSheen = Path()
         featherSheen.move(to: CGPoint(x: r * 0.56, y: -r * 0.14))
         featherSheen.addQuadCurve(
-            to: CGPoint(x: -r * 0.42, y: -r * 0.62 - sweepY),
+            to: CGPoint(x: -r * 0.40, y: -r * 0.62 - sweepY),
             control: CGPoint(x: r * 0.08, y: -r * 0.46 - sweepY * 0.5)
         )
         featherSheen.move(to: CGPoint(x: r * 0.56, y: r * 0.14))
         featherSheen.addQuadCurve(
-            to: CGPoint(x: -r * 0.42, y: r * 0.62 + sweepY),
+            to: CGPoint(x: -r * 0.40, y: r * 0.62 + sweepY),
             control: CGPoint(x: r * 0.08, y: r * 0.46 + sweepY * 0.5)
         )
         ctx.stroke(
@@ -1226,7 +1681,6 @@ struct LostInMigrationGameView: View {
 
         ctx.stroke(silhouette, with: .color(Color.white.opacity(0.68)), lineWidth: 1.4)
 
-        // Bright beveled golden arrow-beak pointing along +x for instant direction readability
         var beak = Path()
         beak.move(to: CGPoint(x: r * 1.52, y: 0))
         beak.addLine(to: CGPoint(x: r * 0.92, y: -r * 0.25))
@@ -1242,7 +1696,6 @@ struct LostInMigrationGameView: View {
         )
         ctx.stroke(beak, with: .color(Color.white.opacity(0.55)), lineWidth: 0.9)
 
-        // Uniform highlight eye across all flock birds
         let eyeR = max(1.6, r * 0.088)
         let eyeRect = CGRect(x: r * 0.66 - eyeR, y: -eyeR, width: eyeR * 2, height: eyeR * 2)
         ctx.fill(Path(ellipseIn: eyeRect), with: .color(Color.white.opacity(0.86)))
@@ -1253,7 +1706,13 @@ struct LostInMigrationGameView: View {
 
 struct ColorMatchGameView: View {
     @ObservedObject var session: BrainSessionViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var engine: ColorMatchEngine
+    @State private var outcomeIsCorrect: Bool? = nil
+    @State private var flashTask: Task<Void, Never>?
+
+    private var isMotionOff: Bool { ArcadeTheme.isUITestQuiesce || reduceMotion }
+    private var canInteract: Bool { session.phase == .playing && !session.isLocalEliminated }
 
     init(session: BrainSessionViewModel) {
         self.session = session
@@ -1262,128 +1721,261 @@ struct ColorMatchGameView: View {
 
     var body: some View {
         let trial = engine.currentTrial
+        // Neutral top ink on Normal matches classic two-card Stroop; Hard activates double-Stroop tint.
+        let topInk: Color = session.config.difficulty >= 2
+            ? Color(hex: trial.meaningCardInk.inkHex)
+            : ArcadeTheme.stageWhite
+        let bottomInk = Color(hex: trial.colorCardInk.inkHex)
+        let cardBorderColor: Color = {
+            guard let ok = outcomeIsCorrect else { return Color.white.opacity(0.18) }
+            return ok ? Color(hex: 0x34D399).opacity(0.88) : Color(hex: 0xFB7185).opacity(0.88)
+        }()
 
-        VStack(spacing: 12) {
-            Text("Does the top MEANING match the bottom INK COLOR?")
-                .font(.system(size: 12, weight: .black, design: .rounded))
-                .foregroundStyle(.white.opacity(0.92))
+        VStack(spacing: 10) {
+            Text("Does the top meaning match the bottom ink color?")
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundStyle(ArcadeTheme.textPrimary)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 12)
+                .lineLimit(2)
+                .minimumScaleFactor(0.84)
+                .padding(.horizontal, 14)
                 .padding(.vertical, 6)
-                .background(Color.black.opacity(0.24), in: Capsule())
+                .background(Color.black.opacity(0.28), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
-            VStack(spacing: 14) {
-                stroopCard(
-                    roleLabel: "MEANING",
-                    roleHint: "READ THE WORD",
-                    badgeColor: Color(hex: 0x38BDF8),
-                    word: trial.meaningWord.word,
-                    inkColor: Color(hex: trial.meaningCardInk.inkHex)
+            // Monochrome satin card chrome avoids introducing blue/yellow peripheral Stroop bias.
+            ZStack {
+                VStack(spacing: 12) {
+                    stroopCard(
+                        roleLabel: "MEANING",
+                        roleIcon: "textformat",
+                        roleHint: "Read the word",
+                        word: trial.meaningWord.word,
+                        inkColor: topInk,
+                        showInkBloom: false,
+                        borderColor: cardBorderColor
+                    )
+
+                    stroopCard(
+                        roleLabel: "INK COLOR",
+                        roleIcon: "drop.fill",
+                        roleHint: "Check the ink",
+                        word: trial.colorCardWord.word,
+                        inkColor: bottomInk,
+                        showInkBloom: true,
+                        borderColor: cardBorderColor
+                    )
+                }
+                .id(trial.index)
+                .transition(
+                    isMotionOff
+                        ? .identity
+                        : .asymmetric(
+                            insertion: .move(edge: .trailing).combined(with: .opacity),
+                            removal: .move(edge: .leading).combined(with: .opacity)
+                        )
                 )
 
-                Text("≟")
-                    .font(.system(size: 24, weight: .black, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.75))
-
-                stroopCard(
-                    roleLabel: "INK COLOR",
-                    roleHint: "CHECK THE COLOR",
-                    badgeColor: Color(hex: 0xFACC15),
-                    word: trial.colorCardWord.word,
-                    inkColor: Color(hex: trial.colorCardInk.inkHex)
-                )
+                // Center circular comparison medallion replacing raw Unicode glyph
+                let badgeIcon: String = {
+                    guard let ok = outcomeIsCorrect else { return "equal" }
+                    return ok ? "checkmark" : "xmark"
+                }()
+                let badgeBg: Color = {
+                    guard let ok = outcomeIsCorrect else { return Color(hex: 0x1D1A2B) }
+                    return ok ? Color(hex: 0x16A34A) : Color(hex: 0xDC2626)
+                }()
+                Image(systemName: badgeIcon)
+                    .font(.system(size: 16, weight: .black))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(badgeBg, in: Circle())
+                    .overlay(Circle().strokeBorder(cardBorderColor, lineWidth: 1.6))
+                    .shadow(color: Color.black.opacity(0.42), radius: 8, y: 3)
+                    .scaleEffect((outcomeIsCorrect != nil && !isMotionOff) ? 1.14 : 1.0)
+                    .animation(isMotionOff ? nil : .spring(response: 0.20, dampingFraction: 0.65), value: outcomeIsCorrect)
+                    .accessibilityHidden(true)
             }
-            .modifier(BrainShakeEffect(animatableData: CGFloat(session.shakeTrigger)))
+            .clipped()
+            .brainShake(trigger: session.shakeTrigger, disabled: isMotionOff)
             .accessibilityElement(children: .combine)
+            .accessibilityLabel("Meaning \(trial.meaningWord.word), ink color card shows \(trial.colorCardWord.word)")
             .accessibilityIdentifier("brain.stage")
 
-            Spacer(minLength: 4)
+            Text("Streak \(session.localStreak) · \(session.streakMultiplier)× multiplier")
+                .font(.system(size: 12, weight: .bold))
+                .monospacedDigit()
+                .foregroundStyle(ArcadeTheme.textSecondary)
+
+            Spacer(minLength: 2)
 
             HStack(spacing: 12) {
                 BrainTouchButton(
                     accessibilityLabel: "No Match",
                     accessibilityId: "colorMatch.noButton",
-                    isEnabled: session.phase == .playing,
+                    isEnabled: canInteract,
                     onTouchDown: { submit(isMatch: false) }
                 ) { pressed in
                     HStack(spacing: 8) {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 22, weight: .black))
+                            .font(.system(size: 21, weight: .bold))
                         Text("NO")
-                            .font(.system(size: 22, weight: .black, design: .rounded))
+                            .font(.system(size: 21, weight: .black))
+                            .fontWidth(.condensed)
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 62)
-                    .background(Color(red: 0.88, green: 0.24, blue: 0.26).opacity(pressed ? 0.78 : 1.0), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.35), lineWidth: 1.5))
+                    .frame(height: 60)
+                    .background(
+                        LinearGradient(
+                            colors: [
+                                Color(hex: 0xDC2626).opacity(pressed ? 0.80 : 1.0),
+                                Color(hex: 0xB91C1C).opacity(pressed ? 0.80 : 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    )
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.28), lineWidth: 1.2))
+                    .shadow(color: Color.black.opacity(pressed ? 0.16 : 0.34), radius: pressed ? 4 : 10, y: pressed ? 2 : 5)
                 }
 
                 BrainTouchButton(
                     accessibilityLabel: "Yes Match",
                     accessibilityId: "colorMatch.yesButton",
-                    isEnabled: session.phase == .playing,
+                    isEnabled: canInteract,
                     onTouchDown: { submit(isMatch: true) }
                 ) { pressed in
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 22, weight: .black))
+                            .font(.system(size: 21, weight: .bold))
                         Text("YES")
-                            .font(.system(size: 22, weight: .black, design: .rounded))
+                            .font(.system(size: 21, weight: .black))
+                            .fontWidth(.condensed)
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 62)
-                    .background(Color(red: 0.12, green: 0.72, blue: 0.42).opacity(pressed ? 0.78 : 1.0), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.35), lineWidth: 1.5))
+                    .frame(height: 60)
+                    .background(
+                        LinearGradient(
+                            colors: [
+                                Color(hex: 0x16A34A).opacity(pressed ? 0.80 : 1.0),
+                                Color(hex: 0x15803D).opacity(pressed ? 0.80 : 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    )
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.28), lineWidth: 1.2))
+                    .shadow(color: Color.black.opacity(pressed ? 0.16 : 0.34), radius: pressed ? 4 : 10, y: pressed ? 2 : 5)
                 }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("brain.controls")
         }
         .onChange(of: session.matchInstanceId) { _, _ in
+            flashTask?.cancel()
+            outcomeIsCorrect = nil
             engine = ColorMatchEngine(seed: session.seed, difficulty: session.config.difficulty)
+        }
+        .onDisappear {
+            flashTask?.cancel()
         }
     }
 
-    private func stroopCard(roleLabel: String, roleHint: String, badgeColor: Color, word: String, inkColor: Color) -> some View {
-        VStack(spacing: 8) {
-            HStack {
-                Text(roleLabel)
-                    .font(.system(size: 11, weight: .black, design: .rounded))
-                    .tracking(1.4)
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 3)
-                    .background(badgeColor, in: Capsule())
-                Spacer()
-                Text(roleHint)
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.58))
+    private func stroopCard(
+        roleLabel: String,
+        roleIcon: String,
+        roleHint: String,
+        word: String,
+        inkColor: Color,
+        showInkBloom: Bool,
+        borderColor: Color
+    ) -> some View {
+        ZStack {
+            if showInkBloom {
+                RadialGradient(
+                    colors: [inkColor.opacity(0.18), Color.clear],
+                    center: .center,
+                    startRadius: 8,
+                    endRadius: 130
+                )
             }
 
-            Text(word)
-                .font(.system(size: 46, weight: .black, design: .rounded))
-                .tracking(2.0)
-                .foregroundStyle(inkColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .padding(.vertical, 8)
+            VStack(spacing: 8) {
+                HStack {
+                    HStack(spacing: 5) {
+                        Image(systemName: roleIcon)
+                            .font(.system(size: 10.5, weight: .bold))
+                        Text(roleLabel)
+                            .font(.system(size: 11, weight: .black))
+                            .tracking(1.1)
+                    }
+                    .foregroundStyle(ArcadeTheme.stageInk)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3.5)
+                    .background(ArcadeTheme.stageWhite.opacity(0.92), in: Capsule())
+
+                    Spacer()
+
+                    Text(roleHint)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(ArcadeTheme.textSecondary)
+                }
+
+                Text(word)
+                    .font(.system(size: 46, weight: .black))
+                    .fontWidth(.condensed)
+                    .tracking(2.0)
+                    .foregroundStyle(inkColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .padding(.vertical, 10)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
         .frame(maxWidth: .infinity)
-        .background(Color(red: 0.08, green: 0.08, blue: 0.14), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(badgeColor.opacity(0.55), lineWidth: 2))
-        .shadow(color: Color.black.opacity(0.28), radius: 10, y: 4)
+        .background(
+            LinearGradient(
+                colors: [Color(hex: 0x161421), Color(hex: 0x0F0E17)],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(borderColor, lineWidth: outcomeIsCorrect == nil ? 1.4 : 2.2)
+        )
+        .shadow(color: Color.black.opacity(0.36), radius: 14, y: 6)
     }
 
     private func submit(isMatch guess: Bool) {
-        guard session.phase == .playing else { return }
+        guard canInteract else { return }
         let trial = engine.currentTrial
-        let ok = engine.answer(isMatch: guess)
+        let ok: Bool
+        if isMotionOff {
+            ok = engine.answer(isMatch: guess)
+        } else {
+            ok = withAnimation(.spring(response: 0.22, dampingFraction: 0.80)) {
+                engine.answer(isMatch: guess)
+            }
+        }
+        if !isMotionOff {
+            outcomeIsCorrect = ok
+            flashTask?.cancel()
+            flashTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 220_000_000)
+                guard !Task.isCancelled else { return }
+                outcomeIsCorrect = nil
+            }
+        }
         if ok {
             let pts = 50 * session.streakMultiplier
             session.recordCorrect(points: pts, feedbackText: "SHARP! +\(pts)")
@@ -1397,7 +1989,13 @@ struct ColorMatchGameView: View {
 
 struct ChalkboardChallengeGameView: View {
     @ObservedObject var session: BrainSessionViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var engine: ChalkboardEngine
+    @State private var revealedStamp: (left: Int, right: Int, wasCorrect: Bool)? = nil
+    @State private var stampTask: Task<Void, Never>?
+
+    private var isMotionOff: Bool { ArcadeTheme.isUITestQuiesce || reduceMotion }
+    private var canInteract: Bool { session.phase == .playing && !session.isLocalEliminated }
 
     init(session: BrainSessionViewModel) {
         self.session = session
@@ -1407,60 +2005,109 @@ struct ChalkboardChallengeGameView: View {
     var body: some View {
         let trial = engine.currentTrial
 
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             HStack(spacing: 8) {
-                Text("TAP THE GREATER VALUE")
-                    .font(.system(size: 12, weight: .black, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.95))
+                Text("Tap the greater expression")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(ArcadeTheme.textPrimary)
                 Text("TIER \(trial.tier)")
-                    .font(.system(size: 10, weight: .black, design: .monospaced))
-                    .foregroundStyle(.black)
+                    .font(.system(size: 11, weight: .black))
+                    .monospacedDigit()
+                    .foregroundStyle(ArcadeTheme.stageInk)
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 2.5)
                     .background(Color(hex: 0x4ADE80), in: Capsule())
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
-            .background(Color.black.opacity(0.26), in: Capsule())
+            .background(Color.black.opacity(0.28), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
 
-            // Wooden-framed green slate chalkboard
-            VStack(spacing: 14) {
-                HStack(spacing: 12) {
-                    chalkBoardCard(
-                        sideLabel: "LEFT",
-                        expression: trial.leftText,
-                        id: "chalkboard.leftButton",
-                        choice: .left
+            // Heritage cedar-framed slate chalkboard with rasterized erased-chalk grain & bottom ledge
+            ZStack(alignment: .bottom) {
+                ZStack {
+                    LinearGradient(
+                        colors: [Color(hex: 0x163222), Color(hex: 0x0E2217)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
                     )
 
-                    Text("VS")
-                        .font(.system(size: 13, weight: .black, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(0.55))
+                    chalkDustTexture
 
-                    chalkBoardCard(
-                        sideLabel: "RIGHT",
-                        expression: trial.rightText,
-                        id: "chalkboard.rightButton",
-                        choice: .right
-                    )
+                    // Side-by-side panels with floating center VS emblem to maximize portrait card width on 375pt SE
+                    ZStack {
+                        HStack(spacing: 10) {
+                            chalkBoardCard(
+                                sideLabel: "LEFT",
+                                expression: formattedExpression(trial.leftText),
+                                trialIndex: trial.index,
+                                id: "chalkboard.leftButton",
+                                choice: .left
+                            )
+
+                            chalkBoardCard(
+                                sideLabel: "RIGHT",
+                                expression: formattedExpression(trial.rightText),
+                                trialIndex: trial.index,
+                                id: "chalkboard.rightButton",
+                                choice: .right
+                            )
+                        }
+
+                        Text("VS")
+                            .font(.system(size: 11, weight: .black))
+                            .tracking(0.6)
+                            .foregroundStyle(Color(hex: 0xF3F5EC).opacity(0.88))
+                            .frame(width: 30, height: 30)
+                            .background(Color(hex: 0x11281B), in: Circle())
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.30), style: StrokeStyle(lineWidth: 1.2, dash: [3, 2])))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+
+                        if let stamp = revealedStamp {
+                            let tint = stamp.wasCorrect ? Color(hex: 0x4ADE80) : Color(hex: 0xFB7185)
+                            Text("\(stamp.left) vs \(stamp.right)")
+                                .font(.system(size: 12, weight: .black))
+                                .monospacedDigit()
+                                .foregroundStyle(ArcadeTheme.stageInk)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(tint.opacity(0.95), in: Capsule())
+                                .shadow(color: Color.black.opacity(0.32), radius: 6, y: 2)
+                                .frame(maxHeight: .infinity, alignment: .top)
+                                .padding(.top, 4)
+                                .allowsHitTesting(false)
+                                .transition(.opacity.combined(with: .scale(scale: 0.90)))
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.top, 12)
+                    .padding(.bottom, 22)
                 }
-                .frame(maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color(hex: 0x9C6B3B), Color(hex: 0x6B4423), Color(hex: 0x8A5A2F)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 6
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                        .strokeBorder(Color.black.opacity(0.35), lineWidth: 1.2)
+                        .padding(5.5)
+                )
+                .shadow(color: Color.black.opacity(0.42), radius: 16, y: 8)
+
+                // Wooden chalk ledge with ivory/gold chalk sticks and felt eraser
+                chalkLedgeView
             }
-            .padding(14)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                LinearGradient(
-                    colors: [Color(red: 0.11, green: 0.26, blue: 0.18), Color(red: 0.08, green: 0.20, blue: 0.14)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                in: RoundedRectangle(cornerRadius: 24, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(Color(red: 0.56, green: 0.36, blue: 0.18), lineWidth: 6)
-            )
-            .modifier(BrainShakeEffect(animatableData: CGFloat(session.shakeTrigger)))
+            .brainShake(trigger: session.shakeTrigger, disabled: isMotionOff)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("brain.stage")
 
@@ -1468,78 +2115,237 @@ struct ChalkboardChallengeGameView: View {
                 BrainTouchButton(
                     accessibilityLabel: "Equal Values",
                     accessibilityId: "chalkboard.equalButton",
-                    isEnabled: session.phase == .playing,
+                    isEnabled: canInteract,
                     onTouchDown: { submit(.equal) }
                 ) { pressed in
                     HStack(spacing: 8) {
-                        Text("=")
-                            .font(.system(size: 26, weight: .black, design: .rounded))
+                        Image(systemName: "equal")
+                            .font(.system(size: 20, weight: .black))
                         Text("EQUAL")
-                            .font(.system(size: 18, weight: .black, design: .rounded))
-                            .tracking(1.5)
+                            .font(.system(size: 19, weight: .black))
+                            .fontWidth(.condensed)
+                            .tracking(1.2)
                     }
-                    .foregroundStyle(.black)
+                    .foregroundStyle(ArcadeTheme.inkOnGold)
                     .frame(maxWidth: .infinity)
                     .frame(height: 58)
                     .background(
-                        ArcadeTheme.gold.opacity(pressed ? 0.78 : 1.0),
-                        in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        ArcadeTheme.gold.opacity(pressed ? 0.82 : 1.0),
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                     )
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.65), lineWidth: 1.5))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.55), lineWidth: 1.2))
+                    .shadow(color: Color.black.opacity(pressed ? 0.14 : 0.34), radius: pressed ? 4 : 10, y: pressed ? 2 : 5)
                 }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("brain.controls")
         }
         .onChange(of: session.matchInstanceId) { _, _ in
+            stampTask?.cancel()
+            revealedStamp = nil
             engine = ChalkboardEngine(seed: session.seed, difficulty: session.config.difficulty)
+        }
+        .onDisappear {
+            stampTask?.cancel()
         }
     }
 
-    private func chalkBoardCard(sideLabel: String, expression: String, id: String, choice: ChalkboardChoice) -> some View {
+    private var chalkDustTexture: some View {
+        Canvas { context, size in
+            // Faint erased chalk smudge clouds
+            let smudges: [(CGFloat, CGFloat, CGFloat, CGFloat, Double)] = [
+                (0.24, 0.30, 0.42, 0.22, 0.055),
+                (0.74, 0.38, 0.38, 0.24, 0.048),
+                (0.48, 0.68, 0.56, 0.20, 0.042),
+                (0.20, 0.76, 0.30, 0.16, 0.036)
+            ]
+            for (xf, yf, wf, hf, alpha) in smudges {
+                let rect = CGRect(
+                    x: size.width * (xf - wf * 0.5),
+                    y: size.height * (yf - hf * 0.5),
+                    width: size.width * wf,
+                    height: size.height * hf
+                )
+                let grad = GraphicsContext.Shading.radialGradient(
+                    Gradient(colors: [Color(hex: 0xF5F7EE).opacity(alpha), .clear]),
+                    center: CGPoint(x: rect.midX, y: rect.midY),
+                    startRadius: 2,
+                    endRadius: max(rect.width, rect.height) * 0.52
+                )
+                context.fill(Path(ellipseIn: rect), with: grad)
+            }
+
+            // Whisper-light horizontal slate guidelines
+            var lines = Path()
+            let step: CGFloat = 34
+            var y: CGFloat = step
+            while y < size.height {
+                lines.move(to: CGPoint(x: 12, y: y))
+                lines.addLine(to: CGPoint(x: size.width - 12, y: y))
+                y += step
+            }
+            context.stroke(lines, with: .color(Color.white.opacity(0.035)), lineWidth: 1)
+
+            // Deterministic chalk dust micro-speckles
+            var state: UInt64 = 0xC4A1_4B0A_4D55_5701
+            for _ in 0..<260 {
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                let nx = CGFloat((state >> 33) & 0xFFFF) / 65535.0
+                let ny = CGFloat((state >> 17) & 0xFFFF) / 65535.0
+                let dot: CGFloat = ((state >> 15) & 1) == 0 ? 1.0 : 1.5
+                context.fill(
+                    Path(CGRect(x: nx * size.width, y: ny * size.height, width: dot, height: dot)),
+                    with: .color(Color(hex: 0xF6F8F0).opacity(0.06))
+                )
+            }
+        }
+        .drawingGroup()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var chalkLedgeView: some View {
+        HStack(spacing: 10) {
+            Spacer()
+            Capsule()
+                .fill(Color(hex: 0xF5F5EE))
+                .frame(width: 28, height: 5)
+                .shadow(color: Color.black.opacity(0.35), radius: 2, y: 1)
+            Capsule()
+                .fill(Color(hex: 0xFDE68A))
+                .frame(width: 20, height: 5)
+                .shadow(color: Color.black.opacity(0.35), radius: 2, y: 1)
+            Spacer().frame(width: 14)
+            VStack(spacing: 0) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(Color(hex: 0x5A3A20))
+                    .frame(width: 34, height: 5)
+                Rectangle()
+                    .fill(Color(hex: 0x2F3530))
+                    .frame(width: 34, height: 3.5)
+            }
+            .shadow(color: Color.black.opacity(0.38), radius: 2, y: 1)
+            Spacer().frame(width: 18)
+        }
+        .padding(.bottom, 5)
+        .frame(maxWidth: .infinity)
+        .background(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color(hex: 0xA4713F), Color(hex: 0x6F4624)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .frame(height: 8)
+                .padding(.horizontal, 12)
+                .shadow(color: Color.black.opacity(0.35), radius: 4, y: 2)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// Prevents ugly mid-parenthesis wrapping on compact 375pt iPhone SE screens.
+    private func formattedExpression(_ raw: String) -> String {
+        let nbsp = "\u{00A0}"
+        if raw.contains(") ") {
+            let parts = raw.components(separatedBy: ") ")
+            if parts.count == 2 {
+                let first = parts[0].replacingOccurrences(of: " ", with: nbsp) + ")"
+                let second = parts[1].replacingOccurrences(of: " ", with: nbsp)
+                return "\(first)\n\(second)"
+            }
+        }
+        if raw.contains(" of ") {
+            return raw.replacingOccurrences(of: " of ", with: "\(nbsp)of\n")
+        }
+        return raw
+    }
+
+    private func chalkBoardCard(
+        sideLabel: String,
+        expression: String,
+        trialIndex: Int,
+        id: String,
+        choice: ChalkboardChoice
+    ) -> some View {
         BrainTouchButton(
-            accessibilityLabel: "\(sideLabel): \(expression)",
+            accessibilityLabel: "\(sideLabel): \(expression.replacingOccurrences(of: "\n", with: " "))",
             accessibilityId: id,
-            isEnabled: session.phase == .playing,
+            isEnabled: canInteract,
             onTouchDown: { submit(choice) }
         ) { pressed in
             VStack(spacing: 10) {
                 Text(sideLabel)
-                    .font(.system(size: 10, weight: .black, design: .monospaced))
-                    .tracking(1.6)
-                    .foregroundStyle(Color.white.opacity(0.55))
+                    .font(.system(size: 11, weight: .bold))
+                    .tracking(1.3)
+                    .foregroundStyle(Color(hex: 0xDDE5DC).opacity(0.72))
+
                 Spacer()
+
                 Text(expression)
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color(red: 0.96, green: 0.97, blue: 0.92))
+                    .font(.system(size: 27, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Color(hex: 0xF7F8F2))
                     .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.55)
-                    .padding(.horizontal, 6)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.62)
+                    .shadow(color: Color.white.opacity(0.16), radius: 2, y: 0)
+                    .padding(.horizontal, 4)
+                    .id(trialIndex)
+                    .transition(isMotionOff ? .identity : .opacity.combined(with: .scale(scale: 0.90)))
+
                 Spacer()
-                Text("TAP IF BIGGER")
-                    .font(.system(size: 9, weight: .black, design: .rounded))
-                    .foregroundStyle(Color(hex: 0x4ADE80).opacity(0.85))
+
+                Text("Tap if greater")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color(hex: 0x86EFAC))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
             }
-            .padding(12)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 12)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
-                Color.white.opacity(pressed ? 0.20 : 0.08),
-                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                Color.white.opacity(pressed ? 0.16 : 0.05),
+                in: RoundedRectangle(cornerRadius: 15, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(Color.white.opacity(pressed ? 0.85 : 0.30), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(
+                        Color(hex: 0xF3F6EC).opacity(pressed ? 0.78 : 0.24),
+                        style: StrokeStyle(lineWidth: 1.6, dash: [6, 4])
+                    )
             )
         }
     }
 
     private func submit(_ choice: ChalkboardChoice) {
-        guard session.phase == .playing else { return }
+        guard canInteract else { return }
         let trial = engine.currentTrial
-        let ok = engine.answer(choice)
+        let ok: Bool
+        if isMotionOff {
+            ok = engine.answer(choice)
+        } else {
+            ok = withAnimation(.easeOut(duration: 0.16)) {
+                engine.answer(choice)
+            }
+        }
+        if !isMotionOff {
+            revealedStamp = (trial.leftValue, trial.rightValue, ok)
+            stampTask?.cancel()
+            stampTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 420_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.14)) {
+                    revealedStamp = nil
+                }
+            }
+        }
         if ok {
             let pts = (60 + trial.tier * 20) * session.streakMultiplier
-            session.recordCorrect(points: pts, feedbackText: "\(trial.leftValue) vs \(trial.rightValue) ✓ +\(pts)")
+            session.recordCorrect(points: pts, feedbackText: "\(trial.leftValue) vs \(trial.rightValue)  +\(pts)")
         } else {
             session.recordWrong(feedbackText: "\(trial.leftValue) vs \(trial.rightValue)")
         }
@@ -1558,7 +2364,9 @@ struct EbbAndFlowGameView: View {
     @State private var liveDragOffset: CGSize = .zero
     @State private var dragReleaseOrigin: CGSize = .zero
     @State private var dragReleaseTime: Double = -10.0
+    @State private var trialStartTime: Double = MonotonicClock.nowSeconds()
     @State private var departingTrial: EbbAndFlowTrial? = nil
+    @State private var departingTrialStartTime: Double = MonotonicClock.nowSeconds()
     @State private var departingSwipeDir: CardinalDirection = .right
     @State private var departingWasCorrect: Bool = true
     @State private var transitionStartTime: Double = -10.0
@@ -1568,7 +2376,7 @@ struct EbbAndFlowGameView: View {
     @State private var activeHintDir: CardinalDirection? = nil
     @State private var hintClearTask: Task<Void, Never>?
 
-    private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
+    private var canInteract: Bool { session.phase == .playing && !session.isLocalEliminated }
 
     init(session: BrainSessionViewModel) {
         self.session = session
@@ -1580,35 +2388,39 @@ struct EbbAndFlowGameView: View {
         let isPointing = (trial.rule == .pointing)
         let ruleColor = isPointing
             ? Color(red: 0.22, green: 0.88, blue: 0.50)
-            : Color(red: 1.00, green: 0.56, blue: 0.16)
+            : Color(red: 1.00, green: 0.58, blue: 0.18)
         let pondTop = isPointing
-            ? Color(red: 0.05, green: 0.31, blue: 0.38)
-            : Color(red: 0.08, green: 0.26, blue: 0.34)
+            ? Color(red: 0.05, green: 0.30, blue: 0.37)
+            : Color(red: 0.08, green: 0.25, blue: 0.34)
         let pondBottom = isPointing
-            ? Color(red: 0.03, green: 0.19, blue: 0.27)
-            : Color(red: 0.05, green: 0.16, blue: 0.24)
+            ? Color(red: 0.03, green: 0.17, blue: 0.25)
+            : Color(red: 0.04, green: 0.15, blue: 0.23)
 
-        let isMotionOff = isUITestQuiesce || reduceMotion
+        let isMotionOff = ArcadeTheme.isUITestQuiesce || reduceMotion
+        let isTimelinePaused = ArcadeTheme.isUITestQuiesce || scenePhase != .active || session.phase == .finished
+        let frameInterval: Double = reduceMotion ? (1.0 / 30.0) : (1.0 / 60.0)
 
         VStack(spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: isPointing ? "location.north.fill" : "wind")
-                    .font(.system(size: 14, weight: .black))
+                    .font(.system(size: 13.5, weight: .black))
                 Text(trial.rule.badgeTitle)
-                    .font(.system(size: 13, weight: .black, design: .rounded))
-                    .tracking(0.8)
+                    .font(.system(size: 13, weight: .black))
+                    .tracking(0.6)
             }
-            .foregroundStyle(.black)
+            .foregroundStyle(ArcadeTheme.stageInk)
             .padding(.horizontal, 16)
             .padding(.vertical, 7)
             .background(ruleColor, in: Capsule())
-            .shadow(color: ruleColor.opacity(0.48), radius: 7, y: 2)
+            .shadow(color: Color.black.opacity(0.28), radius: 8, y: 3)
             .animation(isMotionOff ? nil : .easeInOut(duration: 0.22), value: isPointing)
             .scaleEffect(isMotionOff ? 1.0 : ruleBadgeScale)
 
-            // Keep TimelineView running under reduceMotion so linear leaf drift remains readable for `.moving` trials.
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: isUITestQuiesce)) { _ in
-                let t = isUITestQuiesce ? 0.0 : MonotonicClock.nowSeconds()
+            // Keep TimelineView running under reduceMotion (at 30fps / gentler drift) so `.moving` trials stay readable.
+            TimelineView(.animation(minimumInterval: frameInterval, paused: isTimelinePaused)) { _ in
+                let t = ArcadeTheme.isUITestQuiesce ? 0.0 : MonotonicClock.nowSeconds()
+                let activeDriftT = ArcadeTheme.isUITestQuiesce ? 0.0 : max(0.0, t - trialStartTime)
+                let departDriftT = ArcadeTheme.isUITestQuiesce ? 0.0 : max(0.0, t - departingTrialStartTime)
                 let elapsed = isMotionOff ? 1.0 : max(0.0, t - transitionStartTime)
                 let switchElapsed = isMotionOff ? 1.0 : max(0.0, t - ruleSwitchTime)
 
@@ -1616,28 +2428,28 @@ struct EbbAndFlowGameView: View {
                     drawPondAtmosphere(
                         context: &context,
                         size: size,
-                        time: t,
+                        time: activeDriftT,
                         ruleColor: ruleColor,
                         ruleSwitchElapsed: switchElapsed
                     )
 
-                    // Exiting trial leaves glide gently off along swiped direction and dissolve
                     if let prev = departingTrial, elapsed < 0.24 {
                         drawTrialLeaves(
                             context: &context,
                             size: size,
                             trial: prev,
-                            time: t,
+                            driftTime: departDriftT,
+                            clockTime: t,
                             transitionMode: .exiting(progress: elapsed / 0.24)
                         )
                     }
 
-                    // Active trial leaves drifting smoothly with zero edge popping
                     drawTrialLeaves(
                         context: &context,
                         size: size,
                         trial: trial,
-                        time: t,
+                        driftTime: activeDriftT,
+                        clockTime: t,
                         transitionMode: departingTrial == nil
                             ? .steady
                             : .entering(progress: min(1.0, elapsed / 0.22))
@@ -1661,17 +2473,22 @@ struct EbbAndFlowGameView: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
+                .animation(isMotionOff ? nil : .easeInOut(duration: 0.28), value: isPointing)
             )
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(ruleColor.opacity(0.72), lineWidth: 2.2)
+                    .strokeBorder(ruleColor.opacity(0.72), lineWidth: 2.0)
+                    .animation(isMotionOff ? nil : .easeInOut(duration: 0.28), value: isPointing)
             )
-            .shadow(color: Color.black.opacity(0.24), radius: 12, y: 4)
-            .animation(isMotionOff ? nil : .easeInOut(duration: 0.28), value: isPointing)
-            .modifier(BrainShakeEffect(animatableData: isMotionOff ? 0 : CGFloat(session.shakeTrigger)))
+            .shadow(color: Color.black.opacity(0.32), radius: 14, y: 6)
+            .brainShake(trigger: session.shakeTrigger, disabled: isMotionOff)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(trial.rule.promptHint) Swipe up, down, left, or right.")
+            .accessibilityAction(named: "Swipe Up") { handleAnswer(.up) }
+            .accessibilityAction(named: "Swipe Down") { handleAnswer(.down) }
+            .accessibilityAction(named: "Swipe Left") { handleAnswer(.left) }
+            .accessibilityAction(named: "Swipe Right") { handleAnswer(.right) }
             .accessibilityIdentifier("brain.stage")
 
             BrainSwipeHintBar(
@@ -1686,37 +2503,37 @@ struct EbbAndFlowGameView: View {
         }
         .contentShape(Rectangle())
         .gesture(
-            DragGesture(minimumDistance: 14)
+            DragGesture(minimumDistance: 12)
                 .updating($isSwipeActive) { _, state, _ in
                     state = true
                 }
                 .onChanged { value in
-                    guard !swipeHandled, session.phase == .playing else { return }
+                    guard !swipeHandled, canInteract else { return }
                     let dx = value.translation.width
                     let dy = value.translation.height
-                    let dist = hypot(dx, dy)
-                    if dist >= 20 {
-                        swipeHandled = true
-                        liveDragOffset = .zero
-                        dragReleaseOrigin = .zero
-                        let dir: CardinalDirection
-                        if abs(dx) >= abs(dy) {
-                            dir = dx > 0 ? .right : .left
-                        } else {
-                            dir = dy > 0 ? .down : .up
-                        }
-                        handleAnswer(dir)
-                    } else if !isUITestQuiesce {
+                    if hypot(dx, dy) >= 18 {
+                        commitSwipe(dx: dx, dy: dy)
+                    } else if !ArcadeTheme.isUITestQuiesce {
                         liveDragOffset = CGSize(
                             width: min(max(dx * 0.38, -12), 12),
                             height: min(max(dy * 0.38, -12), 12)
                         )
                     }
                 }
-                .onEnded { _ in
+                .onEnded { value in
+                    if !swipeHandled, canInteract {
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        let pdx = value.predictedEndTranslation.width
+                        let pdy = value.predictedEndTranslation.height
+                        if hypot(dx, dy) >= 12 && hypot(pdx, pdy) >= 28 {
+                            commitSwipe(dx: abs(dx) + abs(dy) > 0 ? dx : pdx, dy: abs(dx) + abs(dy) > 0 ? dy : pdy)
+                        }
+                    }
+                    let wasHandled = swipeHandled
                     swipeHandled = false
-                    if liveDragOffset != .zero {
-                        if !isUITestQuiesce {
+                    if !wasHandled && liveDragOffset != .zero {
+                        if !ArcadeTheme.isUITestQuiesce {
                             dragReleaseOrigin = liveDragOffset
                             dragReleaseTime = MonotonicClock.nowSeconds()
                         }
@@ -1726,6 +2543,10 @@ struct EbbAndFlowGameView: View {
         )
         .onChange(of: isSwipeActive) { _, active in
             if !active {
+                if !swipeHandled && liveDragOffset != .zero && !ArcadeTheme.isUITestQuiesce {
+                    dragReleaseOrigin = liveDragOffset
+                    dragReleaseTime = MonotonicClock.nowSeconds()
+                }
                 swipeHandled = false
                 if liveDragOffset != .zero { liveDragOffset = .zero }
             }
@@ -1742,8 +2563,18 @@ struct EbbAndFlowGameView: View {
                 liveDragOffset = .zero
             }
         }
+        .onChange(of: session.isLocalEliminated) { _, eliminated in
+            if eliminated {
+                swipeHandled = false
+                liveDragOffset = .zero
+            }
+        }
         .onChange(of: session.matchInstanceId) { _, _ in
             resetState()
+        }
+        .onAppear {
+            trialStartTime = MonotonicClock.nowSeconds()
+            departingTrialStartTime = trialStartTime
         }
         .onDisappear {
             swipeHandled = false
@@ -1751,6 +2582,19 @@ struct EbbAndFlowGameView: View {
             hintClearTask?.cancel()
             badgePopTask?.cancel()
         }
+    }
+
+    private func commitSwipe(dx: CGFloat, dy: CGFloat) {
+        swipeHandled = true
+        liveDragOffset = .zero
+        dragReleaseOrigin = .zero
+        let dir: CardinalDirection
+        if abs(dx) >= abs(dy) {
+            dir = dx > 0 ? .right : .left
+        } else {
+            dir = dy > 0 ? .down : .up
+        }
+        handleAnswer(dir)
     }
 
     private enum LeafTransitionMode {
@@ -1762,12 +2606,15 @@ struct EbbAndFlowGameView: View {
     private func resetState() {
         hintClearTask?.cancel()
         badgePopTask?.cancel()
+        let now = MonotonicClock.nowSeconds()
         engine = EbbAndFlowEngine(seed: session.seed, difficulty: session.config.difficulty)
         swipeHandled = false
         liveDragOffset = .zero
         dragReleaseOrigin = .zero
         dragReleaseTime = -10.0
+        trialStartTime = now
         departingTrial = nil
+        departingTrialStartTime = now
         transitionStartTime = -10.0
         ruleSwitchTime = -10.0
         ruleBadgeScale = 1.0
@@ -1775,7 +2622,7 @@ struct EbbAndFlowGameView: View {
     }
 
     private func effectiveDragOffset(at time: Double) -> CGSize {
-        if liveDragOffset != .zero || isUITestQuiesce || reduceMotion {
+        if liveDragOffset != .zero || ArcadeTheme.isUITestQuiesce || reduceMotion {
             return liveDragOffset
         }
         let dt = time - dragReleaseTime
@@ -1787,16 +2634,19 @@ struct EbbAndFlowGameView: View {
     }
 
     private func handleAnswer(_ dir: CardinalDirection) {
-        guard session.phase == .playing else { return }
+        guard canInteract else { return }
+        let now = MonotonicClock.nowSeconds()
         let previousTrial = engine.currentTrial
+        let previousStart = trialStartTime
         let ok = engine.answer(dir)
         let ruleChanged = (engine.currentTrial.rule != previousTrial.rule)
+        trialStartTime = now
 
-        if !isUITestQuiesce {
-            let now = MonotonicClock.nowSeconds()
+        if !ArcadeTheme.isUITestQuiesce {
             departingWasCorrect = ok
             if !reduceMotion {
                 departingTrial = previousTrial
+                departingTrialStartTime = previousStart
                 departingSwipeDir = dir
                 transitionStartTime = now
             } else {
@@ -1813,31 +2663,27 @@ struct EbbAndFlowGameView: View {
                     withAnimation(.spring(response: 0.12, dampingFraction: 0.65)) {
                         ruleBadgeScale = 1.18
                     }
-                    badgePopTask = Task {
+                    badgePopTask = Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 90_000_000)
                         guard !Task.isCancelled else { return }
-                        await MainActor.run {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.50)) {
-                                ruleBadgeScale = 1.0
-                            }
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.50)) {
+                            ruleBadgeScale = 1.0
                         }
                     }
                 }
             }
 
             hintClearTask?.cancel()
-            hintClearTask = Task {
+            hintClearTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    activeHintDir = nil
-                }
+                activeHintDir = nil
             }
         }
 
         if ok {
             let pts = 60 * session.streakMultiplier
-            session.recordCorrect(points: pts, feedbackText: "\(previousTrial.expectedDirection.label) ✓ +\(pts)")
+            session.recordCorrect(points: pts, feedbackText: "\(previousTrial.expectedDirection.label)  +\(pts)")
         } else {
             let kind = previousTrial.rule == .pointing ? "POINTED" : "MOVED"
             session.recordWrong(feedbackText: "LEAVES \(kind) \(previousTrial.expectedDirection.label)")
@@ -1848,13 +2694,16 @@ struct EbbAndFlowGameView: View {
         context: inout GraphicsContext,
         size: CGSize,
         trial: EbbAndFlowTrial,
-        time: Double,
+        driftTime: Double,
+        clockTime: Double,
         transitionMode: LeafTransitionMode
     ) {
+        let isMotionOff = ArcadeTheme.isUITestQuiesce || reduceMotion
         let vec = trial.movingDirection.unitVector
         let perpX = -vec.dy
         let perpY = vec.dx
-        let speed = session.config.difficulty >= 2 ? 0.34 : 0.26
+        let baseSpeed = session.config.difficulty >= 2 ? 0.34 : 0.26
+        let speed = reduceMotion ? baseSpeed * 0.65 : baseSpeed
         let unit = min(size.width, size.height)
         let leafLen = unit * 0.122
         let isGreen = (trial.rule == .pointing)
@@ -1867,8 +2716,7 @@ struct EbbAndFlowGameView: View {
         var globalShiftY: CGFloat = 0
         var baseOpacity: Double = 1.0
         var baseScale: CGFloat = 1.0
-
-        let dragOffset = effectiveDragOffset(at: time)
+        let dragOffset = effectiveDragOffset(at: clockTime)
 
         switch transitionMode {
         case .steady:
@@ -1896,18 +2744,17 @@ struct EbbAndFlowGameView: View {
 
         for (idx, leaf) in trial.leaves.enumerated() {
             let phase = Double(trial.index) * 1.9 + Double(idx) * 1.15
-            // Map base coords uniformly across [-0.14, 1.14] so wrapped edges stay evenly spaced with zero pop
             let startX = wrapMin + leaf.baseX * wrapSpan
             let startY = wrapMin + leaf.baseY * wrapSpan
-            let sway = (isUITestQuiesce || reduceMotion) ? 0.0 : sin(time * 2.4 + phase) * 0.017
+            let sway = isMotionOff ? 0.0 : sin(driftTime * 2.4 + phase) * 0.016
 
             let nx = DeterministicMath.wrap(
-                value: startX + vec.dx * time * speed * leaf.speedFactor + perpX * sway,
+                value: startX + vec.dx * driftTime * speed * leaf.speedFactor + perpX * sway,
                 minBound: wrapMin,
                 maxBound: wrapMax
             )
             let ny = DeterministicMath.wrap(
-                value: startY + vec.dy * time * speed * leaf.speedFactor + perpY * sway,
+                value: startY + vec.dy * driftTime * speed * leaf.speedFactor + perpY * sway,
                 minBound: wrapMin,
                 maxBound: wrapMax
             )
@@ -1915,7 +2762,7 @@ struct EbbAndFlowGameView: View {
                 x: CGFloat(nx) * size.width + globalShiftX,
                 y: CGFloat(ny) * size.height + globalShiftY
             )
-            let flutter = (isUITestQuiesce || reduceMotion) ? 0.0 : sin(time * 3.1 + phase * 1.25) * 0.065
+            let flutter = isMotionOff ? 0.0 : sin(driftTime * 3.1 + phase * 1.25) * 0.062
             let scaledLen = leafLen * CGFloat(leaf.scale) * baseScale
 
             drawLeafWake(
@@ -1942,7 +2789,24 @@ struct EbbAndFlowGameView: View {
         ruleColor: Color,
         ruleSwitchElapsed: Double
     ) {
+        let isMotionOff = ArcadeTheme.isUITestQuiesce || reduceMotion
         let base = min(size.width, size.height)
+
+        // Subtle resting river-pebble silhouettes far below surface (low contrast, non-directional)
+        let stones: [(CGFloat, CGFloat, CGFloat, CGFloat, Double)] = [
+            (0.20, 0.78, 0.16, 0.11, 0.25),
+            (0.80, 0.24, 0.14, 0.09, -0.40),
+            (0.66, 0.80, 0.11, 0.08, 0.55)
+        ]
+        for (xf, yf, wf, hf, rot) in stones {
+            var sCtx = context
+            sCtx.translateBy(x: size.width * xf, y: size.height * yf)
+            sCtx.rotate(by: .radians(rot))
+            sCtx.fill(
+                Path(ellipseIn: CGRect(x: -base * wf * 0.5, y: -base * hf * 0.5, width: base * wf, height: base * hf)),
+                with: .color(Color.black.opacity(0.11))
+            )
+        }
 
         // Subtle underwater caustic glow pools
         let causticCenters: [(x: Double, y: Double, r: Double, speed: Double)] = [
@@ -1951,7 +2815,7 @@ struct EbbAndFlowGameView: View {
             (0.52, 0.44, 0.30, 0.78)
         ]
         for (i, c) in causticCenters.enumerated() {
-            let drift = (isUITestQuiesce || reduceMotion) ? 0.0 : sin(time * c.speed + Double(i) * 2.1) * 0.03
+            let drift = isMotionOff ? 0.0 : sin(time * c.speed + Double(i) * 2.1) * 0.03
             let center = CGPoint(x: size.width * CGFloat(c.x + drift), y: size.height * CGFloat(c.y - drift * 0.7))
             let rad = base * CGFloat(c.r)
             let shading = GraphicsContext.Shading.radialGradient(
@@ -1974,11 +2838,11 @@ struct EbbAndFlowGameView: View {
             let cx = size.width * ripplePos[i].0
             let cy = size.height * ripplePos[i].1
             let rect = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
-            let alpha = sin(phase * .pi) * 0.14
-            context.stroke(Path(ellipseIn: rect), with: .color(Color.white.opacity(alpha)), lineWidth: 1.3)
+            let alpha = sin(phase * .pi) * 0.13
+            context.stroke(Path(ellipseIn: rect), with: .color(Color.white.opacity(alpha)), lineWidth: 1.2)
         }
 
-        // Crisp expanding accent ring whenever the rule switches between Green & Orange
+        // Expanding accent ring whenever the rule switches between Green and Orange
         if ruleSwitchElapsed >= 0.0 && ruleSwitchElapsed < 0.45 {
             let p = ruleSwitchElapsed / 0.45
             let inv = 1.0 - p
@@ -2006,21 +2870,42 @@ struct EbbAndFlowGameView: View {
         ctx.translateBy(x: point.x, y: point.y)
         ctx.rotate(by: .radians(moveAngle))
 
+        // Equalized 0.21 wake opacity across both rules keeps task-switching interference completely fair.
         let wakeColor = isGreen
-            ? Color(red: 0.65, green: 1.00, blue: 0.90).opacity(0.20)
-            : Color(red: 1.00, green: 0.88, blue: 0.68).opacity(0.24)
+            ? Color(red: 0.68, green: 1.00, blue: 0.92).opacity(0.21)
+            : Color(red: 1.00, green: 0.88, blue: 0.68).opacity(0.21)
         var wake = Path()
         wake.move(to: CGPoint(x: -len * 0.42, y: -len * 0.22))
-        wake.addQuadCurve(
-            to: CGPoint(x: -len * 1.18, y: -len * 0.46),
-            control: CGPoint(x: -len * 0.82, y: -len * 0.30)
-        )
+        wake.addQuadCurve(to: CGPoint(x: -len * 1.16, y: -len * 0.45), control: CGPoint(x: -len * 0.80, y: -len * 0.30))
         wake.move(to: CGPoint(x: -len * 0.42, y: len * 0.22))
-        wake.addQuadCurve(
-            to: CGPoint(x: -len * 1.18, y: len * 0.46),
-            control: CGPoint(x: -len * 0.82, y: len * 0.30)
-        )
+        wake.addQuadCurve(to: CGPoint(x: -len * 1.16, y: len * 0.45), control: CGPoint(x: -len * 0.80, y: len * 0.30))
         ctx.stroke(wake, with: .color(wakeColor), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+    }
+
+    /// Green (pointing) uses a sleek teardrop silhouette; Orange (moving) uses a distinct notched
+    /// twin-lobe autumn silhouette pointing sharply along `+x` for instant color-blind differentiation.
+    private func leafOutlinePath(length len: CGFloat, isGreen: Bool) -> Path {
+        var leaf = Path()
+        if isGreen {
+            leaf.move(to: CGPoint(x: len * 0.72, y: 0))
+            leaf.addQuadCurve(to: CGPoint(x: -len * 0.52, y: 0), control: CGPoint(x: -len * 0.04, y: -len * 0.46))
+            leaf.addQuadCurve(to: CGPoint(x: len * 0.72, y: 0), control: CGPoint(x: -len * 0.04, y: len * 0.46))
+            leaf.closeSubpath()
+        } else {
+            leaf.move(to: CGPoint(x: len * 0.74, y: 0))
+            leaf.addQuadCurve(to: CGPoint(x: len * 0.14, y: -len * 0.26), control: CGPoint(x: len * 0.42, y: -len * 0.20))
+            leaf.addLine(to: CGPoint(x: len * 0.02, y: -len * 0.50))
+            leaf.addQuadCurve(to: CGPoint(x: -len * 0.48, y: -len * 0.22), control: CGPoint(x: -len * 0.30, y: -len * 0.46))
+            leaf.addLine(to: CGPoint(x: -len * 0.36, y: -len * 0.08))
+            leaf.addLine(to: CGPoint(x: -len * 0.54, y: 0))
+            leaf.addLine(to: CGPoint(x: -len * 0.36, y: len * 0.08))
+            leaf.addLine(to: CGPoint(x: -len * 0.48, y: len * 0.22))
+            leaf.addQuadCurve(to: CGPoint(x: len * 0.02, y: len * 0.50), control: CGPoint(x: -len * 0.30, y: len * 0.46))
+            leaf.addLine(to: CGPoint(x: len * 0.14, y: len * 0.26))
+            leaf.addQuadCurve(to: CGPoint(x: len * 0.74, y: 0), control: CGPoint(x: len * 0.42, y: len * 0.20))
+            leaf.closeSubpath()
+        }
+        return leaf
     }
 
     private func drawLeaf(
@@ -2030,14 +2915,8 @@ struct EbbAndFlowGameView: View {
         angle: Double,
         isGreen: Bool
     ) {
-        // Pointed teardrop leaf shape along +x
-        var leaf = Path()
-        leaf.move(to: CGPoint(x: len * 0.72, y: 0))
-        leaf.addQuadCurve(to: CGPoint(x: -len * 0.52, y: 0), control: CGPoint(x: -len * 0.04, y: -len * 0.48))
-        leaf.addQuadCurve(to: CGPoint(x: len * 0.72, y: 0), control: CGPoint(x: -len * 0.04, y: len * 0.48))
-        leaf.closeSubpath()
+        let leaf = leafOutlinePath(length: len, isGreen: isGreen)
 
-        // World-space soft shadow beneath the floating leaf
         var shadowCtx = context
         shadowCtx.translateBy(x: point.x + 2.5, y: point.y + 5.5)
         shadowCtx.rotate(by: .radians(angle))
@@ -2047,8 +2926,7 @@ struct EbbAndFlowGameView: View {
         ctx.translateBy(x: point.x, y: point.y)
         ctx.rotate(by: .radians(angle))
 
-        // Subtle sunlit water-contact meniscus glow
-        ctx.stroke(leaf, with: .color(Color.white.opacity(0.14)), lineWidth: 4.0)
+        ctx.stroke(leaf, with: .color(Color.white.opacity(0.14)), lineWidth: 3.8)
 
         let lightFill = isGreen
             ? Color(red: 0.34, green: 0.95, blue: 0.58)
@@ -2068,37 +2946,26 @@ struct EbbAndFlowGameView: View {
         ctx.fill(leaf, with: shading)
         ctx.stroke(leaf, with: .color(border.opacity(0.92)), lineWidth: 1.5)
 
-        // Central midrib + short rear stem + forward-angled side veins pointing toward tip (+x)
         var veins = Path()
         veins.move(to: CGPoint(x: -len * 0.74, y: 0))
         veins.addLine(to: CGPoint(x: len * 0.50, y: 0))
 
-        // Rear pair of lateral veins
         veins.move(to: CGPoint(x: -len * 0.18, y: 0))
-        veins.addLine(to: CGPoint(x: len * 0.04, y: -len * 0.24))
+        veins.addLine(to: CGPoint(x: isGreen ? len * 0.04 : -len * 0.02, y: isGreen ? -len * 0.24 : -len * 0.36))
         veins.move(to: CGPoint(x: -len * 0.18, y: 0))
-        veins.addLine(to: CGPoint(x: len * 0.04, y: len * 0.24))
+        veins.addLine(to: CGPoint(x: isGreen ? len * 0.04 : -len * 0.02, y: isGreen ? len * 0.24 : len * 0.36))
 
-        // Front pair of lateral veins
         veins.move(to: CGPoint(x: len * 0.14, y: 0))
-        veins.addLine(to: CGPoint(x: len * 0.32, y: -len * 0.17))
+        veins.addLine(to: CGPoint(x: len * 0.32, y: -len * 0.15))
         veins.move(to: CGPoint(x: len * 0.14, y: 0))
-        veins.addLine(to: CGPoint(x: len * 0.32, y: len * 0.17))
+        veins.addLine(to: CGPoint(x: len * 0.32, y: len * 0.15))
 
         ctx.stroke(veins, with: .color(border.opacity(0.84)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
 
-        // Glossy specular sheen along sunlit upper lobe + morning dew-drop glint near tip
-        var upperSheen = Path()
-        upperSheen.move(to: CGPoint(x: len * 0.56, y: -len * 0.03))
-        upperSheen.addQuadCurve(to: CGPoint(x: -len * 0.34, y: -len * 0.04), control: CGPoint(x: len * 0.05, y: -len * 0.34))
-        upperSheen.addQuadCurve(to: CGPoint(x: len * 0.56, y: -len * 0.03), control: CGPoint(x: len * 0.08, y: -len * 0.14))
-        upperSheen.closeSubpath()
-        ctx.fill(upperSheen, with: .color(Color.white.opacity(0.22)))
-
-        let tipDotR = max(1.9, len * 0.058)
-        let tipRect = CGRect(x: len * 0.52 - tipDotR, y: -len * 0.05 - tipDotR, width: tipDotR * 2, height: tipDotR * 2)
-        ctx.fill(Path(ellipseIn: tipRect), with: .color(Color.white.opacity(0.76)))
-        let dewR = max(1.4, len * 0.044)
-        ctx.fill(Path(ellipseIn: CGRect(x: -len * 0.06 - dewR, y: -len * 0.15 - dewR, width: dewR * 2, height: dewR * 2)), with: .color(Color.white.opacity(0.55)))
+        let tipDotR = max(1.9, len * 0.056)
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: len * 0.52 - tipDotR, y: -len * 0.04 - tipDotR, width: tipDotR * 2, height: tipDotR * 2)),
+            with: .color(Color.white.opacity(0.76))
+        )
     }
 }

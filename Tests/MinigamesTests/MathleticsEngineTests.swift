@@ -151,4 +151,79 @@ final class MathleticsEngineTests: XCTestCase {
         XCTAssertEqual(ranked[2].playerId, "p3")
         XCTAssertEqual(ranked[2].score, 0)
     }
+
+    func testConsecutiveQuestionsNeverRepeatIdenticalExpression() {
+        for level in 1...3 {
+            for seedOffset in UInt64(1)...5 {
+                let seed = seedOffset &* 0x517C_C1B7_2722_0A95
+                var previous = MathleticsEngine.question(at: 0, seed: seed, level: level)
+                for idx in 1..<300 {
+                    let current = MathleticsEngine.question(at: idx, seed: seed, level: level)
+                    XCTAssertEqual(
+                        current,
+                        MathleticsEngine.question(at: idx, seed: seed, level: level),
+                        "Anti-repeat lookup must remain stateless and deterministic"
+                    )
+                    let repeated = (current.op == previous.op && current.lhs == previous.lhs && current.rhs == previous.rhs)
+                    XCTAssertFalse(repeated, "Repeated expression \(current.promptText) at index \(idx) level \(level)")
+                    previous = current
+                }
+            }
+        }
+    }
+
+    func testMathleticsArbiterSubmitProgressTrackedAndLaneDedup() async {
+        let arbiter = MathleticsRaceArbiter()
+        let initial = await arbiter.startRace(
+            epoch: 5,
+            config: .standard,
+            hostStartUptimeMs: MonotonicClock.nowMs(),
+            players: [
+                PlayerProfile(id: "p1", displayName: "Mario", character: .mario, isHost: true),
+                PlayerProfile(id: "p1", displayName: "MarioDup", character: .luigi, isHost: false)
+            ],
+            enableAutoTimeout: false
+        )
+        XCTAssertEqual(initial.count, 1)
+
+        let first = await arbiter.submitProgressTracked(
+            MathleticsProgressPayload(epoch: 5, seq: 2, playerId: "p1", score: 3, wrongCount: 0, currentStreak: 3, bestStreak: 3, questionIndex: 3)
+        )
+        XCTAssertTrue(first.didChange)
+
+        let stale = await arbiter.submitProgressTracked(
+            MathleticsProgressPayload(epoch: 5, seq: 1, playerId: "p1", score: 9, wrongCount: 0, currentStreak: 9, bestStreak: 9, questionIndex: 9)
+        )
+        XCTAssertFalse(stale.didChange)
+        XCTAssertEqual(stale.standings.first?.score, 3)
+
+        let identical = await arbiter.submitProgressTracked(
+            MathleticsProgressPayload(epoch: 5, seq: 3, playerId: "p1", score: 3, wrongCount: 0, currentStreak: 3, bestStreak: 3, questionIndex: 3)
+        )
+        XCTAssertFalse(identical.didChange)
+    }
+
+    @MainActor
+    func testWrongAnswerCooldownBlocksImmediateSpamSkipWhileAllowingTyping() {
+        let store = FaceStore()
+        let session = P2PMultiplayerSession(faceStore: store, customPlayerId: "solo-cd", customDisplayName: "Tester", customCharacter: .peach)
+        let vm = MathleticsViewModel(p2pSession: session)
+        defer { vm.leaveMatch() }
+
+        vm.startSolo(leadInMs: 0)
+        let wrongVal = vm.engine.currentQuestion.answer + 9
+        for ch in String(wrongVal) {
+            if let d = Int(String(ch)) { vm.tapDigit(d) }
+        }
+        vm.submitCurrentInput()
+        XCTAssertEqual(vm.engine.wrongCount, 1)
+        XCTAssertTrue(vm.isWrongCooldownActive)
+
+        // Player can immediately queue digits of the next answer, but rapid submit is held briefly.
+        vm.tapDigit(1)
+        vm.submitCurrentInput()
+        XCTAssertEqual(vm.engine.questionIndex, 1)
+        XCTAssertEqual(vm.engine.wrongCount, 1)
+        XCTAssertEqual(vm.typedInput, "1")
+    }
 }

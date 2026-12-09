@@ -137,4 +137,49 @@ final class WantedBoardEngineTests: XCTestCase {
             }
         }
     }
+
+    func testWrappingLanesStayInsideUnitBoundsWithSeamEdgeHitTesting() {
+        for level in [3, 9] { // scrollingLanes & crossTraffic
+            let board = WantedBoardEngine(
+                level: level,
+                seed: UInt64(level * 4099 + 17),
+                deckFaceIds: sampleDeck,
+                targetFaceId: "face-c"
+            )
+            let target = board.entities[board.targetEntityIndex]
+            for step in 0..<80 {
+                let t = Double(step) * 0.25
+                let pose = board.pose(for: target, at: t)
+                XCTAssertGreaterThanOrEqual(pose.x, 0.0, "Wrapped pose.x left [0, 1) on level \(level)")
+                XCTAssertLessThan(pose.x, 1.0, "Wrapped pose.x left [0, 1) on level \(level)")
+                XCTAssertGreaterThanOrEqual(pose.y, 0.0, "Wrapped pose.y left [0, 1) on level \(level)")
+                XCTAssertLessThan(pose.y, 1.0, "Wrapped pose.y left [0, 1) on level \(level)")
+
+                let offsets = board.wrappedDrawOffsets(for: pose)
+                XCTAssertTrue(offsets.contains(where: { $0.dx == 0.0 && $0.dy == 0.0 }))
+                let halfX = pose.diameter * 0.55
+                if pose.x < halfX {
+                    XCTAssertTrue(offsets.contains(where: { $0.dx == 1.0 }), "Expected right ghost copy near left seam")
+                } else if pose.x > 1.0 - halfX {
+                    XCTAssertTrue(offsets.contains(where: { $0.dx == -1.0 }), "Expected left ghost copy near right seam")
+                }
+            }
+
+            // Periodic horizontal distance wraps seamlessly across 0.0 / 1.0
+            let seamDist = WantedBoardEngine.patternDistance(
+                pattern: board.levelSpec.pattern,
+                x1: 0.02, y1: 0.5,
+                x2: 0.98, y2: 0.5
+            )
+            XCTAssertEqual(seamDist, 0.04, accuracy: 1e-9)
+        }
+    }
+
+    func testFrozenLevelSpecInitializerMatchesStandardSpec() {
+        let frozen = WantedLevelSpec.spec(for: 4, tuning: nil)
+        let board = WantedBoardEngine(levelSpec: frozen, seed: 98765, deckFaceIds: sampleDeck, targetFaceId: "face-a")
+        XCTAssertEqual(board.levelSpec, frozen)
+        XCTAssertEqual(board.entities.count, frozen.totalFaces)
+        XCTAssertEqual(board.levelSpec.faceDiameterNormalized, WantedLevelSpec.uniformFaceDiameterNormalized, accuracy: 1e-9)
+    }
 }

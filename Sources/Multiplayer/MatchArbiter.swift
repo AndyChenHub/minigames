@@ -70,6 +70,10 @@ public actor MatchArbiter {
         self.fairnessWindowMs = fairnessWindowMs
     }
 
+    public func setFairnessWindowMs(_ ms: UInt64) {
+        self.fairnessWindowMs = ms
+    }
+
     public func setResolutionHandler(_ handler: @escaping @Sendable (RoundResolutionPayload) async -> Void) {
         self.onResolution = handler
     }
@@ -84,21 +88,49 @@ public actor MatchArbiter {
         self.epoch = epoch
         self.totalRounds = max(1, totalRounds)
         self.phase = .idle
-        self.standingsById = Dictionary(uniqueKeysWithValues: players.map { player in
-            (
-                player.id,
-                PlayerMatchStats(
-                    playerId: player.id,
-                    displayName: player.displayName,
-                    badgeEmoji: player.badgeEmoji
-                )
+        var map: [String: PlayerMatchStats] = [:]
+        for player in players {
+            map[player.id] = PlayerMatchStats(
+                playerId: player.id,
+                displayName: player.displayName,
+                badgeEmoji: player.badgeEmoji
             )
-        })
+        }
+        self.standingsById = map
         return sortedStandings()
     }
 
-    public func removePlayer(playerId: String) {
+    /// Removes a disconnected peer safely, pruning any pending tie-break bucket so a departed
+    /// player never resolves as a nameless 0-point winner.
+    @discardableResult
+    public func removePlayer(playerId: String) async -> [PlayerMatchStats] {
         standingsById.removeValue(forKey: playerId)
+
+        if case .collectingTieBreak(let round, let candidates) = phase {
+            let remaining = candidates.filter { $0.playerId != playerId && standingsById[$0.playerId] != nil }
+            if standingsById.isEmpty {
+                cancelTimers()
+                phase = .idle
+            } else if remaining.isEmpty {
+                tieBreakTask?.cancel()
+                tieBreakTask = nil
+                phase = .active(round)
+                let elapsedMs = MonotonicClock.nowMs() - round.hostStartUptimeMs
+                let limitMs = Int64((round.timeLimitSeconds * 1000.0).rounded())
+                if elapsedMs >= limitMs {
+                    await handleRoundTimeout(epoch: round.epoch, roundIndex: round.roundIndex)
+                }
+            } else if standingsById.count <= 1 || remaining.count >= standingsById.count {
+                let resolution = commitWinner(round: round, candidates: remaining)
+                if let handler = onResolution {
+                    await handler(resolution)
+                }
+            } else {
+                phase = .collectingTieBreak(round, remaining)
+            }
+        }
+
+        return sortedStandings()
     }
 
     /// Activates a new round atomically and arms its deterministic timeout guard.
@@ -113,8 +145,9 @@ public actor MatchArbiter {
         if enableAutoTimeout {
             let roundEpoch = descriptor.epoch
             let roundIdx = descriptor.roundIndex
-            let startDelayMs = max(0, descriptor.hostStartUptimeMs - MonotonicClock.nowMs())
-            let timeoutTotalMs = UInt64(startDelayMs) + UInt64((descriptor.timeLimitSeconds * 1000.0).rounded()) + 150
+            let startDelayMs = max(0, min(60_000, descriptor.hostStartUptimeMs - MonotonicClock.nowMs()))
+            let limitMs = UInt64(max(0.0, (descriptor.timeLimitSeconds * 1000.0).rounded()))
+            let timeoutTotalMs = UInt64(startDelayMs) + limitMs + 150
 
             timeoutTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: timeoutTotalMs * 1_000_000)
@@ -126,9 +159,12 @@ public actor MatchArbiter {
 
     /// Atomically evaluates a player's tap claim.
     /// Safe to invoke concurrently from any number of peer sessions or tasks.
+    /// When `maxClaimTransitMs` is provided, also bounds `syncedElapsedMs` from below against
+    /// `hostElapsedMs - maxClaimTransitMs` so lagging or spoofed claims cannot rewind board time.
     public func submitTapClaim(
         _ claim: TapClaimPayload,
         hostElapsedMs: Int,
+        maxClaimTransitMs: Int? = nil,
         hitValidator: HitValidator
     ) async -> TapClaimOutcome {
         guard claim.epoch == epoch else { return .ignoredStaleOrResolved }
@@ -154,11 +190,12 @@ public actor MatchArbiter {
             return .ignoredStaleOrResolved
         }
 
-        // Bound reaction time against host clock to prevent negative/spoofed times while
-        // preserving exact client-synced reaction accuracy within reasonable wireless skew.
+        // Bound reaction time against host clock to prevent negative/spoofed/stale-clock times
+        // while preserving accurate client-synced reaction timing within observed wireless transit slack.
         let safeHostElapsed = max(0, hostElapsedMs)
         let upperBound = safeHostElapsed + 50
-        let effectiveReactionMs = max(0, min(claim.syncedElapsedMs, upperBound))
+        let lowerBound = maxClaimTransitMs.map { max(0, safeHostElapsed - max(0, $0)) } ?? 0
+        let effectiveReactionMs = max(lowerBound, min(claim.syncedElapsedMs, upperBound))
         let evalElapsedSeconds = Double(effectiveReactionMs) / 1000.0
 
         // Independently verify hit on the deterministic board
@@ -184,7 +221,7 @@ public actor MatchArbiter {
             VerifiedCandidate(playerId: claim.playerId, effectiveReactionMs: effectiveReactionMs)
         )
 
-        // Single-player or zero fairness window, or all players have already claimed -> resolve right away!
+        // Single-player or zero fairness window, or all players have already claimed -> resolve right away.
         let shouldResolveNow =
             fairnessWindowMs == 0 ||
             standingsById.count <= 1 ||
@@ -224,7 +261,6 @@ public actor MatchArbiter {
         guard case .active(let round) = phase, round.roundIndex == roundIndex else { return }
 
         cancelTimers()
-        // Reset streaks on timeout
         for key in standingsById.keys {
             standingsById[key]?.currentStreak = 0
         }
@@ -279,8 +315,11 @@ public actor MatchArbiter {
     ) -> RoundResolutionPayload {
         cancelTimers()
 
-        // Strictly deterministic sort: fastest reaction wins; exact ms ties break by playerId
-        let winner = candidates.min { lhs, rhs in
+        // Filter to players still present in standings so a departed peer never becomes a nameless winner.
+        let eligible = candidates.filter { standingsById[$0.playerId] != nil }
+
+        // Strictly deterministic sort: fastest reaction wins; exact ms ties break by playerId.
+        let winner = eligible.min { lhs, rhs in
             if lhs.effectiveReactionMs != rhs.effectiveReactionMs {
                 return lhs.effectiveReactionMs < rhs.effectiveReactionMs
             }
@@ -289,6 +328,8 @@ public actor MatchArbiter {
 
         var pointsAwarded = 0
         var winnerName: String?
+        var committedWinnerId: String?
+        var committedReactionMs: Int?
 
         if let winner, var stats = standingsById[winner.playerId] {
             let nextStreak = stats.currentStreak + 1
@@ -311,21 +352,26 @@ public actor MatchArbiter {
             }
             standingsById[winner.playerId] = stats
             winnerName = stats.displayName
+            committedWinnerId = winner.playerId
+            committedReactionMs = winner.effectiveReactionMs
 
-            // Reset streaks of players who didn't win this round
             for key in standingsById.keys where key != winner.playerId {
+                standingsById[key]?.currentStreak = 0
+            }
+        } else {
+            for key in standingsById.keys {
                 standingsById[key]?.currentStreak = 0
             }
         }
 
-        phase = .resolved(roundIndex: round.roundIndex, winnerPlayerId: winner?.playerId)
+        phase = .resolved(roundIndex: round.roundIndex, winnerPlayerId: committedWinnerId)
 
         return RoundResolutionPayload(
             epoch: round.epoch,
             roundIndex: round.roundIndex,
-            winnerPlayerId: winner?.playerId,
+            winnerPlayerId: committedWinnerId,
             winnerDisplayName: winnerName,
-            winningReactionMs: winner?.effectiveReactionMs,
+            winningReactionMs: committedReactionMs,
             pointsAwarded: pointsAwarded,
             targetFaceId: round.targetFaceId,
             updatedStandings: sortedStandings(),
