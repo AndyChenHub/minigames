@@ -4,143 +4,204 @@ import SwiftUI
 
 struct SpeedMatchGameView: View {
     @ObservedObject var session: BrainSessionViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var engine: SpeedMatchEngine
     @State private var autoBeginTask: Task<Void, Never>?
-    @State private var cardFlipScale: CGFloat = 1.0
+    @State private var deckEffectTask: Task<Void, Never>?
+    @State private var lastOutcomeFlash: Color?
+    @State private var discardBump: Bool = false
 
     private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
+    private var isMotionOff: Bool { isUITestQuiesce || reduceMotion }
 
     init(session: BrainSessionViewModel) {
         self.session = session
         self._engine = State(initialValue: SpeedMatchEngine(seed: session.seed, difficulty: session.config.difficulty))
     }
 
+    private var promptText: String {
+        if !engine.hasStartedMatching {
+            return "Memorize card \(engine.primingCardNumber) of \(engine.nBack)"
+        }
+        return engine.nBack == 1
+            ? "Match the previous card?"
+            : "Match \(engine.nBack) cards back?"
+    }
+
+    private var starterActionTitle: String {
+        engine.primingCardNumber < engine.nBack
+            ? "Next starter (\(engine.primingCardNumber)/\(engine.nBack))"
+            : "Start matching"
+    }
+
     var body: some View {
-        VStack(spacing: 12) {
-            Text(engine.hasStartedMatching ? "Does this card match the PREVIOUS card?" : "MEMORIZE THIS FIRST CARD!")
-                .font(.system(size: 13, weight: .black, design: .rounded))
-                .foregroundStyle(.white.opacity(0.92))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(Color.black.opacity(0.24), in: Capsule())
+        VStack(spacing: 8) {
+            if session.mode == .solo {
+                soloModeToggle
+            }
 
-            Spacer(minLength: 4)
+            levelProgressBar
 
-            // Layered card deck stack
+            HStack(spacing: 7) {
+                Text(promptText)
+                    .font(.system(size: 13, weight: .black, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.95))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+
+                if !engine.hasStartedMatching && engine.nBack > 1 {
+                    HStack(spacing: 4) {
+                        ForEach(0..<engine.nBack, id: \.self) { idx in
+                            Circle()
+                                .fill(idx < engine.primingCardNumber ? Color(hex: 0xFFE082) : Color.white.opacity(0.28))
+                                .frame(width: 6, height: 6)
+                        }
+                    }
+                    .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(Color.black.opacity(0.26), in: Capsule())
+
+            Spacer(minLength: 2)
+
+            // Layered draw/discard piles with keyed deck-deal slide transition per cardIndex
             ZStack {
-                if engine.hasStartedMatching {
-                    RoundedRectangle(cornerRadius: 28, style: .continuous)
-                        .fill(Color.white.opacity(0.18))
-                        .frame(width: 214, height: 248)
-                        .offset(x: -16, y: 10)
-                        .rotationEffect(.degrees(-4))
+                faceDownPileCard
+                    .offset(x: 18, y: 8)
+                    .rotationEffect(.degrees(5))
+                    .opacity(0.75)
+
+                if engine.cardIndex > 0 {
+                    faceDownPileCard
+                        .offset(x: -18, y: 8)
+                        .rotationEffect(.degrees(-5))
+                        .scaleEffect(discardBump ? 1.05 : 1.0)
                 }
 
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .fill(Color.white)
-                    .frame(width: 224, height: 262)
-                    .shadow(color: Color.black.opacity(0.32), radius: 18, y: 8)
-                    .overlay(
-                        VStack(spacing: 12) {
-                            HStack {
-                                Text("CARD #\(engine.cardIndex + 1)")
-                                    .font(.system(size: 10, weight: .black, design: .monospaced))
-                                    .foregroundStyle(Color.black.opacity(0.45))
-                                Spacer()
-                                if !engine.hasStartedMatching {
-                                    Text("STARTER")
-                                        .font(.system(size: 9, weight: .black, design: .rounded))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .background(Color(hex: 0xFF8C42), in: Capsule())
-                                }
-                            }
-                            .padding(.horizontal, 18)
+                activeCard(
+                    symbol: engine.currentSymbol,
+                    cardNumber: engine.cardIndex + 1,
+                    isStarter: !engine.hasStartedMatching,
+                    primingNumber: engine.primingCardNumber,
+                    nBack: engine.nBack
+                )
+                .id(engine.cardIndex)
+                .transition(
+                    isMotionOff
+                        ? .identity
+                        : .asymmetric(
+                            insertion: .move(edge: .trailing)
+                                .combined(with: .scale(scale: 0.86))
+                                .combined(with: .opacity),
+                            removal: .move(edge: .leading)
+                                .combined(with: .scale(scale: 0.84))
+                                .combined(with: .opacity)
+                        )
+                )
 
-                            Spacer()
-
-                            Image(systemName: engine.currentSymbol.systemImage)
-                                .font(.system(size: 108, weight: .bold))
-                                .foregroundStyle(Color(hex: engine.currentSymbol.colorHex))
-                                .shadow(color: Color(hex: engine.currentSymbol.colorHex).opacity(0.35), radius: 10, y: 4)
-
-                            Text(engine.currentSymbol.displayName.uppercased())
-                                .font(.system(size: 13, weight: .black, design: .rounded))
-                                .tracking(2.0)
-                                .foregroundStyle(Color.black.opacity(0.50))
-
-                            Spacer()
-                        }
-                        .padding(.vertical, 16)
-                    )
-                    .scaleEffect(x: cardFlipScale, y: 1.0)
-                    .modifier(BrainShakeEffect(animatableData: CGFloat(session.shakeTrigger)))
+                if let flashColor = lastOutcomeFlash {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .stroke(flashColor, lineWidth: 3.5)
+                        .frame(width: 214, height: 232)
+                        .allowsHitTesting(false)
+                }
             }
+            .frame(maxWidth: .infinity)
+            .frame(height: 260)
+            .contentShape(Rectangle())
+            .clipped()
+            .modifier(BrainShakeEffect(animatableData: isMotionOff ? 0 : CGFloat(session.shakeTrigger)))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("brain.stage")
             .onTapGesture {
                 if !engine.hasStartedMatching && session.phase == .playing {
-                    flipToFirstMatch()
+                    advanceStarter()
                 }
             }
 
             if !engine.hasStartedMatching && session.phase == .playing {
-                Text("Flipping in a moment… (or tap card)")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.78))
+                Text(engine.primingCardNumber < engine.nBack ? "Showing next starter… or tap card" : "Dealing match card… or tap card")
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.84))
             } else {
                 Text("Streak: \(session.localStreak)  •  Multiplier: \(session.streakMultiplier)×")
                     .font(.system(size: 12, weight: .black, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(.white.opacity(0.88))
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
-            HStack(spacing: 12) {
-                BrainTouchButton(
-                    accessibilityLabel: "No Match",
-                    accessibilityId: "speedMatch.noButton",
-                    isEnabled: engine.hasStartedMatching && session.phase == .playing,
-                    onTouchDown: { submit(matches: false) }
-                ) { pressed in
-                    HStack(spacing: 8) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 22, weight: .black))
-                        Text("NO")
-                            .font(.system(size: 22, weight: .black, design: .rounded))
-                    }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 62)
-                    .background(
-                        Color(red: 0.88, green: 0.24, blue: 0.26).opacity(pressed ? 0.78 : 1.0),
-                        in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    )
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.35), lineWidth: 1.5))
-                }
+            Group {
+                if engine.hasStartedMatching {
+                    HStack(spacing: 12) {
+                        BrainTouchButton(
+                            accessibilityLabel: "No Match",
+                            accessibilityId: "speedMatch.noButton",
+                            isEnabled: session.phase == .playing,
+                            onTouchDown: { submit(matches: false) }
+                        ) { pressed in
+                            HStack(spacing: 8) {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 22, weight: .black))
+                                Text("NO")
+                                    .font(.system(size: 22, weight: .black, design: .rounded))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 62)
+                            .background(
+                                Color(red: 0.88, green: 0.24, blue: 0.26).opacity(pressed ? 0.78 : 1.0),
+                                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            )
+                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.35), lineWidth: 1.5))
+                        }
 
-                BrainTouchButton(
-                    accessibilityLabel: "Yes Match",
-                    accessibilityId: "speedMatch.yesButton",
-                    isEnabled: engine.hasStartedMatching && session.phase == .playing,
-                    onTouchDown: { submit(matches: true) }
-                ) { pressed in
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 22, weight: .black))
-                        Text("YES")
-                            .font(.system(size: 22, weight: .black, design: .rounded))
+                        BrainTouchButton(
+                            accessibilityLabel: "Yes Match",
+                            accessibilityId: "speedMatch.yesButton",
+                            isEnabled: session.phase == .playing,
+                            onTouchDown: { submit(matches: true) }
+                        ) { pressed in
+                            HStack(spacing: 8) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 22, weight: .black))
+                                Text("YES")
+                                    .font(.system(size: 22, weight: .black, design: .rounded))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 62)
+                            .background(
+                                Color(red: 0.12, green: 0.72, blue: 0.42).opacity(pressed ? 0.78 : 1.0),
+                                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            )
+                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.35), lineWidth: 1.5))
+                        }
                     }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 62)
-                    .background(
-                        Color(red: 0.12, green: 0.72, blue: 0.42).opacity(pressed ? 0.78 : 1.0),
-                        in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    )
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.35), lineWidth: 1.5))
+                } else {
+                    BrainTouchButton(
+                        accessibilityLabel: starterActionTitle,
+                        accessibilityId: "speedMatch.nextStarterButton",
+                        isEnabled: session.phase == .playing,
+                        onTouchDown: { advanceStarter() }
+                    ) { pressed in
+                        HStack(spacing: 8) {
+                            Text(starterActionTitle)
+                                .font(.system(size: 18, weight: .black, design: .rounded))
+                            Image(systemName: "arrow.right.circle.fill")
+                                .font(.system(size: 20, weight: .black))
+                        }
+                        .foregroundStyle(Color(hex: 0x1A1E28))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 62)
+                        .background(
+                            Color(hex: 0xFFE082).opacity(pressed ? 0.80 : 1.0),
+                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        )
+                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.45), lineWidth: 1.5))
+                    }
                 }
             }
             .accessibilityElement(children: .contain)
@@ -151,66 +212,280 @@ struct SpeedMatchGameView: View {
         }
         .onChange(of: session.phase) { _, newPhase in
             if newPhase == .playing && !engine.hasStartedMatching {
-                scheduleInitialFlip()
+                scheduleStarterAdvance()
+            } else if newPhase != .playing {
+                autoBeginTask?.cancel()
             }
         }
         .onAppear {
             if session.phase == .playing && !engine.hasStartedMatching {
-                scheduleInitialFlip()
+                scheduleStarterAdvance()
             }
         }
         .onDisappear {
             autoBeginTask?.cancel()
+            deckEffectTask?.cancel()
         }
+    }
+
+    private var soloModeToggle: some View {
+        HStack(spacing: 3) {
+            modeOptionButton(title: "60s", systemImage: "timer", isSelected: !session.usesLives) {
+                guard session.usesLives else { return }
+                ArcadeFeedback.shared.playButtonTap()
+                session.switchSoloMode(useLives: false)
+            }
+            modeOptionButton(title: "3 Lives", systemImage: "heart.fill", isSelected: session.usesLives) {
+                guard !session.usesLives else { return }
+                ArcadeFeedback.shared.playButtonTap()
+                session.switchSoloMode(useLives: true)
+            }
+        }
+        .padding(3)
+        .background(Color.black.opacity(0.26), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("speedMatch.modeToggle")
+    }
+
+    private func modeOptionButton(
+        title: String,
+        systemImage: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11, weight: .black))
+                Text(title)
+                    .font(.system(size: 12, weight: .black, design: .rounded))
+            }
+            .foregroundStyle(isSelected ? Color(hex: 0x1A1E28) : .white.opacity(0.86))
+            .padding(.horizontal, 13)
+            .frame(minHeight: 38)
+            .background(
+                isSelected ? Color.white : Color.clear,
+                in: Capsule()
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var levelProgressBar: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 7) {
+                Text("LEVEL \(engine.level)")
+                    .font(.system(size: 12, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("\(engine.nBack)-BACK")
+                    .font(.system(size: 11, weight: .black, design: .monospaced))
+                    .foregroundStyle(Color(hex: 0x1A1E28))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color(hex: 0xFFE082), in: Capsule())
+                Spacer()
+                Text("\(engine.levelProgress)/\(engine.cardsPerLevel)")
+                    .font(.system(size: 12, weight: .black, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.92))
+            }
+
+            HStack(spacing: 4) {
+                ForEach(0..<engine.cardsPerLevel, id: \.self) { idx in
+                    Capsule()
+                        .fill(idx < engine.levelProgress ? Color(hex: 0x34D399) : Color.white.opacity(0.22))
+                        .frame(height: 6)
+                }
+            }
+            .animation(isMotionOff ? nil : .spring(response: 0.24, dampingFraction: 0.80), value: engine.levelProgress)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 320)
+        .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Level \(engine.level), \(engine.nBack) back, \(engine.levelProgress) of \(engine.cardsPerLevel) completed")
+    }
+
+    private var faceDownPileCard: some View {
+        RoundedRectangle(cornerRadius: 26, style: .continuous)
+            .fill(Color.white.opacity(0.16))
+            .frame(width: 202, height: 218)
+            .overlay(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .stroke(Color.white.opacity(0.26), lineWidth: 1.2)
+            )
+            .overlay(
+                Image(systemName: "suit.diamond.fill")
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.16))
+            )
+            .accessibilityHidden(true)
+    }
+
+    private func activeCard(
+        symbol: SpeedMatchSymbol,
+        cardNumber: Int,
+        isStarter: Bool,
+        primingNumber: Int,
+        nBack: Int
+    ) -> some View {
+        RoundedRectangle(cornerRadius: 26, style: .continuous)
+            .fill(Color.white)
+            .frame(width: 210, height: 228)
+            .shadow(color: Color.black.opacity(0.28), radius: 14, y: 6)
+            .overlay(
+                VStack(spacing: 10) {
+                    HStack {
+                        Text("CARD #\(cardNumber)")
+                            .font(.system(size: 11, weight: .black, design: .monospaced))
+                            .foregroundStyle(Color.black.opacity(0.50))
+                        Spacer()
+                        if isStarter {
+                            Text(nBack > 1 ? "STARTER \(primingNumber)/\(nBack)" : "STARTER")
+                                .font(.system(size: 11, weight: .black, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color(hex: 0xC85A17), in: Capsule())
+                        } else {
+                            Text("\(nBack)-BACK")
+                                .font(.system(size: 11, weight: .black, design: .monospaced))
+                                .foregroundStyle(Color.black.opacity(0.56))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.black.opacity(0.07), in: Capsule())
+                        }
+                    }
+                    .padding(.horizontal, 16)
+
+                    Spacer()
+
+                    Image(systemName: symbol.systemImage)
+                        .font(.system(size: 92, weight: .bold))
+                        .foregroundStyle(Color(hex: symbol.colorHex))
+                        .shadow(color: Color(hex: symbol.colorHex).opacity(0.32), radius: 8, y: 4)
+
+                    Text(symbol.displayName.uppercased())
+                        .font(.system(size: 13, weight: .black, design: .rounded))
+                        .tracking(1.8)
+                        .foregroundStyle(Color.black.opacity(0.56))
+
+                    Spacer()
+                }
+                .padding(.vertical, 15)
+            )
     }
 
     private func resetEngine() {
         autoBeginTask?.cancel()
+        deckEffectTask?.cancel()
+        lastOutcomeFlash = nil
+        discardBump = false
         engine = SpeedMatchEngine(seed: session.seed, difficulty: session.config.difficulty)
-        cardFlipScale = 1.0
+        if session.phase == .playing {
+            scheduleStarterAdvance()
+        }
     }
 
-    private func scheduleInitialFlip() {
+    private func scheduleStarterAdvance() {
         autoBeginTask?.cancel()
         guard !isUITestQuiesce else {
             engine.beginMatching()
             return
         }
-        autoBeginTask = Task {
-            try? await Task.sleep(nanoseconds: 1_050_000_000)
+        let delayNs: UInt64 = engine.level == 1 ? 1_050_000_000 : 1_450_000_000
+        autoBeginTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: delayNs)
             guard !Task.isCancelled else { return }
-            await MainActor.run {
-                if !engine.hasStartedMatching && session.phase == .playing {
-                    flipToFirstMatch()
-                }
+            if !engine.hasStartedMatching && session.phase == .playing {
+                advanceStarter()
             }
         }
     }
 
-    private func flipToFirstMatch() {
+    private func advanceStarter() {
+        guard !engine.hasStartedMatching, session.phase == .playing else { return }
         autoBeginTask?.cancel()
-        engine.beginMatching()
+        let startedMatching: Bool
+        if isMotionOff {
+            startedMatching = engine.advanceStarterCard()
+        } else {
+            startedMatching = withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+                engine.advanceStarterCard()
+            }
+        }
         ArcadeFeedback.shared.playKeyClick()
-        animateCardSnap()
+        triggerDeckEffect(flash: nil)
+        if !startedMatching && session.phase == .playing {
+            scheduleStarterAdvance()
+        }
     }
 
     private func submit(matches: Bool) {
         guard session.phase == .playing, engine.hasStartedMatching else { return }
-        let ok = engine.answer(matchesPrevious: matches)
-        if ok {
-            let pts = 50 * session.streakMultiplier
-            session.recordCorrect(points: pts, feedbackText: "MATCH! +\(pts)")
+        let outcome: SpeedMatchAnswerOutcome?
+        if isMotionOff {
+            outcome = engine.submitAnswer(matchesTarget: matches)
         } else {
-            session.recordWrong(feedbackText: matches ? "DIFFERENT SYMBOL!" : "THAT WAS A MATCH!")
+            outcome = withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+                engine.submitAnswer(matchesTarget: matches)
+            }
         }
-        animateCardSnap()
+        guard let outcome else { return }
+        if outcome.isCorrect {
+            let pts = 50 * session.streakMultiplier
+            if outcome.didLevelUp {
+                session.recordCorrect(
+                    points: pts + 100,
+                    roundCompleted: true,
+                    feedbackText: "LEVEL \(outcome.newLevel)! \(outcome.newLevel) CARDS BACK"
+                )
+                triggerDeckEffect(flash: Color(hex: 0xFFE082).opacity(0.95))
+                if session.phase == .playing {
+                    scheduleStarterAdvance()
+                }
+            } else {
+                session.recordCorrect(
+                    points: pts,
+                    feedbackText: matches ? "MATCH! +\(pts)" : "DIFFERENT! +\(pts)"
+                )
+                triggerDeckEffect(flash: Color(hex: 0x34D399).opacity(0.88))
+            }
+        } else {
+            let expectedName = outcome.expectedSymbol.displayName.uppercased()
+            let message = outcome.previousLevel == 1
+                ? "PREVIOUS WAS \(expectedName)"
+                : "\(outcome.previousLevel) BACK WAS \(expectedName)"
+            session.recordWrong(feedbackText: message)
+            triggerDeckEffect(flash: Color(red: 0.96, green: 0.30, blue: 0.32).opacity(0.92))
+        }
     }
 
-    private func animateCardSnap() {
-        guard !isUITestQuiesce else { return }
-        cardFlipScale = 0.84
-        withAnimation(.spring(response: 0.14, dampingFraction: 0.72)) {
-            cardFlipScale = 1.0
+    private func triggerDeckEffect(flash: Color?) {
+        guard !isMotionOff else { return }
+        deckEffectTask?.cancel()
+        lastOutcomeFlash = flash
+        withAnimation(.easeOut(duration: 0.09)) {
+            discardBump = true
+        }
+        deckEffectTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 110_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.14)) {
+                discardBump = false
+            }
+            if flash != nil {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.14)) {
+                    lastOutcomeFlash = nil
+                }
+            }
         }
     }
 }
@@ -716,7 +991,12 @@ struct LostInMigrationGameView: View {
         layer.opacity = max(0.0, inv * inv)
 
         let offsets = trial.formation.relativeOffsets
-        for idx in (0..<offsets.count).reversed() {
+        let drawOrder = offsets.indices.sorted { lhs, rhs in
+            offsets[lhs].dy == offsets[rhs].dy
+                ? offsets[lhs].dx < offsets[rhs].dx
+                : offsets[lhs].dy < offsets[rhs].dy
+        }
+        for idx in drawOrder {
             let off = offsets[idx]
             let isTarget = (idx == 0)
             let px = baseCenter.x + CGFloat(off.dx) * spread * scale + shiftX
@@ -727,11 +1007,9 @@ struct LostInMigrationGameView: View {
             drawBird(
                 context: &layer,
                 at: CGPoint(x: px, y: py),
-                radius: unit * (isTarget ? 0.088 : 0.075) * scale,
+                radius: unit * 0.078 * scale,
                 angle: dir.angleRadians,
-                flap: flap,
-                time: time,
-                isCenter: isTarget
+                flap: flap
             )
         }
     }
@@ -763,7 +1041,12 @@ struct LostInMigrationGameView: View {
         layer.opacity = p < 1.0 ? min(1.0, p * 2.4) : 1.0
 
         let offsets = trial.formation.relativeOffsets
-        for idx in (0..<offsets.count).reversed() {
+        let drawOrder = offsets.indices.sorted { lhs, rhs in
+            offsets[lhs].dy == offsets[rhs].dy
+                ? offsets[lhs].dx < offsets[rhs].dx
+                : offsets[lhs].dy < offsets[rhs].dy
+        }
+        for idx in drawOrder {
             let off = offsets[idx]
             let isTarget = (idx == 0)
             let phase = Double(trial.index) * 1.7 + Double(idx) * 0.92
@@ -775,11 +1058,9 @@ struct LostInMigrationGameView: View {
             drawBird(
                 context: &layer,
                 at: CGPoint(x: px, y: py),
-                radius: unit * (isTarget ? 0.088 : 0.075) * popScale,
+                radius: unit * 0.078 * popScale,
                 angle: dir.angleRadians,
-                flap: flap,
-                time: time,
-                isCenter: isTarget
+                flap: flap
             )
         }
     }
@@ -901,48 +1182,22 @@ struct LostInMigrationGameView: View {
         at point: CGPoint,
         radius r: CGFloat,
         angle: Double,
-        flap: Double,
-        time: Double,
-        isCenter: Bool
+        flap: Double
     ) {
         let silhouette = birdSilhouettePath(radius: r, flap: flap)
 
-        // World-space soft drop shadow beneath each bird
+        // World-space soft drop shadow beneath each bird (uniform across entire flock)
         var shadowCtx = context
         shadowCtx.translateBy(x: point.x + 2, y: point.y + max(5, r * 0.26))
         shadowCtx.rotate(by: .radians(angle))
-        shadowCtx.fill(silhouette, with: .color(Color(red: 0.22, green: 0.08, blue: 0.18).opacity(isCenter ? 0.28 : 0.18)))
-
-        // Pulsing, gently rotating focus halo behind center target bird
-        if isCenter {
-            let haloPulse = (isUITestQuiesce || reduceMotion) ? CGFloat(1.0) : CGFloat(1.0 + sin(time * 4.2) * 0.045)
-            let haloR = r * 1.44 * haloPulse
-            let haloRect = CGRect(x: point.x - haloR, y: point.y - haloR, width: haloR * 2, height: haloR * 2)
-            context.fill(Path(ellipseIn: haloRect), with: .color(Color.white.opacity(0.11)))
-
-            var ringCtx = context
-            ringCtx.translateBy(x: point.x, y: point.y)
-            if !(isUITestQuiesce || reduceMotion) {
-                ringCtx.rotate(by: .radians(time * 0.65))
-            }
-            let ringRect = CGRect(x: -haloR, y: -haloR, width: haloR * 2, height: haloR * 2)
-            ringCtx.stroke(
-                Path(ellipseIn: ringRect),
-                with: .color(Color.white.opacity(0.58)),
-                style: StrokeStyle(lineWidth: 2.0, lineCap: .round, dash: [6, 5])
-            )
-        }
+        shadowCtx.fill(silhouette, with: .color(Color(red: 0.22, green: 0.08, blue: 0.18).opacity(0.22)))
 
         var ctx = context
         ctx.translateBy(x: point.x, y: point.y)
         ctx.rotate(by: .radians(angle))
 
-        let topColor = isCenter
-            ? Color(red: 0.19, green: 0.27, blue: 0.52)
-            : Color(red: 0.30, green: 0.25, blue: 0.44).opacity(0.90)
-        let botColor = isCenter
-            ? Color(red: 0.09, green: 0.12, blue: 0.28)
-            : Color(red: 0.18, green: 0.15, blue: 0.30).opacity(0.90)
+        let topColor = Color(red: 0.21, green: 0.26, blue: 0.48)
+        let botColor = Color(red: 0.10, green: 0.13, blue: 0.29)
         let bodyShading = GraphicsContext.Shading.linearGradient(
             Gradient(colors: [topColor, botColor]),
             startPoint: CGPoint(x: r, y: -r * 0.8),
@@ -965,11 +1220,11 @@ struct LostInMigrationGameView: View {
         )
         ctx.stroke(
             featherSheen,
-            with: .color(Color.white.opacity(isCenter ? 0.40 : 0.20)),
+            with: .color(Color.white.opacity(0.30)),
             style: StrokeStyle(lineWidth: max(1.1, r * 0.065), lineCap: .round)
         )
 
-        ctx.stroke(silhouette, with: .color(Color.white.opacity(isCenter ? 0.96 : 0.48)), lineWidth: isCenter ? 2.0 : 1.1)
+        ctx.stroke(silhouette, with: .color(Color.white.opacity(0.68)), lineWidth: 1.4)
 
         // Bright beveled golden arrow-beak pointing along +x for instant direction readability
         var beak = Path()
@@ -985,16 +1240,12 @@ struct LostInMigrationGameView: View {
                 endPoint: CGPoint(x: r * 1.2, y: r * 0.24)
             )
         )
-        ctx.stroke(beak, with: .color(Color.white.opacity(isCenter ? 0.78 : 0.34)), lineWidth: 0.9)
+        ctx.stroke(beak, with: .color(Color.white.opacity(0.55)), lineWidth: 0.9)
 
-        // Expressive twin highlight eyes + golden center-bird forehead crest dot
+        // Uniform highlight eye across all flock birds
         let eyeR = max(1.6, r * 0.088)
         let eyeRect = CGRect(x: r * 0.66 - eyeR, y: -eyeR, width: eyeR * 2, height: eyeR * 2)
-        ctx.fill(Path(ellipseIn: eyeRect), with: .color(Color.white.opacity(isCenter ? 0.96 : 0.58)))
-        if isCenter {
-            let dotR = max(1.0, r * 0.042)
-            ctx.fill(Path(ellipseIn: CGRect(x: r * 0.36 - dotR, y: -dotR, width: dotR * 2, height: dotR * 2)), with: .color(ArcadeTheme.gold.opacity(0.92)))
-        }
+        ctx.fill(Path(ellipseIn: eyeRect), with: .color(Color.white.opacity(0.86)))
     }
 }
 

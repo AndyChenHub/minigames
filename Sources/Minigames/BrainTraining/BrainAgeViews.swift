@@ -568,7 +568,8 @@ struct HeadCountGameView: View {
                 let countInRow = (row == rowsNeeded - 1) ? (visibleCount - row * perRow) : perRow
                 let spacing: CGFloat = min(25, (houseW - 18) / CGFloat(max(1, countInRow)))
                 let px = cx + (CGFloat(col) - CGFloat(countInRow - 1) * 0.5) * spacing
-                let py = groundY - CGFloat(rowsNeeded - 1 - row) * 18
+                let rowStep: CGFloat = rowsNeeded >= 3 ? 14 : 18
+                let py = groundY - CGFloat(rowsNeeded - 1 - row) * rowStep
                 let cheerBob: CGFloat = isRevealCheer ? CGFloat(abs(sin(ambT * 8.5 + Double(i) * 0.8)) * 4.5) : 0
                 drawPerson(
                     context: &context,
@@ -592,9 +593,10 @@ struct HeadCountGameView: View {
         // Draw moving articulated storybook people waves walking IN / OUT of doors & chimney
         if case .watching = stage {
             for (waveIdx, wave) in round.waves.enumerated() {
+                let pStep = wave.peopleCount > 1 ? min(0.14, wave.duration * 0.18) : 0.0
                 for pIdx in 0..<wave.peopleCount {
-                    let pDelay = Double(pIdx) * 0.20
-                    let pDur = max(0.45, wave.duration - Double(wave.peopleCount - 1) * 0.20)
+                    let pDelay = Double(pIdx) * pStep
+                    let pDur = max(0.30, wave.duration - Double(max(0, wave.peopleCount - 1)) * pStep)
                     let t = (elapsed - (wave.startTime + pDelay)) / pDur
                     guard t >= 0.0 && t <= 1.0 else { continue }
                     let stride = t * .pi * 6.0

@@ -48,60 +48,155 @@ public enum SpeedMatchSymbol: Int, CaseIterable, Codable, Hashable, Sendable {
     }
 }
 
+public struct SpeedMatchAnswerOutcome: Equatable, Sendable {
+    public let isCorrect: Bool
+    public let expectedSymbol: SpeedMatchSymbol
+    public let previousLevel: Int
+    public let newLevel: Int
+    public let didLevelUp: Bool
+}
+
 public struct SpeedMatchEngine: Sendable, Equatable {
+    public static let defaultCardsPerLevel: Int = 10
+
     public let seed: UInt64
     public let difficulty: Int
+    public let cardsPerLevel: Int
+    /// Strictly increments on every dealt card across the match (drives distinct SwiftUI card transitions).
     public private(set) var cardIndex: Int = 0
-    public private(set) var previousSymbol: SpeedMatchSymbol? = nil
+    /// Current N-back level: Level 1 = 1 card back, Level 2 = 2 cards back, Level 3 = 3 cards back, etc.
+    public private(set) var level: Int = 1
+    /// Correct answers completed inside the current level (`0..<cardsPerLevel`).
+    public private(set) var levelProgress: Int = 0
+    /// Cards dealt within the current level (`history.last` is always `currentSymbol`).
+    public private(set) var history: [SpeedMatchSymbol]
     public private(set) var currentSymbol: SpeedMatchSymbol
     public private(set) var hasStartedMatching: Bool = false
 
     private let pool: [SpeedMatchSymbol]
     private var rng: SplitMix64
 
-    public init(seed: UInt64, difficulty: Int = 1) {
+    /// Number of positions behind the current card to compare against.
+    public var nBack: Int { level }
+
+    /// 1-based starter slot currently shown while memorizing a level's opening `nBack` cards.
+    public var primingCardNumber: Int { min(history.count, nBack) }
+
+    /// Reference symbol `nBack` cards behind `currentSymbol`, or `nil` while memorizing starter cards.
+    public var targetSymbol: SpeedMatchSymbol? {
+        guard hasStartedMatching, history.count > nBack else { return nil }
+        return history[history.count - 1 - nBack]
+    }
+
+    /// Active comparison symbol while matching (1-back on Level 1, 2-back on Level 2, etc.).
+    public var previousSymbol: SpeedMatchSymbol? {
+        if let target = targetSymbol { return target }
+        guard history.count >= 2 else { return nil }
+        return history[history.count - 2]
+    }
+
+    public init(seed: UInt64, difficulty: Int = 1, cardsPerLevel: Int = SpeedMatchEngine.defaultCardsPerLevel) {
         self.seed = seed
         self.difficulty = max(1, min(2, difficulty))
+        self.cardsPerLevel = max(1, cardsPerLevel)
         self.pool = self.difficulty >= 2
             ? SpeedMatchSymbol.allCases
             : Array(SpeedMatchSymbol.allCases.prefix(5))
         var gen = SplitMix64(seed: SplitMix64.deriveSeed(base: seed, salt: 0x50EED))
-        self.currentSymbol = self.pool[gen.nextInt(in: 0...(self.pool.count - 1))]
+        let starter = self.pool[gen.nextInt(in: 0...(self.pool.count - 1))]
+        self.currentSymbol = starter
+        self.history = [starter]
         self.rng = gen
     }
 
     public var isCurrentMatch: Bool {
-        guard let prev = previousSymbol else { return false }
-        return prev == currentSymbol
+        guard let target = targetSymbol else { return false }
+        return target == currentSymbol
     }
 
-    /// Transitions from the initial "memorize card #1" card to the first 1-back comparison card.
-    public mutating func beginMatching() {
-        guard !hasStartedMatching else { return }
+    /// Advances one starter card while memorizing the opening `nBack` cards of the current level.
+    /// Returns `true` when the first comparison card is dealt and YES/NO input opens.
+    @discardableResult
+    public mutating func advanceStarterCard() -> Bool {
+        guard !hasStartedMatching else { return true }
+        if history.count < nBack {
+            let next = randomPoolSymbol()
+            history.append(next)
+            currentSymbol = next
+            cardIndex += 1
+            return false
+        }
         hasStartedMatching = true
-        dealNextCard()
+        dealComparisonCard()
+        return true
     }
 
-    /// Evaluates whether the player correctly judged if the current card matches the previous card.
+    /// Advances through any remaining starter cards so the first comparison card of the level is active immediately.
+    public mutating func beginMatching() {
+        while !hasStartedMatching {
+            _ = advanceStarterCard()
+        }
+    }
+
+    /// Evaluates whether the current card matches the symbol `nBack` cards behind it.
+    /// Every `cardsPerLevel` (default 10) correct answers advances to the next N-back level.
+    @discardableResult
+    public mutating func submitAnswer(matchesTarget guess: Bool) -> SpeedMatchAnswerOutcome? {
+        guard hasStartedMatching, let expected = targetSymbol else { return nil }
+        let prevLevel = level
+        let correct = (guess == (expected == currentSymbol))
+        if correct {
+            levelProgress += 1
+            if levelProgress >= cardsPerLevel {
+                level += 1
+                levelProgress = 0
+                hasStartedMatching = false
+                let starter = randomPoolSymbol()
+                history = [starter]
+                currentSymbol = starter
+                cardIndex += 1
+                return SpeedMatchAnswerOutcome(
+                    isCorrect: true,
+                    expectedSymbol: expected,
+                    previousLevel: prevLevel,
+                    newLevel: level,
+                    didLevelUp: true
+                )
+            }
+        }
+        dealComparisonCard()
+        return SpeedMatchAnswerOutcome(
+            isCorrect: correct,
+            expectedSymbol: expected,
+            previousLevel: prevLevel,
+            newLevel: level,
+            didLevelUp: false
+        )
+    }
+
+    /// Convenience wrapper evaluating against the active `nBack` comparison target.
     @discardableResult
     public mutating func answer(matchesPrevious guess: Bool) -> Bool {
-        guard hasStartedMatching else { return false }
-        let correct = (guess == isCurrentMatch)
-        dealNextCard()
-        return correct
+        submitAnswer(matchesTarget: guess)?.isCorrect ?? false
     }
 
-    private mutating func dealNextCard() {
-        let prev = currentSymbol
-        previousSymbol = prev
+    private mutating func randomPoolSymbol() -> SpeedMatchSymbol {
+        pool[rng.nextInt(in: 0...(pool.count - 1))]
+    }
+
+    private mutating func dealComparisonCard() {
+        let target = history[history.count - nBack]
         cardIndex += 1
-        // ~47% match probability prevents single-button spamming
+        // ~47% match probability against the N-back card prevents single-button spamming
+        let next: SpeedMatchSymbol
         if rng.nextBool(probability: 0.47) {
-            currentSymbol = prev
+            next = target
         } else {
-            let others = pool.filter { $0 != prev }
-            currentSymbol = others[rng.nextInt(in: 0...(others.count - 1))]
+            let others = pool.filter { $0 != target }
+            next = others[rng.nextInt(in: 0...(others.count - 1))]
         }
+        history.append(next)
+        currentSymbol = next
     }
 }
 

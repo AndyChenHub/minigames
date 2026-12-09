@@ -31,8 +31,23 @@ public struct BrainGameHostView: View {
                         if session.mode == .solo {
                             session.startSolo(
                                 gameId: session.gameId,
-                                config: BrainMatchConfig(difficulty: difficulty, durationSeconds: session.config.durationSeconds)
+                                config: BrainMatchConfig(
+                                    difficulty: difficulty,
+                                    durationSeconds: session.config.durationSeconds,
+                                    useLivesMode: session.config.useLivesMode
+                                )
                             )
+                        } else if session.isHost {
+                            session.startMultiplayerAsHost(gameId: session.gameId)
+                        }
+                    },
+                    onPlayAgainWithConfig: { nextConfig in
+                        if session.mode == .solo {
+                            session.saveSoloModePreference(
+                                useLives: nextConfig.resolvedUsesLives(for: session.gameId),
+                                for: session.gameId
+                            )
+                            session.startSolo(gameId: session.gameId, config: nextConfig)
                         } else if session.isHost {
                             session.startMultiplayerAsHost(gameId: session.gameId)
                         }

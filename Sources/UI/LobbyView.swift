@@ -673,6 +673,7 @@ public struct LobbyView: View {
 
         case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow,
              .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
+            let usesLives = p2p.brainConfig.resolvedUsesLives(for: p2p.selectedGame)
             settingRow("Difficulty") {
                 Picker("Difficulty", selection: $p2p.brainConfig.difficulty) {
                     Text("Normal").tag(1)
@@ -682,13 +683,25 @@ public struct LobbyView: View {
                 .frame(width: 156)
             }
 
-            if p2p.selectedGame.usesLives {
+            settingRow("Mode") {
+                Picker("Mode", selection: Binding(
+                    get: { p2p.brainConfig.resolvedUsesLives(for: p2p.selectedGame) },
+                    set: { p2p.brainConfig.useLivesMode = $0 }
+                )) {
+                    Text("Timed").tag(false)
+                    Text("3 lives").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 156)
+            }
+
+            if usesLives {
                 settingRow("Format") {
                     HStack(spacing: 5) {
                         Image(systemName: "heart.fill")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(ArcadeTheme.stampRed)
-                        Text("\(p2p.selectedGame.defaultLivesCount) lives, no timer")
+                        Text("\(p2p.brainConfig.resolvedMaxLives(for: p2p.selectedGame)) lives, no timer")
                             .font(.system(size: 12.5, weight: .heavy, design: .rounded))
                             .foregroundStyle(ArcadeTheme.textPrimary)
                     }
@@ -791,8 +804,8 @@ public struct LobbyView: View {
         case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow,
              .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
             let diff = p2p.brainConfig.difficulty >= 2 ? "Hard" : "Normal"
-            if game.usesLives {
-                return "\(game.defaultLivesCount) lives, no timer, \(diff.lowercased()) difficulty. Everyone plays the same board."
+            if p2p.brainConfig.resolvedUsesLives(for: game) {
+                return "\(p2p.brainConfig.resolvedMaxLives(for: game)) lives, no timer, \(diff.lowercased()) difficulty. Everyone plays the same board."
             }
             return "\(Int(p2p.brainConfig.durationSeconds)) seconds, \(diff.lowercased()) difficulty. Everyone plays the same board."
         }

@@ -155,20 +155,41 @@ public struct HeadCountEngine: Sendable, Equatable {
         let salt = UInt64(index &+ 1) &* 0xBF58_476D_1CE4_E5B9 ^ 0x4EAD_C007
         var rng = SplitMix64(seed: SplitMix64.deriveSeed(base: seed, salt: salt))
 
-        let startCount = rng.nextInt(in: 2...(difficulty >= 2 ? 6 : 5))
-        let waveCount = min(8, (difficulty >= 2 ? 5 : 4) + index)
-        let usesChimney = (difficulty >= 2) || (index >= 2)
+        let isHard = (difficulty >= 2)
+        let minStart = isHard ? 5 : (index >= 2 ? 5 : 4)
+        let maxStart = isHard ? 9 : (index >= 1 ? 8 : 7)
+        let startCount = rng.nextInt(in: minStart...maxStart)
+        let waveCount = min(isHard ? 14 : 12, (isHard ? 8 : 6) + index)
+        let usesChimney = isHard || (index >= 1)
 
-        let introDuration = difficulty >= 2 ? 1.15 : 1.45
-        let houseDropDuration = 0.45
-        var cursor = introDuration + houseDropDuration + 0.15
+        let introDuration = isHard
+            ? max(0.72, 0.90 - Double(index) * 0.04)
+            : max(0.85, 1.12 - Double(index) * 0.05)
+        let houseDropDuration = 0.36
+        var cursor = introDuration + houseDropDuration + 0.12
         var inside = startCount
+        var maxEndTime = cursor
+        var prevWasOverlap = false
         var waves: [HeadCountWave] = []
         waves.reserveCapacity(waveCount)
+        let maxInside = 18
 
         for w in 0..<waveCount {
-            let canExit = inside >= 1
-            let canEnter = inside <= 10
+            let prevWave = waves.last
+            let allowOverlap = (isHard || index >= 1) && prevWave != nil && !prevWasOverlap
+            let overlapChance = min(0.68, (isHard ? 0.48 : 0.34) + Double(index) * 0.06)
+            let overlapsPrev = allowOverlap && rng.nextBool(probability: overlapChance)
+
+            // Guard simultaneous waves so exiting walkers never exceed people already guaranteed inside.
+            let guaranteedInside: Int
+            if overlapsPrev, let prev = prevWave, prev.entering {
+                guaranteedInside = inside - prev.peopleCount
+            } else {
+                guaranteedInside = inside
+            }
+
+            let canExit = guaranteedInside >= 1 && inside >= 1
+            let canEnter = inside <= (maxInside - 2)
             let entering: Bool
             if !canExit {
                 entering = true
@@ -178,24 +199,40 @@ public struct HeadCountEngine: Sendable, Equatable {
                 entering = rng.nextBool(probability: 0.54)
             }
 
-            let maxBatch = entering ? min(3, 12 - inside) : min(3, inside)
-            let upperBatch = (index == 0 && difficulty == 1) ? min(2, maxBatch) : maxBatch
-            let count = rng.nextInt(in: 1...max(1, upperBatch))
+            let maxBurst = (index == 0 && !isHard) ? 3 : 4
+            let maxBatch = entering ? min(maxBurst, maxInside - inside) : min(maxBurst, min(inside, guaranteedInside))
+            let count = rng.nextInt(in: 1...max(1, maxBatch))
 
+            var portalCandidates: [HeadCountPortal] = usesChimney ? [.leftDoor, .rightDoor, .chimney] : [.leftDoor, .rightDoor]
+            if overlapsPrev, let prevPortal = prevWave?.portal {
+                portalCandidates.removeAll { $0 == prevPortal }
+            }
             let portal: HeadCountPortal
-            if usesChimney && rng.nextBool(probability: 0.28) {
+            if portalCandidates.contains(.chimney) && rng.nextBool(probability: isHard ? 0.38 : 0.32) {
                 portal = .chimney
             } else {
-                portal = rng.nextBool(probability: 0.5) ? .leftDoor : .rightDoor
+                let doors = portalCandidates.filter { $0 != .chimney }
+                let pickPool = doors.isEmpty ? portalCandidates : doors
+                portal = pickPool[rng.nextInt(in: 0...(pickPool.count - 1))]
             }
 
-            let baseDur = difficulty >= 2 ? 0.95 : 1.15
-            let duration = baseDur + Double(count - 1) * 0.22
+            let speedReduction = min(0.24, Double(index) * 0.035)
+            let baseDur = (isHard ? 0.68 : 0.84) - speedReduction
+            let perPersonStep = isHard ? 0.12 : 0.14
+            let duration = baseDur + Double(count - 1) * perPersonStep
+
+            let startTime: Double
+            if overlapsPrev, let prev = prevWave {
+                let stagger = Double(rng.nextInt(in: 0...3)) * 0.06
+                startTime = prev.startTime + stagger
+            } else {
+                startTime = cursor
+            }
 
             waves.append(
                 HeadCountWave(
                     id: w,
-                    startTime: cursor,
+                    startTime: startTime,
                     duration: duration,
                     portal: portal,
                     entering: entering,
@@ -204,8 +241,12 @@ public struct HeadCountEngine: Sendable, Equatable {
             )
 
             inside += entering ? count : -count
-            let gap = difficulty >= 2 ? 0.28 : 0.42
-            cursor += duration + gap
+            maxEndTime = max(maxEndTime, startTime + duration)
+            prevWasOverlap = overlapsPrev
+            let gap = isHard
+                ? max(0.10, 0.18 - Double(index) * 0.015)
+                : max(0.14, 0.25 - Double(index) * 0.02)
+            cursor = maxEndTime + gap
         }
 
         return HeadCountRound(
@@ -215,7 +256,7 @@ public struct HeadCountEngine: Sendable, Equatable {
             finalCount: inside,
             introDuration: introDuration,
             houseDropDuration: houseDropDuration,
-            totalWatchDuration: cursor + 0.15,
+            totalWatchDuration: maxEndTime + 0.16,
             usesChimney: usesChimney
         )
     }

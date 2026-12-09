@@ -19,18 +19,28 @@ final class BrainTrainingTests: XCTestCase {
         var a = SpeedMatchEngine(seed: 0x1234_5678, difficulty: 1)
         var b = SpeedMatchEngine(seed: 0x1234_5678, difficulty: 1)
         XCTAssertEqual(a.currentSymbol, b.currentSymbol)
+        XCTAssertEqual(a.level, 1)
+        XCTAssertEqual(a.nBack, 1)
+        XCTAssertEqual(a.cardIndex, 0)
         XCTAssertFalse(a.hasStartedMatching)
         XCTAssertFalse(a.answer(matchesPrevious: true))
 
         a.beginMatching()
         b.beginMatching()
         XCTAssertTrue(a.hasStartedMatching)
+        XCTAssertEqual(a.cardIndex, 1)
 
         var matchCount = 0
         for step in 0..<40 {
+            if !a.hasStartedMatching {
+                a.beginMatching()
+                b.beginMatching()
+            }
+            XCTAssertEqual(a.level, b.level)
+            XCTAssertEqual(a.targetSymbol, b.targetSymbol)
             XCTAssertEqual(a.previousSymbol, b.previousSymbol)
             XCTAssertEqual(a.currentSymbol, b.currentSymbol)
-            let expected = (a.previousSymbol == a.currentSymbol)
+            let expected = (a.targetSymbol == a.currentSymbol)
             if expected { matchCount += 1 }
             let guess = (step % 5 == 0) ? !expected : expected
             XCTAssertEqual(a.answer(matchesPrevious: guess), guess == expected)
@@ -38,6 +48,92 @@ final class BrainTrainingTests: XCTestCase {
         }
         XCTAssertGreaterThan(matchCount, 5, "Speed Match should generate a healthy mix of matching cards")
         XCTAssertLessThan(matchCount, 35, "Speed Match should generate a healthy mix of non-matching cards")
+    }
+
+    func testSpeedMatchNBackLevelProgression() throws {
+        var engine = SpeedMatchEngine(seed: 0xCAFE_BABE, difficulty: 2)
+        var lastCardIndex = engine.cardIndex
+        XCTAssertEqual(engine.level, 1)
+        XCTAssertEqual(engine.nBack, 1)
+        XCTAssertEqual(engine.levelProgress, 0)
+        XCTAssertEqual(engine.primingCardNumber, 1)
+        XCTAssertNil(engine.targetSymbol)
+
+        // Level 1 needs 1 starter card before matching begins
+        XCTAssertTrue(engine.advanceStarterCard())
+        XCTAssertEqual(engine.cardIndex, lastCardIndex + 1)
+        lastCardIndex = engine.cardIndex
+        XCTAssertTrue(engine.hasStartedMatching)
+        XCTAssertEqual(engine.targetSymbol, engine.history[engine.history.count - 2])
+
+        // Wrong answer does not advance level progress, still increments cardIndex
+        let wrongGuess = !engine.isCurrentMatch
+        let wrongOutcome = try XCTUnwrap(engine.submitAnswer(matchesTarget: wrongGuess))
+        XCTAssertFalse(wrongOutcome.isCorrect)
+        XCTAssertFalse(wrongOutcome.didLevelUp)
+        XCTAssertEqual(engine.level, 1)
+        XCTAssertEqual(engine.levelProgress, 0)
+        XCTAssertEqual(engine.cardIndex, lastCardIndex + 1)
+        lastCardIndex = engine.cardIndex
+
+        // 10 correct answers clear Level 1 (1-back) and enter Level 2 (2-back) priming
+        for step in 1...SpeedMatchEngine.defaultCardsPerLevel {
+            XCTAssertEqual(engine.targetSymbol, engine.history[engine.history.count - 2])
+            let outcome = try XCTUnwrap(engine.submitAnswer(matchesTarget: engine.isCurrentMatch))
+            XCTAssertTrue(outcome.isCorrect)
+            XCTAssertEqual(engine.cardIndex, lastCardIndex + 1)
+            lastCardIndex = engine.cardIndex
+            if step < SpeedMatchEngine.defaultCardsPerLevel {
+                XCTAssertFalse(outcome.didLevelUp)
+                XCTAssertEqual(engine.level, 1)
+                XCTAssertEqual(engine.levelProgress, step)
+                XCTAssertTrue(engine.hasStartedMatching)
+            } else {
+                XCTAssertTrue(outcome.didLevelUp)
+                XCTAssertEqual(outcome.previousLevel, 1)
+                XCTAssertEqual(outcome.newLevel, 2)
+                XCTAssertEqual(engine.level, 2)
+                XCTAssertEqual(engine.nBack, 2)
+                XCTAssertEqual(engine.levelProgress, 0)
+                XCTAssertFalse(engine.hasStartedMatching)
+                XCTAssertEqual(engine.primingCardNumber, 1)
+                XCTAssertNil(engine.targetSymbol)
+            }
+        }
+
+        // Level 2 requires priming card 2 before the first 2-back comparison card is dealt
+        XCTAssertFalse(engine.advanceStarterCard())
+        XCTAssertEqual(engine.cardIndex, lastCardIndex + 1)
+        lastCardIndex = engine.cardIndex
+        XCTAssertFalse(engine.hasStartedMatching)
+        XCTAssertEqual(engine.primingCardNumber, 2)
+
+        XCTAssertTrue(engine.advanceStarterCard())
+        XCTAssertEqual(engine.cardIndex, lastCardIndex + 1)
+        lastCardIndex = engine.cardIndex
+        XCTAssertTrue(engine.hasStartedMatching)
+        XCTAssertEqual(engine.targetSymbol, engine.history[engine.history.count - 3])
+
+        // 10 correct 2-back answers advance into Level 3 (3-back) requiring 3 starter cards
+        for step in 1...SpeedMatchEngine.defaultCardsPerLevel {
+            XCTAssertEqual(engine.targetSymbol, engine.history[engine.history.count - 3])
+            let outcome = try XCTUnwrap(engine.submitAnswer(matchesTarget: engine.isCurrentMatch))
+            XCTAssertEqual(engine.cardIndex, lastCardIndex + 1)
+            lastCardIndex = engine.cardIndex
+            XCTAssertEqual(outcome.didLevelUp, step == SpeedMatchEngine.defaultCardsPerLevel)
+        }
+
+        XCTAssertEqual(engine.level, 3)
+        XCTAssertEqual(engine.nBack, 3)
+        XCTAssertFalse(engine.hasStartedMatching)
+        XCTAssertEqual(engine.primingCardNumber, 1)
+        XCTAssertFalse(engine.advanceStarterCard())
+        XCTAssertEqual(engine.primingCardNumber, 2)
+        XCTAssertFalse(engine.advanceStarterCard())
+        XCTAssertEqual(engine.primingCardNumber, 3)
+        XCTAssertTrue(engine.advanceStarterCard())
+        XCTAssertTrue(engine.hasStartedMatching)
+        XCTAssertEqual(engine.targetSymbol, engine.history[engine.history.count - 4])
     }
 
     func testMemoryMatrixAdaptiveDifficultyAndDeterminism() {
@@ -204,10 +300,54 @@ final class BrainTrainingTests: XCTestCase {
                     XCTAssertGreaterThanOrEqual(running, 0, "House tally must never go negative")
                 }
                 XCTAssertEqual(running, r.finalCount)
-                if diff == 2 || roundIdx >= 2 {
+                if diff == 2 || roundIdx >= 1 {
                     XCTAssertTrue(r.usesChimney)
                 }
             }
+        }
+    }
+
+    func testHeadCountHarderWavesAndOverlapSafety() {
+        for diff in 1...2 {
+            var sawOverlap = false
+            for roundIdx in 0..<10 {
+                let round = HeadCountEngine.generateRound(at: roundIdx, seed: 2026, difficulty: diff)
+                let minWaves = diff == 2 ? 8 : 6
+                XCTAssertGreaterThanOrEqual(round.waves.count, minWaves)
+                XCTAssertLessThanOrEqual(round.finalCount, 18)
+                if diff == 2 || roundIdx >= 1 {
+                    XCTAssertTrue(round.usesChimney)
+                }
+                let maxEnd = round.waves.map { $0.startTime + $0.duration }.max() ?? 0
+                XCTAssertGreaterThanOrEqual(round.totalWatchDuration, maxEnd)
+
+                for i in 0..<round.waves.count {
+                    let w = round.waves[i]
+                    if i > 0 {
+                        let prev = round.waves[i - 1]
+                        if w.startTime < prev.startTime + prev.duration {
+                            sawOverlap = true
+                            XCTAssertNotEqual(w.portal, prev.portal, "Overlapping waves must use distinct portals")
+                        }
+                    }
+                    if !w.entering {
+                        let arrivedBefore = round.startCount + round.waves[0..<i]
+                            .filter { $0.entering && ($0.startTime + $0.duration) <= w.startTime }
+                            .map(\.peopleCount)
+                            .reduce(0, +)
+                        let exitedBefore = round.waves[0..<i]
+                            .filter { !$0.entering }
+                            .map(\.peopleCount)
+                            .reduce(0, +)
+                        XCTAssertGreaterThanOrEqual(
+                            arrivedBefore - exitedBefore,
+                            w.peopleCount,
+                            "Exiting wave must never draw on un-arrived entering walkers"
+                        )
+                    }
+                }
+            }
+            XCTAssertTrue(sawOverlap, "Difficulty \(diff) should include simultaneous dual-portal waves")
         }
     }
 
@@ -519,5 +659,41 @@ final class BrainTrainingTests: XCTestCase {
         XCTAssertEqual(vm.maxLives, 0)
         XCTAssertEqual(vm.remainingLives, 0)
         XCTAssertFalse(vm.isLocalEliminated)
+    }
+
+    @MainActor
+    func testBrainMatchConfigLivesAndTimedModeOverride() {
+        XCTAssertFalse(BrainMatchConfig.standard.resolvedUsesLives(for: .speedMatch))
+        XCTAssertEqual(BrainMatchConfig.standard.resolvedMaxLives(for: .speedMatch), 0)
+        XCTAssertTrue(BrainMatchConfig.standard.resolvedUsesLives(for: .headCount))
+        XCTAssertEqual(BrainMatchConfig.standard.resolvedMaxLives(for: .headCount), 3)
+
+        let store = FaceStore()
+        let session = P2PMultiplayerSession(faceStore: store, customPlayerId: "solo-mode", customDisplayName: "ModeTester", customCharacter: .peach)
+        let vm = BrainSessionViewModel(p2pSession: session)
+        vm.eliminationRevealDelayNs = 0
+        defer { vm.leaveMatch() }
+
+        // Override Speed Match from default 60s timed to 3 lives
+        vm.startSolo(gameId: .speedMatch, config: BrainMatchConfig(difficulty: 1, durationSeconds: 60, useLivesMode: true), leadInMs: 0, seed: 101)
+        XCTAssertTrue(vm.usesLives)
+        XCTAssertEqual(vm.maxLives, 3)
+        XCTAssertEqual(vm.remainingLives, 3)
+        vm.recordWrong()
+        vm.recordWrong()
+        XCTAssertEqual(vm.phase, .playing)
+        vm.recordWrong()
+        XCTAssertEqual(vm.remainingLives, 0)
+        XCTAssertEqual(vm.phase, .finished)
+
+        // Override Head Count from default 3 lives to 60s timed
+        vm.startSolo(gameId: .headCount, config: BrainMatchConfig(difficulty: 1, durationSeconds: 60, useLivesMode: false), leadInMs: 0, seed: 102)
+        XCTAssertFalse(vm.usesLives)
+        XCTAssertEqual(vm.maxLives, 0)
+        XCTAssertEqual(vm.remainingLives, 0)
+        vm.recordWrong()
+        vm.recordWrong()
+        vm.recordWrong()
+        XCTAssertEqual(vm.phase, .playing)
     }
 }

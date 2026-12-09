@@ -89,8 +89,43 @@ public final class BrainSessionViewModel: ObservableObject {
             correctCount: localCorrect,
             wrongCount: localWrong,
             durationSeconds: config.durationSeconds,
-            difficulty: config.difficulty
+            difficulty: config.difficulty,
+            usesLivesOverride: usesLives
         )
+    }
+
+    private func modePreferenceKey(for id: MinigameID) -> String {
+        "minigames.brainMode.useLives.\(id.rawValue)"
+    }
+
+    /// Builds the player's last-selected solo rule (`3 lives` vs `60s`) for a brain game, falling back to its default rule.
+    public func preferredSoloConfig(for id: MinigameID, base: BrainMatchConfig = .standard) -> BrainMatchConfig {
+        guard base.useLivesMode == nil,
+              !ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE") else {
+            return base
+        }
+        let saved = UserDefaults.standard.object(forKey: modePreferenceKey(for: id)) as? Bool
+        return BrainMatchConfig(
+            difficulty: base.difficulty,
+            durationSeconds: base.durationSeconds,
+            useLivesMode: saved
+        )
+    }
+
+    public func saveSoloModePreference(useLives: Bool, for id: MinigameID) {
+        UserDefaults.standard.set(useLives, forKey: modePreferenceKey(for: id))
+    }
+
+    /// Switches between untimed 3-lives mode and 60-second timed mode for the active solo game and restarts cleanly.
+    public func switchSoloMode(useLives: Bool) {
+        guard mode == .solo else { return }
+        saveSoloModePreference(useLives: useLives, for: gameId)
+        let nextConfig = BrainMatchConfig(
+            difficulty: config.difficulty,
+            durationSeconds: 60.0,
+            useLivesMode: useLives
+        )
+        startSolo(gameId: gameId, config: nextConfig)
     }
 
     public var rankedStandings: [BrainPlayerProgress] {
@@ -182,14 +217,15 @@ public final class BrainSessionViewModel: ObservableObject {
                 }
             }
             guard !Task.isCancelled, self.currentEpoch == epochCopy else { return }
+            let hostUsesLives = configCopy.resolvedUsesLives(for: gameId)
             let arbiterStandings = await self.arbiter.startRace(
                 gameId: gameId,
                 epoch: epochCopy,
                 config: configCopy,
                 hostStartUptimeMs: hostStartMs,
                 players: joinedRoster,
-                enableAutoTimeout: !gameId.usesLives,
-                maxLives: gameId.defaultLivesCount
+                enableAutoTimeout: !hostUsesLives,
+                maxLives: configCopy.resolvedMaxLives(for: gameId)
             )
             guard !Task.isCancelled, self.currentEpoch == epochCopy, self.mode == .multiplayerHost else { return }
             let payload = BrainMatchStartPayload(
@@ -349,8 +385,9 @@ public final class BrainSessionViewModel: ObservableObject {
     // MARK: - Private Clock & Sync Helpers
 
     private func configureSessionRule(for id: MinigameID) {
-        let lives = id.defaultLivesCount
-        usesLives = id.usesLives
+        let resolvedLivesMode = config.resolvedUsesLives(for: id)
+        let lives = config.resolvedMaxLives(for: id)
+        usesLives = resolvedLivesMode
         maxLives = lives
         remainingLives = lives
         isLocalEliminated = false

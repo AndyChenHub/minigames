@@ -91,11 +91,12 @@ public enum BrainAgeCalculator {
         correctCount: Int,
         wrongCount: Int,
         durationSeconds: Double,
-        difficulty: Int
+        difficulty: Int,
+        usesLivesOverride: Bool? = nil
     ) -> Int {
         let difficultyBonus = difficulty >= 2 ? 1.18 : 1.0
         let progressRatio: Double
-        if gameId.usesLives {
+        if usesLivesOverride ?? gameId.usesLives {
             // Untimed memory/tracking games score purely on depth reached + accuracy, never penalizing thinking time.
             let target = peakCorrectForLivesGame(for: gameId)
             progressRatio = min(1.0, (Double(max(0, correctCount)) * difficultyBonus) / max(1.0, target))
@@ -163,7 +164,7 @@ public actor BrainRaceArbiter {
         finishTask?.cancel()
         finishTask = nil
 
-        let resolvedMaxLives = max(0, overrideMaxLives ?? gameId.defaultLivesCount)
+        let resolvedMaxLives = max(0, overrideMaxLives ?? config.resolvedMaxLives(for: gameId))
         self.gameId = gameId
         self.epoch = epoch
         self.maxLives = resolvedMaxLives

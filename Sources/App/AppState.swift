@@ -141,7 +141,8 @@ public final class AppState: ObservableObject {
     public func launchSoloBrainGame(_ gameId: MinigameID, config: BrainMatchConfig = .standard) {
         guard gameId.isBrainTraining else { return }
         p2pSession.disconnect()
-        brainSession.startSolo(gameId: gameId, config: config)
+        let resolvedConfig = brainSession.preferredSoloConfig(for: gameId, base: config)
+        brainSession.startSolo(gameId: gameId, config: resolvedConfig)
         presentGameSafely(gameId)
     }
 

@@ -154,62 +154,98 @@ struct BrainTopHUD: View {
             .accessibilityIdentifier("brain.scoreBadge")
             .layoutPriority(1)
 
-            if session.usesLives {
-                let isLastLife = session.remainingLives <= 1 && session.phase == .playing
-                HStack(spacing: 3) {
-                    ForEach(Array(0..<session.maxLives), id: \.self) { idx in
-                        let isAlive = idx < session.remainingLives
-                        Image(systemName: isAlive ? "heart.fill" : "heart")
-                            .font(.system(size: 13, weight: .black))
-                            .foregroundStyle(
-                                isAlive
-                                    ? Color(red: 0.92, green: 0.22, blue: 0.28)
-                                    : textColor.opacity(0.28)
-                            )
-                            .scaleEffect(isAlive ? 1.0 : 0.82)
+            if session.mode == .solo {
+                Menu {
+                    Button {
+                        guard session.usesLives else { return }
+                        ArcadeFeedback.shared.playButtonTap()
+                        session.switchSoloMode(useLives: false)
+                    } label: {
+                        Label("60s Timer", systemImage: session.usesLives ? "timer" : "checkmark")
                     }
+                    Button {
+                        guard !session.usesLives else { return }
+                        ArcadeFeedback.shared.playButtonTap()
+                        session.switchSoloMode(useLives: true)
+                    } label: {
+                        Label("3 Lives (No Timer)", systemImage: session.usesLives ? "checkmark" : "heart.fill")
+                    }
+                } label: {
+                    ruleStatusPill(secs: secs, isUrgent: isUrgent)
                 }
-                .animation(
-                    (isUITestQuiesce || reduceMotion) ? nil : .spring(response: 0.24, dampingFraction: 0.58),
-                    value: session.remainingLives
+                .buttonStyle(.plain)
+                .accessibilityLabel(
+                    session.usesLives
+                        ? "\(session.remainingLives) of \(session.maxLives) lives remaining"
+                        : "\(secs) seconds remaining"
                 )
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    isLastLife
-                        ? Color.red.opacity(isLightTheme ? 0.16 : 0.30)
-                        : pillBackground,
-                    in: Capsule()
-                )
-                .overlay(
-                    Capsule().stroke(
-                        isLastLife ? Color.red.opacity(0.75) : pillBorder,
-                        lineWidth: isLastLife ? 1.4 : 1
-                    )
-                )
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(session.remainingLives) of \(session.maxLives) lives remaining")
-                .accessibilityIdentifier("brain.livesBadge")
+                .accessibilityHint("Switch between 60-second timer and 3 lives")
+                .accessibilityIdentifier(session.usesLives ? "brain.livesBadge" : "brain.timerBadge")
                 .layoutPriority(2)
             } else {
-                HStack(spacing: 4) {
-                    Image(systemName: "timer")
-                        .font(.system(size: 11, weight: .black))
-                    Text("\(secs)s")
-                        .font(.system(size: 14, weight: .black, design: .monospaced))
-                        .lineLimit(1)
-                }
-                .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(isUrgent ? .white : textColor)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(isUrgent ? Color.red.opacity(0.88) : pillBackground, in: Capsule())
-                .overlay(Capsule().stroke(isUrgent ? Color.white.opacity(0.6) : pillBorder, lineWidth: 1))
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("brain.timerBadge")
-                .layoutPriority(2)
+                ruleStatusPill(secs: secs, isUrgent: isUrgent)
+                    .accessibilityElement(children: session.usesLives ? .ignore : .combine)
+                    .accessibilityLabel(
+                        session.usesLives
+                            ? "\(session.remainingLives) of \(session.maxLives) lives remaining"
+                            : "\(secs)s"
+                    )
+                    .accessibilityIdentifier(session.usesLives ? "brain.livesBadge" : "brain.timerBadge")
+                    .layoutPriority(2)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func ruleStatusPill(secs: Int, isUrgent: Bool) -> some View {
+        if session.usesLives {
+            let isLastLife = session.remainingLives <= 1 && session.phase == .playing
+            HStack(spacing: 3) {
+                ForEach(Array(0..<session.maxLives), id: \.self) { idx in
+                    let isAlive = idx < session.remainingLives
+                    Image(systemName: isAlive ? "heart.fill" : "heart")
+                        .font(.system(size: 13, weight: .black))
+                        .foregroundStyle(
+                            isAlive
+                                ? Color(red: 0.92, green: 0.22, blue: 0.28)
+                                : textColor.opacity(0.28)
+                        )
+                        .scaleEffect(isAlive ? 1.0 : 0.82)
+                }
+            }
+            .animation(
+                (isUITestQuiesce || reduceMotion) ? nil : .spring(response: 0.24, dampingFraction: 0.58),
+                value: session.remainingLives
+            )
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                isLastLife
+                    ? Color.red.opacity(isLightTheme ? 0.16 : 0.30)
+                    : pillBackground,
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().stroke(
+                    isLastLife ? Color.red.opacity(0.75) : pillBorder,
+                    lineWidth: isLastLife ? 1.4 : 1
+                )
+            )
+        } else {
+            HStack(spacing: 4) {
+                Image(systemName: "timer")
+                    .font(.system(size: 11, weight: .black))
+                Text("\(secs)s")
+                    .font(.system(size: 14, weight: .black, design: .monospaced))
+                    .lineLimit(1)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(isUrgent ? .white : textColor)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(isUrgent ? Color.red.opacity(0.88) : pillBackground, in: Capsule())
+            .overlay(Capsule().stroke(isUrgent ? Color.white.opacity(0.6) : pillBorder, lineWidth: 1))
         }
     }
 }
@@ -590,10 +626,12 @@ public struct BrainResultsView: View {
     let isLightTheme: Bool
     let accentColor: Color
     let onPlayAgain: (_ difficulty: Int) -> Void
+    let onPlayAgainWithConfig: ((BrainMatchConfig) -> Void)?
     let onExit: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedDifficulty: Int = 1
+    @State private var selectedUsesLives: Bool = false
     @State private var didStampAppear: Bool = false
     private let isUITestQuiesce = ProcessInfo.processInfo.arguments.contains("-UITEST_QUIESCE")
 
@@ -602,14 +640,17 @@ public struct BrainResultsView: View {
         isLightTheme: Bool,
         accentColor: Color,
         onPlayAgain: @escaping (_ difficulty: Int) -> Void,
+        onPlayAgainWithConfig: ((BrainMatchConfig) -> Void)? = nil,
         onExit: @escaping () -> Void
     ) {
         self.session = session
         self.isLightTheme = isLightTheme
         self.accentColor = accentColor
         self.onPlayAgain = onPlayAgain
+        self.onPlayAgainWithConfig = onPlayAgainWithConfig
         self.onExit = onExit
         self._selectedDifficulty = State(initialValue: session.config.difficulty)
+        self._selectedUsesLives = State(initialValue: session.usesLives)
     }
 
     private var primaryText: Color {
@@ -813,17 +854,35 @@ public struct BrainResultsView: View {
                 }
 
                 if session.mode == .solo {
-                    HStack {
-                        Text("Difficulty")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                            .foregroundStyle(primaryText)
-                        Spacer()
-                        Picker("Difficulty", selection: $selectedDifficulty) {
-                            Text("Normal").tag(1)
-                            Text("Hard").tag(2)
+                    VStack(spacing: 10) {
+                        HStack {
+                            Text("Difficulty")
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                .foregroundStyle(primaryText)
+                            Spacer()
+                            Picker("Difficulty", selection: $selectedDifficulty) {
+                                Text("Normal").tag(1)
+                                Text("Hard").tag(2)
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 170)
                         }
-                        .pickerStyle(.segmented)
-                        .frame(width: 170)
+
+                        Divider()
+                            .overlay(cardStroke)
+
+                        HStack {
+                            Text("Mode")
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                .foregroundStyle(primaryText)
+                            Spacer()
+                            Picker("Mode", selection: $selectedUsesLives) {
+                                Text("60s").tag(false)
+                                Text("3 lives").tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 170)
+                        }
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 11)
@@ -835,11 +894,26 @@ public struct BrainResultsView: View {
                     if session.canRestart {
                         Button {
                             ArcadeFeedback.shared.playButtonTap()
-                            onPlayAgain(selectedDifficulty)
+                            if session.mode == .solo, let onPlayAgainWithConfig {
+                                onPlayAgainWithConfig(
+                                    BrainMatchConfig(
+                                        difficulty: selectedDifficulty,
+                                        durationSeconds: 60.0,
+                                        useLivesMode: selectedUsesLives
+                                    )
+                                )
+                            } else {
+                                onPlayAgain(selectedDifficulty)
+                            }
                         } label: {
-                            let retryLabel = session.usesLives
-                                ? "Play again (\(session.maxLives) lives)"
-                                : "Play again (\(Int(session.config.durationSeconds))s)"
+                            let retryLabel: String = {
+                                if session.mode == .solo {
+                                    return selectedUsesLives ? "Play again (3 lives)" : "Play again (60s)"
+                                }
+                                return session.usesLives
+                                    ? "Play again (\(session.maxLives) lives)"
+                                    : "Play again (\(Int(session.config.durationSeconds))s)"
+                            }()
                             let buttonFg: Color = isLightTheme
                                 ? .white
                                 : ArcadeTheme.inkColor(onHex: session.definition.primaryHex)

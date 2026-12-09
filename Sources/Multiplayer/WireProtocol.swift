@@ -332,12 +332,23 @@ public struct BrainMatchConfig: Codable, Hashable, Sendable {
     /// 1 = Normal, 2 = Hard
     public var difficulty: Int
     public var durationSeconds: Double
+    /// `nil` uses the game's default rule; `true` plays with 3 lives (no timer); `false` plays timed (`durationSeconds`).
+    public var useLivesMode: Bool?
 
-    public static let standard = BrainMatchConfig(difficulty: 1, durationSeconds: 60.0)
+    public static let standard = BrainMatchConfig(difficulty: 1, durationSeconds: 60.0, useLivesMode: nil)
 
-    public init(difficulty: Int = 1, durationSeconds: Double = 60.0) {
+    public init(difficulty: Int = 1, durationSeconds: Double = 60.0, useLivesMode: Bool? = nil) {
         self.difficulty = max(1, min(2, difficulty))
         self.durationSeconds = max(30.0, min(120.0, durationSeconds))
+        self.useLivesMode = useLivesMode
+    }
+
+    public func resolvedUsesLives(for gameId: MinigameID) -> Bool {
+        useLivesMode ?? gameId.usesLives
+    }
+
+    public func resolvedMaxLives(for gameId: MinigameID) -> Int {
+        resolvedUsesLives(for: gameId) ? 3 : 0
     }
 }
 
