@@ -434,7 +434,7 @@ public final class StarSnatchViewModel: ObservableObject {
 
         let elapsedMs = Int(((tapSeconds - roundLocalStartSeconds) * 1000.0).rounded())
         if elapsedMs < descriptor.cueDelayMs {
-            let activeDecoy = StarSnatchEngine.activeFeint(in: descriptor, atElapsedMs: elapsedMs)?.feint
+            let activeDecoy = StarSnatchEngine.activeFeint(in: descriptor, atElapsedMs: elapsedMs)?.feint.decoyKind
             handleFlinchFoul(descriptor: descriptor, baitedBy: activeDecoy)
             return
         }
