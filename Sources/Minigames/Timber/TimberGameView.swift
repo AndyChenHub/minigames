@@ -302,13 +302,6 @@ public struct TimberGameView: View {
 
         return GeometryReader { geo in
             ZStack {
-                // Rasterized static alpine ridge, sunlit hills, meadow turf & wildflowers (oversized for ±6pt parallax)
-                TimberStaticWoodlandBackdrop(groundRatio: 0.84)
-                    .frame(width: geo.size.width + 20, height: geo.size.height)
-                    .offset(x: parallaxOffsetX)
-                    .animation(motionOff ? nil : .easeOut(duration: 0.16), value: parallaxOffsetX)
-                    .allowsHitTesting(false)
-
                 // Golden-hour streak fever sky wash (10x / 20x / 35x+)
                 if fever > 0.01 {
                     RadialGradient(
@@ -338,6 +331,7 @@ public struct TimberGameView: View {
                         )
                     }
                 }
+                .frame(width: geo.size.width, height: geo.size.height)
                 .modifier(TimberShakeEffect(amount: motionOff ? 0 : 9, animatableData: CGFloat(viewModel.shakeTrigger)))
                 .animation(motionOff ? nil : .easeOut(duration: 0.25), value: viewModel.shakeTrigger)
                 .accessibilityElement(children: .ignore)
@@ -396,6 +390,7 @@ public struct TimberGameView: View {
                         }
                         .accessibilityIdentifier("timber.rightTapZone")
                 }
+                .frame(width: geo.size.width, height: geo.size.height)
                 .onChange(of: isLeftDragActive) { _, active in
                     if !active { leftTouchActive = false }
                 }
@@ -457,6 +452,16 @@ public struct TimberGameView: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .background {
+                // Rasterized static alpine ridge, sunlit hills, meadow turf & wildflowers (oversized for ±6pt parallax)
+                TimberStaticWoodlandBackdrop(groundRatio: 0.84)
+                    .frame(width: geo.size.width + 20, height: geo.size.height)
+                    .offset(x: parallaxOffsetX)
+                    .animation(motionOff ? nil : .easeOut(duration: 0.16), value: parallaxOffsetX)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+                    .allowsHitTesting(false)
+            }
             .clipped()
         }
     }
