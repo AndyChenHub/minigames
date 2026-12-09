@@ -3,8 +3,8 @@
   "identifier": "com.andychenhub.minigames.source",
   "subtitle": "Zero-latency P2P iOS party minigames with Wanted! custom face cropping",
   "description": "Official automated release feed for Minigames. Add this source once in FlareStore, SideStore, or AltStore to receive updates straight from GitHub.",
-  "iconURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/icon.png?v=1.0.44",
-  "headerURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/icon.png?v=1.0.44",
+  "iconURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/icon.png?v=1.0.48",
+  "headerURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/icon.png?v=1.0.48",
   "website": "https://github.com/AndyChenHub/minigames",
   "tintColor": "#FFC138",
   "sourceURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/source.json",
@@ -18,19 +18,28 @@
       "developerName": "AndyChenHub",
       "subtitle": "15 Party & Brain Training Minigames",
       "localizedDescription": "Local zero-latency multiplayer party & brain-training minigames built natively for iOS with Mario, Luigi, Peach & Yoshi!\n\n\u2022 ARCADE CLASSICS \u2014 WANTED! (custom face cropping), TIMBER! (endless tree chop), and MATHLETICS (60s live math race).\n\u2022 LUMOSITY BRAIN GYM \u2014 Speed Match, Memory Matrix, Lost in Migration, Color Match, Chalkboard Challenge, and Ebb & Flow.\n\u2022 DS BRAIN AGE CLASSICS \u2014 Low to High, Head Count, Triangle Math, Connect Maze, Number Cruncher, and Time Lapse with 20\u201380 Brain Age stamps!\n\u2022 Direct P2P Wi-Fi / Bluetooth Multiplayer \u2014 Synchronized monotonic clocks, shared deterministic seeds & race-free scoring.",
-      "iconURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/icon.png?v=1.0.44",
+      "iconURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/icon.png?v=1.0.48",
       "tintColor": "#FFC138",
       "category": "games",
-      "version": "1.0.44",
-      "versionDate": "2026-12-09T12:05:15Z",
-      "versionDescription": "feat(brain): harden Head Count, flatten Migration birds, add Speed Match N-back levels and 3-lives/60s mode (Build #44)",
-      "downloadURL": "https://github.com/AndyChenHub/minigames/releases/download/v1.0.44/Minigames-1.0.44.ipa",
-      "size": 6826711,
+      "version": "1.0.48",
+      "versionDate": "2026-12-09T14:33:22Z",
+      "versionDescription": "test(faces): split duplicate import test into two 2-pass Vision cases (Build #48)",
+      "downloadURL": "https://github.com/AndyChenHub/minigames/releases/download/v1.0.48/Minigames-1.0.48.ipa",
+      "size": 8488167,
       "versions": [
+        {
+          "version": "1.0.48",
+          "buildVersion": "48",
+          "date": "2026-12-09T14:33:22Z",
+          "localizedDescription": "test(faces): split duplicate import test into two 2-pass Vision cases (Build #48)",
+          "downloadURL": "https://github.com/AndyChenHub/minigames/releases/download/v1.0.48/Minigames-1.0.48.ipa",
+          "size": 8488167,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.0.44",
           "buildVersion": "44",
-          "date": "2026-12-09T12:05:15Z",
+          "date": "2026-12-09T12:05:19Z",
           "localizedDescription": "feat(brain): harden Head Count, flatten Migration birds, add Speed Match N-back levels and 3-lives/60s mode (Build #44)",
           "downloadURL": "https://github.com/AndyChenHub/minigames/releases/download/v1.0.44/Minigames-1.0.44.ipa",
           "size": 6826711,
@@ -206,15 +215,6 @@
           "downloadURL": "https://github.com/AndyChenHub/minigames/releases/download/v1.0.6/Minigames-1.0.6.ipa",
           "size": 1231116,
           "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.0.5",
-          "buildVersion": "5",
-          "date": "2026-12-03T23:09:10Z",
-          "localizedDescription": "Serve AltStore/SideStore source.json directly from main and guard optional Pages deploy (Build #5)",
-          "downloadURL": "https://github.com/AndyChenHub/minigames/releases/download/v1.0.5/Minigames-1.0.5.ipa",
-          "size": 1230366,
-          "minOSVersion": "17.0"
         }
       ],
       "appPermissions": {
@@ -229,10 +229,10 @@
   ],
   "news": [
     {
-      "title": "Minigames v1.0.44 Live",
-      "identifier": "release-1.0.44",
+      "title": "Minigames v1.0.48 Live",
+      "identifier": "release-1.0.48",
       "caption": "Auto-built and deployed straight from GitHub Actions.",
-      "date": "2026-12-09T12:05:15Z",
+      "date": "2026-12-09T14:33:22Z",
       "tintColor": "#FFC138",
       "appID": "com.andychenhub.minigames",
       "notify": true
