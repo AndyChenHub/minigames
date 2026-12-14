@@ -2882,29 +2882,13 @@ struct EbbAndFlowGameView: View {
         ctx.stroke(wake, with: .color(wakeColor), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
     }
 
-    /// Green (pointing) uses a sleek teardrop silhouette; Orange (moving) uses a distinct notched
-    /// twin-lobe autumn silhouette pointing sharply along `+x` for instant color-blind differentiation.
-    private func leafOutlinePath(length len: CGFloat, isGreen: Bool) -> Path {
+    /// Unified sleek teardrop leaf silhouette shared identically by both green and orange trials.
+    private func leafOutlinePath(length len: CGFloat) -> Path {
         var leaf = Path()
-        if isGreen {
-            leaf.move(to: CGPoint(x: len * 0.72, y: 0))
-            leaf.addQuadCurve(to: CGPoint(x: -len * 0.52, y: 0), control: CGPoint(x: -len * 0.04, y: -len * 0.46))
-            leaf.addQuadCurve(to: CGPoint(x: len * 0.72, y: 0), control: CGPoint(x: -len * 0.04, y: len * 0.46))
-            leaf.closeSubpath()
-        } else {
-            leaf.move(to: CGPoint(x: len * 0.74, y: 0))
-            leaf.addQuadCurve(to: CGPoint(x: len * 0.14, y: -len * 0.26), control: CGPoint(x: len * 0.42, y: -len * 0.20))
-            leaf.addLine(to: CGPoint(x: len * 0.02, y: -len * 0.50))
-            leaf.addQuadCurve(to: CGPoint(x: -len * 0.48, y: -len * 0.22), control: CGPoint(x: -len * 0.30, y: -len * 0.46))
-            leaf.addLine(to: CGPoint(x: -len * 0.36, y: -len * 0.08))
-            leaf.addLine(to: CGPoint(x: -len * 0.54, y: 0))
-            leaf.addLine(to: CGPoint(x: -len * 0.36, y: len * 0.08))
-            leaf.addLine(to: CGPoint(x: -len * 0.48, y: len * 0.22))
-            leaf.addQuadCurve(to: CGPoint(x: len * 0.02, y: len * 0.50), control: CGPoint(x: -len * 0.30, y: len * 0.46))
-            leaf.addLine(to: CGPoint(x: len * 0.14, y: len * 0.26))
-            leaf.addQuadCurve(to: CGPoint(x: len * 0.74, y: 0), control: CGPoint(x: len * 0.42, y: len * 0.20))
-            leaf.closeSubpath()
-        }
+        leaf.move(to: CGPoint(x: len * 0.72, y: 0))
+        leaf.addQuadCurve(to: CGPoint(x: -len * 0.52, y: 0), control: CGPoint(x: -len * 0.04, y: -len * 0.46))
+        leaf.addQuadCurve(to: CGPoint(x: len * 0.72, y: 0), control: CGPoint(x: -len * 0.04, y: len * 0.46))
+        leaf.closeSubpath()
         return leaf
     }
 
@@ -2915,7 +2899,7 @@ struct EbbAndFlowGameView: View {
         angle: Double,
         isGreen: Bool
     ) {
-        let leaf = leafOutlinePath(length: len, isGreen: isGreen)
+        let leaf = leafOutlinePath(length: len)
 
         var shadowCtx = context
         shadowCtx.translateBy(x: point.x + 2.5, y: point.y + 5.5)
@@ -2951,9 +2935,9 @@ struct EbbAndFlowGameView: View {
         veins.addLine(to: CGPoint(x: len * 0.50, y: 0))
 
         veins.move(to: CGPoint(x: -len * 0.18, y: 0))
-        veins.addLine(to: CGPoint(x: isGreen ? len * 0.04 : -len * 0.02, y: isGreen ? -len * 0.24 : -len * 0.36))
+        veins.addLine(to: CGPoint(x: len * 0.04, y: -len * 0.24))
         veins.move(to: CGPoint(x: -len * 0.18, y: 0))
-        veins.addLine(to: CGPoint(x: isGreen ? len * 0.04 : -len * 0.02, y: isGreen ? len * 0.24 : len * 0.36))
+        veins.addLine(to: CGPoint(x: len * 0.04, y: len * 0.24))
 
         veins.move(to: CGPoint(x: len * 0.14, y: 0))
         veins.addLine(to: CGPoint(x: len * 0.32, y: -len * 0.15))
