@@ -941,4 +941,182 @@ final class BrainTrainingTests: XCTestCase {
         XCTAssertEqual(replayEngine.sequence.count, 2, "Timed trim must not drop below startingLength")
         XCTAssertEqual(replayEngine.peakLength, 4)
     }
+
+    // MARK: - Pre-Game Difficulty & Time/Lives Config Tests
+
+    @MainActor
+    func testPreGameConfigsBackwardsCompatibilityCustomLivesAndHardModes() throws {
+        let decoder = JSONDecoder()
+
+        // 1. Legacy JSON payloads (missing newly added fields) decode cleanly with safe defaults
+        let wantedLegacy = #"{"totalRounds":10,"startingLevel":3,"roundTimeLimitSeconds":20,"soloStartingClockSeconds":30}"#.data(using: .utf8)!
+        let decodedWanted = try decoder.decode(WantedMatchConfig.self, from: wantedLegacy)
+        XCTAssertEqual(decodedWanted.startingLevel, 3)
+        XCTAssertFalse(decodedWanted.useLivesMode)
+        XCTAssertEqual(decodedWanted.livesCount, 3)
+
+        let timberLegacy = #"{"targetChops":60,"durationSeconds":30}"#.data(using: .utf8)!
+        let decodedTimber = try decoder.decode(TimberMatchConfig.self, from: timberLegacy)
+        XCTAssertEqual(decodedTimber.difficulty, 1)
+        XCTAssertFalse(decodedTimber.useLivesMode)
+        XCTAssertEqual(decodedTimber.livesCount, 3)
+
+        let mathLegacy = #"{"level":2,"durationSeconds":60}"#.data(using: .utf8)!
+        let decodedMath = try decoder.decode(MathleticsConfig.self, from: mathLegacy)
+        XCTAssertFalse(decodedMath.useLivesMode)
+        XCTAssertEqual(decodedMath.livesCount, 3)
+
+        let brainLegacy = #"{"difficulty":2,"durationSeconds":45,"useLivesMode":true}"#.data(using: .utf8)!
+        let decodedBrain = try decoder.decode(BrainMatchConfig.self, from: brainLegacy)
+        XCTAssertNil(decodedBrain.livesCount)
+        XCTAssertEqual(decodedBrain.resolvedMaxLives(for: .speedMatch), 3)
+
+        let overloadLegacy = #"{"difficulty":2,"targetSectors":5}"#.data(using: .utf8)!
+        let decodedOverload = try decoder.decode(OverloadConfig.self, from: overloadLegacy)
+        XCTAssertEqual(decodedOverload.maxShields, 3)
+        XCTAssertNil(decodedOverload.durationSeconds)
+
+        let starSnatchLegacy = #"{"difficulty":2,"totalRounds":7}"#.data(using: .utf8)!
+        let decodedStarSnatch = try decoder.decode(StarSnatchConfig.self, from: starSnatchLegacy)
+        XCTAssertEqual(decodedStarSnatch.soloLives, 3)
+        XCTAssertNil(decodedStarSnatch.soloDurationSeconds)
+
+        // 2. Clamping guarantees across all 6 configs
+        XCTAssertEqual(WantedMatchConfig(soloStartingClockSeconds: 5, livesCount: 99).soloStartingClockSeconds, 15.0)
+        XCTAssertEqual(WantedMatchConfig(soloStartingClockSeconds: 200, livesCount: 0).livesCount, 1)
+        XCTAssertEqual(TimberMatchConfig(difficulty: 9, livesCount: 99).difficulty, 2)
+        XCTAssertEqual(TimberMatchConfig(difficulty: 0, livesCount: 99).livesCount, 5)
+        XCTAssertEqual(MathleticsConfig(level: 9, durationSeconds: 200, livesCount: 0).livesCount, 1)
+        XCTAssertEqual(BrainMatchConfig(useLivesMode: true, livesCount: 99).resolvedMaxLives(for: .speedMatch), 5)
+        XCTAssertEqual(OverloadConfig(maxShields: 99, durationSeconds: 10).maxShields, 5)
+        XCTAssertEqual(OverloadConfig(maxShields: 0, durationSeconds: 10).durationSeconds, 30.0)
+        XCTAssertEqual(StarSnatchConfig(soloLives: 99, soloDurationSeconds: 10).soloLives, 5)
+        XCTAssertEqual(StarSnatchConfig(soloLives: 0, soloDurationSeconds: 10).soloDurationSeconds, 30.0)
+
+        // 3. BrainSessionViewModel custom livesCount (5 lives and 1 life)
+        let store = FaceStore()
+        let p2p = P2PMultiplayerSession(faceStore: store)
+        let brainVM = BrainSessionViewModel(p2pSession: p2p)
+        brainVM.eliminationRevealDelayNs = 0
+        brainVM.startSolo(
+            gameId: .speedMatch,
+            config: BrainMatchConfig(difficulty: 2, durationSeconds: 60, useLivesMode: true, livesCount: 5),
+            leadInMs: 0,
+            seed: 555
+        )
+        XCTAssertTrue(brainVM.usesLives)
+        XCTAssertEqual(brainVM.maxLives, 5)
+        XCTAssertEqual(brainVM.remainingLives, 5)
+        for _ in 0..<4 {
+            brainVM.recordWrong()
+            XCTAssertEqual(brainVM.phase, .playing)
+        }
+        brainVM.recordWrong()
+        XCTAssertEqual(brainVM.remainingLives, 0)
+        XCTAssertEqual(brainVM.phase, .finished)
+
+        // 4. TimberTreeEngine Hard mode caps consecutive same-side branches at 2 & uses 0.7s stun
+        var hardTree = TimberTreeEngine(seed: 0x71AB_2026, difficulty: 2, initialVisibleCount: 80)
+        var maxRun = 1
+        var currentRun = 1
+        for i in 1..<hardTree.segments.count {
+            if hardTree.segments[i].branch == hardTree.segments[i - 1].branch {
+                currentRun += 1
+                maxRun = max(maxRun, currentRun)
+            } else {
+                currentRun = 1
+            }
+        }
+        XCTAssertLessThanOrEqual(maxRun, 2, "Hard Timber must cap consecutive same-side branches at 2")
+        let dangerSide: TreeSide = (hardTree.segments[0].branch == .left) ? .left : .right
+        if case .penalized(_, let penaltySeconds, _) = hardTree.attemptChop(on: dangerSide) {
+            XCTAssertEqual(penaltySeconds, TimberTreeEngine.hardWrongSidePenaltySeconds, accuracy: 0.001)
+        } else {
+            XCTFail("Chopping into branch side should penalize")
+        }
+
+        // 5. TimberViewModel solo lives mode deducts life on bonk and finishes at 0 lives
+        let timberVM = TimberViewModel(p2pSession: p2p)
+        timberVM.startSoloSprint(
+            config: TimberMatchConfig(targetChops: 60, durationSeconds: 30, difficulty: 2, useLivesMode: true, livesCount: 1),
+            leadInMs: 0
+        )
+        XCTAssertTrue(timberVM.usesLives)
+        XCTAssertEqual(timberVM.maxLives, 1)
+        XCTAssertEqual(timberVM.remainingLives, 1)
+        let timberBadSide: TreeSide = (timberVM.engine.segments[0].branch == .left) ? .left : .right
+        timberVM.handleChopTap(side: timberBadSide)
+        XCTAssertEqual(timberVM.remainingLives, 0)
+        XCTAssertEqual(timberVM.phase, .finished)
+
+        // 6. MathleticsViewModel solo lives mode finishes at 0 lives
+        let mathVM = MathleticsViewModel(p2pSession: p2p)
+        mathVM.startSolo(
+            config: MathleticsConfig(level: 1, durationSeconds: 60, useLivesMode: true, livesCount: 1),
+            leadInMs: 0
+        )
+        XCTAssertTrue(mathVM.usesLives)
+        XCTAssertEqual(mathVM.maxLives, 1)
+        let wrongDigit = (mathVM.engine.currentQuestion.answer == 9) ? 8 : 9
+        mathVM.tapDigit(wrongDigit)
+        if mathVM.engine.currentQuestion.answer == wrongDigit {
+            mathVM.tapDigit(1)
+        }
+        mathVM.submitCurrentInput()
+        XCTAssertEqual(mathVM.remainingLives, 0)
+        XCTAssertEqual(mathVM.phase, .finished)
+        timberVM.cancelActiveMatch()
+        mathVM.cancelActiveMatch()
+        brainVM.cancelActiveMatch()
+
+        // 7. OverloadEngine custom maxShields & timed finishByTimeLimit
+        var overloadEngine = OverloadEngine(
+            epoch: 1,
+            config: OverloadConfig(difficulty: 2, targetSectors: 0, maxShields: 5, durationSeconds: 90.0),
+            seed: 42,
+            startHostMs: 1_000,
+            players: [PlayerProfile(id: "solo", displayName: "Solo", isHost: true)]
+        )
+        XCTAssertEqual(overloadEngine.currentSnapshot().shields, 5)
+        XCTAssertEqual(overloadEngine.currentSnapshot().maxShields, 5)
+        let timedEnd = overloadEngine.finishByTimeLimit()
+        XCTAssertNotNil(timedEnd)
+        XCTAssertTrue(overloadEngine.isFinished)
+        XCTAssertEqual(timedEnd?.summary?.victory, true)
+    }
+
+    func testSpeedMatchLevelUpPausesBeforeNewLevelStarterCards() {
+        var engine = SpeedMatchEngine(seed: 0x5EED_1234, difficulty: 1)
+        XCTAssertEqual(engine.level, 1)
+        XCTAssertEqual(engine.nBack, 1)
+        XCTAssertFalse(engine.hasStartedMatching)
+
+        // Deal Level 1 starter card
+        XCTAssertTrue(engine.advanceStarterCard())
+        XCTAssertTrue(engine.hasStartedMatching)
+
+        // Answer 10 correct cards to finish Level 1 and unlock Level 2 (2-back)
+        var didAdvanceLevel = false
+        for _ in 0..<10 {
+            let expectedMatch = engine.isCurrentMatch
+            let outcome = engine.submitAnswer(matchesTarget: expectedMatch)
+            XCTAssertEqual(outcome?.isCorrect, true)
+            if outcome?.didLevelUp == true {
+                didAdvanceLevel = true
+                XCTAssertEqual(outcome?.previousLevel, 1)
+                XCTAssertEqual(outcome?.newLevel, 2)
+            }
+        }
+        XCTAssertTrue(didAdvanceLevel)
+        XCTAssertEqual(engine.level, 2)
+        XCTAssertEqual(engine.nBack, 2)
+        XCTAssertFalse(engine.hasStartedMatching, "New level must wait for starter priming cards before matching resumes")
+        XCTAssertEqual(engine.primingCardNumber, 1)
+
+        // Level 2 requires 2 starter cards before matching starts
+        XCTAssertFalse(engine.advanceStarterCard())
+        XCTAssertEqual(engine.primingCardNumber, 2)
+        XCTAssertTrue(engine.advanceStarterCard())
+        XCTAssertTrue(engine.hasStartedMatching)
+    }
 }

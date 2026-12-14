@@ -53,6 +53,9 @@ public final class TimberViewModel: ObservableObject {
     @Published public private(set) var engine: TimberTreeEngine = TimberTreeEngine(seed: 1)
     @Published public private(set) var remainingSeconds: Double = 30.0
     @Published public private(set) var maxDurationSeconds: Double = 30.0
+    @Published public private(set) var usesLives: Bool = false
+    @Published public private(set) var maxLives: Int = 0
+    @Published public private(set) var remainingLives: Int = 0
     @Published public private(set) var targetChops: Int = 60
     @Published public private(set) var standings: [TimberPlayerProgress] = []
     @Published public private(set) var isPenalized: Bool = false
@@ -79,6 +82,7 @@ public final class TimberViewModel: ObservableObject {
     private var currentEpoch: UInt64 = 0
     private var matchConfig: TimberMatchConfig = .standard
     private var raceLocalStartSeconds: Double = 0.0
+    private var soloFinishedElapsedSeconds: Double? = nil
     private var lastCountdownTickSecond: Int = -1
     private var lastLeadInSpokenSecond: Int = -1
     private var lastProgressBroadcastAt: Double = -10.0
@@ -120,6 +124,10 @@ public final class TimberViewModel: ObservableObject {
         mode == .multiplayerHost
     }
 
+    public var activeConfig: TimberMatchConfig {
+        matchConfig
+    }
+
     public var localCharacter: PlayableCharacter {
         p2pSession.localCharacter
     }
@@ -133,7 +141,13 @@ public final class TimberViewModel: ObservableObject {
     }
 
     public var chopsPerSecond: Double {
-        let elapsed = max(0.5, maxDurationSeconds - remainingSeconds)
+        let elapsed: Double
+        if usesLives {
+            let liveElapsed = soloFinishedElapsedSeconds ?? max(0.0, MonotonicClock.nowSeconds() - raceLocalStartSeconds)
+            elapsed = max(0.5, liveElapsed)
+        } else {
+            elapsed = max(0.5, maxDurationSeconds - remainingSeconds)
+        }
         return Double(engine.chops) / elapsed
     }
 
@@ -169,7 +183,7 @@ public final class TimberViewModel: ObservableObject {
         playerCharacters = [localPlayerId: localCharacter]
 
         let seed = UInt64.random(in: 1...UInt64.max)
-        engine = TimberTreeEngine(seed: seed)
+        engine = TimberTreeEngine(seed: seed, difficulty: config.difficulty)
         flyingLogs.removeAll()
         popups.removeAll()
         isPenalized = false
@@ -181,6 +195,10 @@ public final class TimberViewModel: ObservableObject {
         previousLumberjackSide = engine.lumberjackSide
         lastCountdownTickSecond = -1
 
+        usesLives = config.useLivesMode
+        maxLives = config.useLivesMode ? config.livesCount : 0
+        remainingLives = maxLives
+        soloFinishedElapsedSeconds = nil
         maxDurationSeconds = config.durationSeconds
         remainingSeconds = config.durationSeconds
         targetChops = config.targetChops
@@ -200,6 +218,9 @@ public final class TimberViewModel: ObservableObject {
         mode = .multiplayerHost
         phase = .readyLeadIn
         matchConfig = p2pSession.timberConfig
+        usesLives = false
+        maxLives = 0
+        remainingLives = 0
         currentEpoch = UInt64(Date().timeIntervalSince1970 * 1000) ^ UInt64.random(in: 1...UInt64.max)
         disconnectBanner = nil
         hasReportedFinish = false
@@ -264,6 +285,9 @@ public final class TimberViewModel: ObservableObject {
         phase = .readyLeadIn
         currentEpoch = payload.epoch
         matchConfig = payload.config
+        usesLives = false
+        maxLives = 0
+        remainingLives = 0
         maxDurationSeconds = payload.config.durationSeconds
         remainingSeconds = payload.config.durationSeconds
         targetChops = payload.config.targetChops
@@ -448,9 +472,17 @@ public final class TimberViewModel: ObservableObject {
             shakeTrigger += 1
             ArcadeFeedback.shared.playHollowBonk()
 
+            let penaltyText: String
+            if mode == .soloSprint && usesLives {
+                remainingLives = max(0, remainingLives - 1)
+                penaltyText = remainingLives == 0 ? "OUT OF LIVES!" : "BONK! -1 LIFE"
+            } else {
+                penaltyText = String(format: "BONK! %.1fs", penaltySeconds)
+            }
+
             popups.append(
                 TimberPopupEffect(
-                    text: "BONK! 0.5s",
+                    text: penaltyText,
                     isPenalty: true,
                     isComboMilestone: false,
                     side: attemptedSide,
@@ -461,6 +493,11 @@ public final class TimberViewModel: ObservableObject {
 
             schedulePenaltyClear(after: penaltySeconds)
             applyLocalProgressImmediately()
+
+            if mode == .soloSprint && usesLives && remainingLives <= 0 {
+                finishSoloSprint()
+                return
+            }
 
             if mode != .soloSprint {
                 sendMultiplayerProgress(finishedElapsedMs: nil, force: true, reliable: true)
@@ -546,7 +583,7 @@ public final class TimberViewModel: ObservableObject {
     }
 
     private func applySynchronizedRaceStart(_ payload: TimberMatchStartPayload, localStartMs: Int64) {
-        engine = TimberTreeEngine(seed: payload.treeSeed)
+        engine = TimberTreeEngine(seed: payload.treeSeed, difficulty: payload.config.difficulty)
         standings = payload.standings
         targetChops = payload.config.targetChops
         maxDurationSeconds = payload.config.durationSeconds
@@ -645,6 +682,7 @@ public final class TimberViewModel: ObservableObject {
 
     private func startClockLoop() {
         clockTickTask?.cancel()
+        guard !(mode == .soloSprint && usesLives) else { return }
         let epochCopy = currentEpoch
         let sleepNs: UInt64 = ArcadeTheme.isUITestQuiesce ? 1_000_000_000 : 33_000_000
         clockTickTask = Task { [weak self] in
@@ -895,6 +933,9 @@ public final class TimberViewModel: ObservableObject {
 
     private func finishSoloSprint() {
         guard phase != .finished else { return }
+        if usesLives {
+            soloFinishedElapsedSeconds = max(0.5, MonotonicClock.nowSeconds() - raceLocalStartSeconds)
+        }
         stopAllTasks()
         applyLocalProgressImmediately()
 

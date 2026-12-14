@@ -38,7 +38,8 @@ public struct BrainGameHostView: View {
                                 config: BrainMatchConfig(
                                     difficulty: difficulty,
                                     durationSeconds: session.config.durationSeconds,
-                                    useLivesMode: session.config.useLivesMode
+                                    useLivesMode: session.config.useLivesMode,
+                                    livesCount: session.config.livesCount
                                 )
                             )
                         } else if session.isHost {

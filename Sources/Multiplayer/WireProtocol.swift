@@ -121,27 +121,56 @@ public struct RoundResolutionPayload: Codable, Hashable, Sendable {
 public struct TimberMatchConfig: Codable, Hashable, Sendable {
     public var targetChops: Int
     public var durationSeconds: Double
+    /// 1 = Normal, 2 = Hard (more frequent branch switches & longer stun penalty)
+    public var difficulty: Int
+    /// Solo untimed survival mode: each branch bonk costs 1 life.
+    public var useLivesMode: Bool
+    public var livesCount: Int
 
     public static let standard = TimberMatchConfig(
         targetChops: 60,
-        durationSeconds: 30.0
+        durationSeconds: 30.0,
+        difficulty: 1,
+        useLivesMode: false,
+        livesCount: 3
     )
 
     private enum CodingKeys: String, CodingKey {
         case targetChops
         case durationSeconds
+        case difficulty
+        case useLivesMode
+        case livesCount
     }
 
-    public init(targetChops: Int = 60, durationSeconds: Double = 30.0) {
+    public init(
+        targetChops: Int = 60,
+        durationSeconds: Double = 30.0,
+        difficulty: Int = 1,
+        useLivesMode: Bool = false,
+        livesCount: Int = 3
+    ) {
         self.targetChops = max(20, min(200, targetChops))
         self.durationSeconds = max(15.0, min(90.0, durationSeconds))
+        self.difficulty = max(1, min(2, difficulty))
+        self.useLivesMode = useLivesMode
+        self.livesCount = max(1, min(5, livesCount))
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let chops = try container.decodeIfPresent(Int.self, forKey: .targetChops) ?? 60
         let duration = try container.decodeIfPresent(Double.self, forKey: .durationSeconds) ?? 30.0
-        self.init(targetChops: chops, durationSeconds: duration)
+        let diff = try container.decodeIfPresent(Int.self, forKey: .difficulty) ?? 1
+        let livesMode = try container.decodeIfPresent(Bool.self, forKey: .useLivesMode) ?? false
+        let lives = try container.decodeIfPresent(Int.self, forKey: .livesCount) ?? 3
+        self.init(
+            targetChops: chops,
+            durationSeconds: duration,
+            difficulty: diff,
+            useLivesMode: livesMode,
+            livesCount: lives
+        )
     }
 }
 
@@ -246,24 +275,38 @@ public struct MathleticsConfig: Codable, Hashable, Sendable {
     /// 1 = Addition & Subtraction, 2 = Add / Sub / Multiply (Classic Live Mathletics), 3 = All 4 Operations (+, -, ×, ÷)
     public var level: Int
     public var durationSeconds: Double
+    /// Solo untimed mode: each wrong answer costs 1 life.
+    public var useLivesMode: Bool
+    public var livesCount: Int
 
-    public static let standard = MathleticsConfig(level: 2, durationSeconds: 60.0)
+    public static let standard = MathleticsConfig(level: 2, durationSeconds: 60.0, useLivesMode: false, livesCount: 3)
 
     private enum CodingKeys: String, CodingKey {
         case level
         case durationSeconds
+        case useLivesMode
+        case livesCount
     }
 
-    public init(level: Int = 2, durationSeconds: Double = 60.0) {
+    public init(
+        level: Int = 2,
+        durationSeconds: Double = 60.0,
+        useLivesMode: Bool = false,
+        livesCount: Int = 3
+    ) {
         self.level = max(1, min(3, level))
         self.durationSeconds = max(15.0, min(120.0, durationSeconds))
+        self.useLivesMode = useLivesMode
+        self.livesCount = max(1, min(5, livesCount))
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedLevel = try container.decodeIfPresent(Int.self, forKey: .level) ?? 2
         let duration = try container.decodeIfPresent(Double.self, forKey: .durationSeconds) ?? 60.0
-        self.init(level: decodedLevel, durationSeconds: duration)
+        let livesMode = try container.decodeIfPresent(Bool.self, forKey: .useLivesMode) ?? false
+        let lives = try container.decodeIfPresent(Int.self, forKey: .livesCount) ?? 3
+        self.init(level: decodedLevel, durationSeconds: duration, useLivesMode: livesMode, livesCount: lives)
     }
 }
 
@@ -367,21 +410,30 @@ public struct BrainMatchConfig: Codable, Hashable, Sendable {
     /// 1 = Normal, 2 = Hard
     public var difficulty: Int
     public var durationSeconds: Double
-    /// `nil` uses the game's default rule; `true` plays with 3 lives (no timer); `false` plays timed (`durationSeconds`).
+    /// `nil` uses the game's default rule; `true` plays with lives (no timer); `false` plays timed (`durationSeconds`).
     public var useLivesMode: Bool?
+    /// Custom lives budget when playing in lives mode (`nil` defaults to 3).
+    public var livesCount: Int?
 
-    public static let standard = BrainMatchConfig(difficulty: 1, durationSeconds: 60.0, useLivesMode: nil)
+    public static let standard = BrainMatchConfig(difficulty: 1, durationSeconds: 60.0, useLivesMode: nil, livesCount: nil)
 
     private enum CodingKeys: String, CodingKey {
         case difficulty
         case durationSeconds
         case useLivesMode
+        case livesCount
     }
 
-    public init(difficulty: Int = 1, durationSeconds: Double = 60.0, useLivesMode: Bool? = nil) {
+    public init(
+        difficulty: Int = 1,
+        durationSeconds: Double = 60.0,
+        useLivesMode: Bool? = nil,
+        livesCount: Int? = nil
+    ) {
         self.difficulty = max(1, min(2, difficulty))
         self.durationSeconds = max(30.0, min(120.0, durationSeconds))
         self.useLivesMode = useLivesMode
+        self.livesCount = livesCount.map { max(1, min(5, $0)) }
     }
 
     public init(from decoder: Decoder) throws {
@@ -389,7 +441,8 @@ public struct BrainMatchConfig: Codable, Hashable, Sendable {
         let diff = try container.decodeIfPresent(Int.self, forKey: .difficulty) ?? 1
         let duration = try container.decodeIfPresent(Double.self, forKey: .durationSeconds) ?? 60.0
         let livesMode = try container.decodeIfPresent(Bool.self, forKey: .useLivesMode)
-        self.init(difficulty: diff, durationSeconds: duration, useLivesMode: livesMode)
+        let lives = try container.decodeIfPresent(Int.self, forKey: .livesCount)
+        self.init(difficulty: diff, durationSeconds: duration, useLivesMode: livesMode, livesCount: lives)
     }
 
     public func resolvedUsesLives(for gameId: MinigameID) -> Bool {
@@ -397,7 +450,7 @@ public struct BrainMatchConfig: Codable, Hashable, Sendable {
     }
 
     public func resolvedMaxLives(for gameId: MinigameID) -> Int {
-        resolvedUsesLives(for: gameId) ? 3 : 0
+        resolvedUsesLives(for: gameId) ? (livesCount ?? 3) : 0
     }
 }
 
@@ -514,24 +567,39 @@ public struct OverloadConfig: Codable, Hashable, Sendable {
     public var difficulty: Int
     /// `0` = Endless shift; positive (default `5`) = target sectors to stabilize the reactor.
     public var targetSectors: Int
+    /// Starting hull shields / lives (`1...5`, default `3`).
+    public var maxShields: Int
+    /// Optional timed shift cap in seconds (`nil` = classic sector/shields mode).
+    public var durationSeconds: Double?
 
     public static let standard = OverloadConfig()
 
     private enum CodingKeys: String, CodingKey {
         case difficulty
         case targetSectors
+        case maxShields
+        case durationSeconds
     }
 
-    public init(difficulty: Int = 1, targetSectors: Int = 5) {
+    public init(
+        difficulty: Int = 1,
+        targetSectors: Int = 5,
+        maxShields: Int = 3,
+        durationSeconds: Double? = nil
+    ) {
         self.difficulty = max(1, min(2, difficulty))
         self.targetSectors = targetSectors <= 0 ? 0 : max(1, min(20, targetSectors))
+        self.maxShields = max(1, min(5, maxShields))
+        self.durationSeconds = durationSeconds.map { max(30.0, min(180.0, $0)) }
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let diff = try container.decodeIfPresent(Int.self, forKey: .difficulty) ?? 1
         let sectors = try container.decodeIfPresent(Int.self, forKey: .targetSectors) ?? 5
-        self.init(difficulty: diff, targetSectors: sectors)
+        let shields = try container.decodeIfPresent(Int.self, forKey: .maxShields) ?? 3
+        let duration = try container.decodeIfPresent(Double.self, forKey: .durationSeconds)
+        self.init(difficulty: diff, targetSectors: sectors, maxShields: shields, durationSeconds: duration)
     }
 }
 
@@ -774,24 +842,39 @@ public struct StarSnatchConfig: Codable, Hashable, Sendable {
     /// 1 = Normal, 2 = Hard
     public var difficulty: Int
     public var totalRounds: Int
+    /// Starting lives for solo survival (`1...5`, default `3`).
+    public var soloLives: Int
+    /// Optional timed solo rush duration in seconds (`nil` = classic lives survival).
+    public var soloDurationSeconds: Double?
 
     public static let standard = StarSnatchConfig()
 
     private enum CodingKeys: String, CodingKey {
         case difficulty
         case totalRounds
+        case soloLives
+        case soloDurationSeconds
     }
 
-    public init(difficulty: Int = 1, totalRounds: Int = 7) {
+    public init(
+        difficulty: Int = 1,
+        totalRounds: Int = 7,
+        soloLives: Int = 3,
+        soloDurationSeconds: Double? = nil
+    ) {
         self.difficulty = max(1, min(2, difficulty))
         self.totalRounds = max(5, min(10, totalRounds))
+        self.soloLives = max(1, min(5, soloLives))
+        self.soloDurationSeconds = soloDurationSeconds.map { max(30.0, min(120.0, $0)) }
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let diff = try container.decodeIfPresent(Int.self, forKey: .difficulty) ?? 1
         let rounds = try container.decodeIfPresent(Int.self, forKey: .totalRounds) ?? 7
-        self.init(difficulty: diff, totalRounds: rounds)
+        let lives = try container.decodeIfPresent(Int.self, forKey: .soloLives) ?? 3
+        let duration = try container.decodeIfPresent(Double.self, forKey: .soloDurationSeconds)
+        self.init(difficulty: diff, totalRounds: rounds, soloLives: lives, soloDurationSeconds: duration)
     }
 }
 

@@ -1003,6 +1003,14 @@ public struct LobbyView: View {
             }
 
         case .timber:
+            settingRow("Difficulty") {
+                Picker("Difficulty", selection: $p2p.timberConfig.difficulty) {
+                    Text("Normal").tag(1)
+                    Text("Hard").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .frame(minWidth: 156, maxWidth: pickerMaxWidth)
+            }
             settingRow("Target chops") {
                 Picker("Target chops", selection: $p2p.timberConfig.targetChops) {
                     Text("40").tag(40)
@@ -1032,6 +1040,15 @@ public struct LobbyView: View {
                 .pickerStyle(.segmented)
                 .frame(minWidth: 156, maxWidth: pickerMaxWidth)
             }
+            settingRow("Time limit") {
+                Picker("Time limit", selection: $p2p.mathleticsConfig.durationSeconds) {
+                    Text("30s").tag(30.0)
+                    Text("60s").tag(60.0)
+                    Text("90s").tag(90.0)
+                }
+                .pickerStyle(.segmented)
+                .frame(minWidth: 156, maxWidth: pickerMaxWidth)
+            }
 
         case .overload:
             settingRow("Difficulty") {
@@ -1050,18 +1067,26 @@ public struct LobbyView: View {
                 .pickerStyle(.segmented)
                 .frame(minWidth: 168, maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 194)
             }
-            settingRow("Format") {
-                HStack(spacing: 5) {
-                    Image(systemName: "person.2.fill")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(ArcadeTheme.coralSoft)
-                    Text("Co-op · Shared 3 shields")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(ArcadeTheme.textPrimary)
+            settingRow("Shared shields") {
+                Picker("Shared shields", selection: $p2p.overloadConfig.maxShields) {
+                    Text("1").tag(1)
+                    Text("3").tag(3)
+                    Text("5").tag(5)
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
-                .background(ArcadeTheme.surfaceWell, in: Capsule())
+                .pickerStyle(.segmented)
+                .frame(minWidth: 156, maxWidth: pickerMaxWidth)
+            }
+            settingRow("Timer") {
+                Picker("Timer", selection: Binding(
+                    get: { p2p.overloadConfig.durationSeconds ?? 0.0 },
+                    set: { p2p.overloadConfig.durationSeconds = ($0 <= 0.0) ? nil : $0 }
+                )) {
+                    Text("Off").tag(0.0)
+                    Text("90s").tag(90.0)
+                    Text("120s").tag(120.0)
+                }
+                .pickerStyle(.segmented)
+                .frame(minWidth: 156, maxWidth: pickerMaxWidth)
             }
 
         case .starSnatch:
@@ -1101,35 +1126,35 @@ public struct LobbyView: View {
                     set: { p2p.brainConfig.useLivesMode = $0 }
                 )) {
                     Text("Timed").tag(false)
-                    Text("3 lives").tag(true)
+                    Text("Lives").tag(true)
                 }
                 .pickerStyle(.segmented)
                 .frame(minWidth: 156, maxWidth: pickerMaxWidth)
             }
 
             if usesLives {
-                settingRow("Format") {
-                    HStack(spacing: 5) {
-                        Image(systemName: "heart.fill")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(ArcadeTheme.coralSoft)
-                        Text("\(p2p.brainConfig.resolvedMaxLives(for: p2p.selectedGame)) lives, no timer")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(ArcadeTheme.textPrimary)
+                settingRow("Lives") {
+                    Picker("Lives", selection: Binding(
+                        get: { p2p.brainConfig.livesCount ?? 3 },
+                        set: { p2p.brainConfig.livesCount = $0 }
+                    )) {
+                        Text("1").tag(1)
+                        Text("3").tag(3)
+                        Text("5").tag(5)
                     }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(ArcadeTheme.surfaceWell, in: Capsule())
+                    .pickerStyle(.segmented)
+                    .frame(minWidth: 156, maxWidth: pickerMaxWidth)
                 }
             } else {
                 settingRow("Time limit") {
                     Picker("Time limit", selection: $p2p.brainConfig.durationSeconds) {
+                        Text("30s").tag(30.0)
                         Text("45s").tag(45.0)
                         Text("60s").tag(60.0)
                         Text("90s").tag(90.0)
                     }
                     .pickerStyle(.segmented)
-                    .frame(minWidth: 156, maxWidth: pickerMaxWidth)
+                    .frame(minWidth: 168, maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 204)
                 }
             }
         }
@@ -1215,7 +1240,8 @@ public struct LobbyView: View {
         case .wanted:
             return "\(p2p.matchConfig.totalRounds) escalating rounds starting at level \(p2p.matchConfig.startingLevel)."
         case .timber:
-            return "First to \(p2p.timberConfig.targetChops) chops within \(Int(p2p.timberConfig.durationSeconds)) seconds."
+            let diff = p2p.timberConfig.difficulty >= 2 ? "hard" : "normal"
+            return "First to \(p2p.timberConfig.targetChops) chops within \(Int(p2p.timberConfig.durationSeconds))s (\(diff) difficulty)."
         case .mathletics:
             return "\(Int(p2p.mathleticsConfig.durationSeconds))-second mental math race at level \(p2p.mathleticsConfig.level)."
         case .overload:
@@ -1223,7 +1249,10 @@ public struct LobbyView: View {
             let shift = p2p.overloadConfig.targetSectors == 0
                 ? "Endless shift"
                 : "\(p2p.overloadConfig.targetSectors)-sector shift"
-            return "Co-op · \(shift), \(diff) difficulty, shared 3 shields. Shout directives to teammates."
+            let shields = p2p.overloadConfig.maxShields
+            let shieldLabel = shields == 1 ? "1 shield" : "\(shields) shields"
+            let timerNote = p2p.overloadConfig.durationSeconds.map { ", \(Int($0.rounded()))s timer" } ?? ""
+            return "Co-op · \(shift), \(diff) difficulty, shared \(shieldLabel)\(timerNote). Shout directives to teammates."
         case .starSnatch:
             let diff = p2p.starSnatchConfig.difficulty >= 2 ? "hard" : "normal"
             return "\(p2p.starSnatchConfig.totalRounds) quick-draw duel rounds, \(diff) difficulty. Watch for feints."

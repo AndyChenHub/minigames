@@ -33,9 +33,7 @@ public struct MathleticsGameView: View {
                     onPlayAgain: {
                         guard viewModel.phase == .finished else { return }
                         if viewModel.mode == .solo {
-                            viewModel.startSolo(
-                                config: MathleticsConfig(level: viewModel.level, durationSeconds: viewModel.maxDurationSeconds)
-                            )
+                            viewModel.startSolo(config: viewModel.activeConfig)
                         } else if viewModel.isHost {
                             viewModel.startMultiplayerAsHost()
                         }
@@ -79,9 +77,12 @@ public struct MathleticsGameView: View {
             }
 
             if case .readyLeadIn = viewModel.phase {
+                let livesText = "\(viewModel.maxLives) \(viewModel.maxLives == 1 ? "life" : "lives")"
                 GameCountdownOverlay(
                     title: "LIVE MATHLETICS",
-                    subtitle: "Solve as many as you can in \(durationSecondsInt)s",
+                    subtitle: viewModel.usesLives
+                        ? "Solve as many as you can with \(livesText)"
+                        : "Solve as many as you can in \(durationSecondsInt)s",
                     accentColor: ArcadeTheme.sky,
                     countdownNumber: viewModel.countdownNumber,
                     isLightBackdrop: false
@@ -327,17 +328,47 @@ public struct MathleticsGameView: View {
                 }
                 .frame(maxWidth: .infinity)
 
-                MathleticsAnalogStopwatch(
-                    fallbackRemainingSeconds: viewModel.remainingSeconds,
-                    totalSeconds: viewModel.maxDurationSeconds,
-                    raceStartMonotonicSeconds: viewModel.raceStartMonotonicSeconds,
-                    isRunning: viewModel.phase == .playing && !viewModel.isSoloClockPaused,
-                    isMotionOff: motionOff
-                )
-                .frame(width: 72, height: 76)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Timer \(Int(ceil(viewModel.remainingSeconds))) seconds")
-                .accessibilityIdentifier("mathletics.timerBadge")
+                if viewModel.usesLives {
+                    VStack(spacing: 4) {
+                        Text("LIVES")
+                            .font(.system(size: 11, weight: .black, design: .rounded))
+                            .foregroundStyle(Color(red: 0.05, green: 0.24, blue: 0.50))
+                        let rows = viewModel.maxLives > 3 ? [Array(0..<3), Array(3..<viewModel.maxLives)] : [Array(0..<max(1, viewModel.maxLives))]
+                        VStack(spacing: 3) {
+                            ForEach(0..<rows.count, id: \.self) { r in
+                                HStack(spacing: 3) {
+                                    ForEach(rows[r], id: \.self) { idx in
+                                        let alive = idx < viewModel.remainingLives
+                                        Image(systemName: alive ? "heart.fill" : "heart")
+                                            .font(.system(size: 13.5, weight: .black))
+                                            .foregroundStyle(alive ? Color(red: 0.86, green: 0.14, blue: 0.20) : Color(red: 0.05, green: 0.24, blue: 0.50).opacity(0.28))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .frame(width: 72, height: 76)
+                    .background(Color.white.opacity(0.86), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(Color.white, lineWidth: 1.5)
+                    )
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(viewModel.remainingLives) of \(viewModel.maxLives) lives remaining")
+                    .accessibilityIdentifier("mathletics.timerBadge")
+                } else {
+                    MathleticsAnalogStopwatch(
+                        fallbackRemainingSeconds: viewModel.remainingSeconds,
+                        totalSeconds: viewModel.maxDurationSeconds,
+                        raceStartMonotonicSeconds: viewModel.raceStartMonotonicSeconds,
+                        isRunning: viewModel.phase == .playing && !viewModel.isSoloClockPaused,
+                        isMotionOff: motionOff
+                    )
+                    .frame(width: 72, height: 76)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Timer \(Int(ceil(viewModel.remainingSeconds))) seconds")
+                    .accessibilityIdentifier("mathletics.timerBadge")
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)

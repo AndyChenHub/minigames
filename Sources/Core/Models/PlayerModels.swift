@@ -79,24 +79,60 @@ public struct WantedMatchConfig: Codable, Hashable, Sendable {
     public var startingLevel: Int
     public var roundTimeLimitSeconds: Double
     public var soloStartingClockSeconds: Double
+    /// Solo-only untimed mode: each wrong tap costs 1 life instead of -3s.
+    public var useLivesMode: Bool
+    public var livesCount: Int
 
     public static let standard = WantedMatchConfig(
         totalRounds: 10,
         startingLevel: 1,
         roundTimeLimitSeconds: 20.0,
-        soloStartingClockSeconds: 30.0
+        soloStartingClockSeconds: 30.0,
+        useLivesMode: false,
+        livesCount: 3
     )
+
+    private enum CodingKeys: String, CodingKey {
+        case totalRounds
+        case startingLevel
+        case roundTimeLimitSeconds
+        case soloStartingClockSeconds
+        case useLivesMode
+        case livesCount
+    }
 
     public init(
         totalRounds: Int = 10,
         startingLevel: Int = 1,
         roundTimeLimitSeconds: Double = 20.0,
-        soloStartingClockSeconds: Double = 30.0
+        soloStartingClockSeconds: Double = 30.0,
+        useLivesMode: Bool = false,
+        livesCount: Int = 3
     ) {
         self.totalRounds = max(1, min(30, totalRounds))
         self.startingLevel = max(1, min(20, startingLevel))
         self.roundTimeLimitSeconds = max(8.0, min(45.0, roundTimeLimitSeconds))
-        self.soloStartingClockSeconds = max(15.0, min(60.0, soloStartingClockSeconds))
+        self.soloStartingClockSeconds = max(15.0, min(90.0, soloStartingClockSeconds))
+        self.useLivesMode = useLivesMode
+        self.livesCount = max(1, min(5, livesCount))
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rounds = try container.decodeIfPresent(Int.self, forKey: .totalRounds) ?? 10
+        let level = try container.decodeIfPresent(Int.self, forKey: .startingLevel) ?? 1
+        let roundLimit = try container.decodeIfPresent(Double.self, forKey: .roundTimeLimitSeconds) ?? 20.0
+        let soloClock = try container.decodeIfPresent(Double.self, forKey: .soloStartingClockSeconds) ?? 30.0
+        let livesMode = try container.decodeIfPresent(Bool.self, forKey: .useLivesMode) ?? false
+        let lives = try container.decodeIfPresent(Int.self, forKey: .livesCount) ?? 3
+        self.init(
+            totalRounds: rounds,
+            startingLevel: level,
+            roundTimeLimitSeconds: roundLimit,
+            soloStartingClockSeconds: soloClock,
+            useLivesMode: livesMode,
+            livesCount: lives
+        )
     }
 }
 

@@ -120,6 +120,20 @@ public actor OverloadCoopArbiter {
         return await publishIfNeeded(transition, epoch: activeEpoch)
     }
 
+    /// Concludes a timed multiplayer shift when its clock expires.
+    @discardableResult
+    public func finishByTimeLimit(epoch: UInt64) async -> OverloadTransition? {
+        guard !didEmitFinish,
+              epoch == activeEpoch,
+              var current = engine,
+              let transition = current.finishByTimeLimit() else {
+            return nil
+        }
+
+        engine = current
+        return await publishIfNeeded(transition, epoch: activeEpoch)
+    }
+
     /// Returns the most recent snapshot for the active match, if one is running.
     public func snapshot(for epoch: UInt64) -> OverloadStateSnapshot? {
         guard epoch == activeEpoch else { return nil }

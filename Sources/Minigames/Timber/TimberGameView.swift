@@ -43,7 +43,7 @@ public struct TimberGameView: View {
                     onPlayAgain: {
                         guard viewModel.phase == .finished else { return }
                         if viewModel.mode == .soloSprint {
-                            viewModel.startSoloSprint()
+                            viewModel.startSoloSprint(config: viewModel.activeConfig)
                         } else if viewModel.isHost {
                             viewModel.startMultiplayerAsHost()
                         }
@@ -167,42 +167,71 @@ public struct TimberGameView: View {
 
                 Spacer(minLength: 4)
 
-                HStack(spacing: 4) {
-                    Image(systemName: "timer")
-                        .font(.system(size: 13, weight: .black))
-                    Text(String(format: "%.1fs", viewModel.remainingSeconds))
-                        .font(.system(size: 16, weight: .black, design: .monospaced))
-                        .monospacedDigit()
+                Group {
+                    if viewModel.usesLives {
+                        HStack(spacing: 3) {
+                            ForEach(0..<max(1, viewModel.maxLives), id: \.self) { idx in
+                                let alive = idx < viewModel.remainingLives
+                                Image(systemName: alive ? "heart.fill" : "heart")
+                                    .font(.system(size: viewModel.maxLives >= 5 ? 11.5 : 13.5, weight: .black))
+                                    .foregroundStyle(alive ? ArcadeTheme.coral : Color.white.opacity(0.28))
+                            }
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.45), in: Capsule())
+                        .overlay(
+                            Capsule().stroke(
+                                viewModel.remainingLives <= 1 ? ArcadeTheme.coral.opacity(0.75) : Color.white.opacity(0.18),
+                                lineWidth: 1
+                            )
+                        )
+                    } else {
+                        HStack(spacing: 4) {
+                            Image(systemName: "timer")
+                                .font(.system(size: 13, weight: .black))
+                            Text(String(format: "%.1fs", viewModel.remainingSeconds))
+                                .font(.system(size: 16, weight: .black, design: .monospaced))
+                                .monospacedDigit()
+                        }
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(viewModel.remainingSeconds <= 5.0 ? Color(red: 1.0, green: 0.35, blue: 0.35) : .white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(Color.black.opacity(0.45), in: Capsule())
+                        .overlay(
+                            Capsule().stroke(
+                                viewModel.remainingSeconds <= 5.0 ? ArcadeTheme.coral.opacity(0.65) : Color.white.opacity(0.18),
+                                lineWidth: 1
+                            )
+                        )
+                    }
                 }
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(viewModel.remainingSeconds <= 5.0 ? Color(red: 1.0, green: 0.35, blue: 0.35) : .white)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 7)
-                .background(Color.black.opacity(0.45), in: Capsule())
-                .overlay(
-                    Capsule().stroke(
-                        viewModel.remainingSeconds <= 5.0 ? ArcadeTheme.coral.opacity(0.65) : Color.white.opacity(0.18),
-                        lineWidth: 1
-                    )
-                )
                 .accessibilityElement(children: .combine)
+                .accessibilityLabel(
+                    viewModel.usesLives
+                        ? "\(viewModel.remainingLives) of \(viewModel.maxLives) lives remaining"
+                        : String(format: "%.1f seconds remaining", viewModel.remainingSeconds)
+                )
                 .accessibilityIdentifier("timber.timerBadge")
                 .layoutPriority(2)
             }
             .padding(.horizontal, 10)
 
-            GeometryReader { geo in
-                let fraction = max(0, min(1, viewModel.remainingSeconds / max(1, viewModel.maxDurationSeconds)))
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.black.opacity(0.32))
-                    Capsule()
-                        .fill(viewModel.remainingSeconds <= 5.0 ? ArcadeTheme.coral : streakAccentColor)
-                        .frame(width: geo.size.width * CGFloat(fraction))
+            if !viewModel.usesLives {
+                GeometryReader { geo in
+                    let fraction = max(0, min(1, viewModel.remainingSeconds / max(1, viewModel.maxDurationSeconds)))
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.black.opacity(0.32))
+                        Capsule()
+                            .fill(viewModel.remainingSeconds <= 5.0 ? ArcadeTheme.coral : streakAccentColor)
+                            .frame(width: geo.size.width * CGFloat(fraction))
+                    }
                 }
+                .frame(height: 5)
+                .padding(.horizontal, 16)
             }
-            .frame(height: 5)
-            .padding(.horizontal, 16)
         }
         .padding(.top, 4)
         .padding(.bottom, 8)

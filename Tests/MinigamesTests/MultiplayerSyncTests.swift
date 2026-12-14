@@ -657,6 +657,89 @@ final class MultiplayerSyncTests: XCTestCase {
         await arbiter.stop(ifEpoch: 200)
     }
 
+    func testAppStatePreGameSetupSheetHandoffAndCustomConfigs() async throws {
+        let touchedKeys = [
+            "minigames.soloSetup.v1.wanted",
+            "minigames.soloSetup.v1.overload",
+            "minigames.soloSetup.v1.starSnatch"
+        ]
+        let savedDefaults = Dictionary(uniqueKeysWithValues: touchedKeys.map {
+            ($0, UserDefaults.standard.data(forKey: $0))
+        })
+
+        let appState = AppState()
+        defer {
+            appState.wantedViewModel.cancelActiveMatch()
+            appState.overloadViewModel.cancelActiveMatch()
+            appState.starSnatchViewModel.cancelActiveMatch()
+            appState.dismissGame()
+            appState.handleGameCoverDismissed()
+            appState.p2pSession.disconnect()
+            for key in touchedKeys {
+                if let prior = savedDefaults[key] ?? nil {
+                    UserDefaults.standard.set(prior, forKey: key)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: key)
+                }
+            }
+        }
+
+        // 1. Wanted! setup sheet -> custom Hard (Lv.3) + 5 Lives -> deterministic cover handoff
+        appState.openGameSetup(for: .wanted)
+        XCTAssertEqual(appState.setupGame, .wanted)
+
+        let wantedCfg = WantedMatchConfig(
+            totalRounds: 10,
+            startingLevel: 3,
+            soloStartingClockSeconds: 45.0,
+            useLivesMode: true,
+            livesCount: 5
+        )
+        appState.launchSoloWanted(config: wantedCfg)
+        XCTAssertNil(appState.setupGame)
+        XCTAssertTrue(appState.isTransitioningToMatch)
+        appState.handleSetupSheetDismissed()
+        try await waitUntil(timeoutSeconds: 1.5) {
+            appState.activeGame == .wanted && !appState.isTransitioningToMatch
+        }
+        XCTAssertTrue(appState.wantedViewModel.usesLives)
+        XCTAssertEqual(appState.wantedViewModel.maxLives, 5)
+        XCTAssertEqual(appState.wantedViewModel.remainingLives, 5)
+
+        appState.dismissGame()
+        appState.handleGameCoverDismissed()
+
+        // 2. Overload! setup sheet -> custom 5 shields + 90s timed shift
+        appState.openGameSetup(for: .overload)
+        XCTAssertEqual(appState.setupGame, .overload)
+        appState.launchSoloOverload(
+            config: OverloadConfig(difficulty: 2, targetSectors: 0, maxShields: 5, durationSeconds: 90.0)
+        )
+        appState.handleSetupSheetDismissed()
+        try await waitUntil(timeoutSeconds: 1.5) {
+            appState.activeGame == .overload && !appState.isTransitioningToMatch
+        }
+        XCTAssertEqual(appState.overloadViewModel.config.maxShields, 5)
+        XCTAssertEqual(appState.overloadViewModel.config.durationSeconds, 90.0)
+        XCTAssertNotNil(appState.overloadViewModel.remainingSeconds)
+
+        appState.dismissGame()
+        appState.handleGameCoverDismissed()
+
+        // 3. Star Snatch! setup sheet -> Hard + 60s timed solo rush
+        appState.openGameSetup(for: .starSnatch)
+        XCTAssertEqual(appState.setupGame, .starSnatch)
+        appState.launchSoloStarSnatch(
+            config: StarSnatchConfig(difficulty: 2, totalRounds: 7, soloLives: 3, soloDurationSeconds: 60.0)
+        )
+        appState.handleSetupSheetDismissed()
+        try await waitUntil(timeoutSeconds: 1.5) {
+            appState.activeGame == .starSnatch && !appState.isTransitioningToMatch
+        }
+        XCTAssertEqual(appState.starSnatchViewModel.config.difficulty, 2)
+        XCTAssertNotNil(appState.starSnatchViewModel.soloRemainingSeconds)
+    }
+
     // MARK: - Async Helper
 
     private func waitUntil(timeoutSeconds: Double, condition: () -> Bool) async throws {

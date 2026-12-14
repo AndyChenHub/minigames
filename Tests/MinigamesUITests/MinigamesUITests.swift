@@ -167,7 +167,16 @@ final class MinigamesUITests: XCTestCase {
         let rightStatBox = app.descendants(matching: .any)["wanted.rightStatBox"].firstMatch
         let arenaCanvas = app.descendants(matching: .any)["wanted.arenaCanvas"].firstMatch
 
-        XCTAssertTrue(tapAndWait(soloBtn, for: exitBtn, timeout: 10), "Wanted game should open")
+        XCTAssertTrue(
+            launchThroughSetupSheet(
+                from: soloBtn,
+                expecting: exitBtn,
+                verifyLayout: true,
+                screenBounds: screenBounds,
+                timeout: 10
+            ),
+            "Wanted game should open from pre-game setup sheet"
+        )
         XCTAssertTrue(arenaCanvas.waitForExistence(timeout: 8), "Wanted crowd canvas should render")
         Thread.sleep(forTimeInterval: 0.7)
 
@@ -230,7 +239,15 @@ final class MinigamesUITests: XCTestCase {
         let leftZone = app.descendants(matching: .any)["timber.leftTapZone"].firstMatch
         let rightZone = app.descendants(matching: .any)["timber.rightTapZone"].firstMatch
 
-        XCTAssertTrue(tapAndWait(timberSoloBtn, for: timberExit, timeout: 10), "Timber game should open")
+        XCTAssertTrue(
+            launchThroughSetupSheet(
+                from: timberSoloBtn,
+                expecting: timberExit,
+                screenBounds: screenBounds,
+                timeout: 10
+            ),
+            "Timber game should open from pre-game setup sheet"
+        )
         XCTAssertTrue(leftZone.waitForExistence(timeout: 6))
         XCTAssertTrue(rightZone.exists)
 
@@ -277,7 +294,15 @@ final class MinigamesUITests: XCTestCase {
         let keyBack = app.buttons["mathletics.key.backspace"]
         let keyEnter = app.buttons["mathletics.key.enter"]
 
-        XCTAssertTrue(tapAndWait(mathSoloBtn, for: mathExit, timeout: 10), "Mathletics should open")
+        XCTAssertTrue(
+            launchThroughSetupSheet(
+                from: mathSoloBtn,
+                expecting: mathExit,
+                screenBounds: screenBounds,
+                timeout: 10
+            ),
+            "Mathletics should open from pre-game setup sheet"
+        )
         XCTAssertTrue(mathQuestion.waitForExistence(timeout: 6), "Arithmetic equation should render")
         XCTAssertTrue(keyEnter.waitForExistence(timeout: 6), "Enter key should render on number pad")
 
@@ -388,7 +413,15 @@ final class MinigamesUITests: XCTestCase {
         let stage = app.descendants(matching: .any)["brain.stage"].firstMatch
         let controls = app.descendants(matching: .any)["brain.controls"].firstMatch
 
-        XCTAssertTrue(tapAndWait(button, for: exitBtn, timeout: 10), "\(screenName) should open")
+        XCTAssertTrue(
+            launchThroughSetupSheet(
+                from: button,
+                expecting: exitBtn,
+                screenBounds: screenBounds,
+                timeout: 10
+            ),
+            "\(screenName) should open from pre-game setup sheet"
+        )
         XCTAssertTrue(stage.waitForExistence(timeout: 6), "\(screenName) stage should render")
         XCTAssertTrue(controls.waitForExistence(timeout: 6), "\(screenName) controls should render")
 
@@ -438,6 +471,46 @@ final class MinigamesUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.35)
             swipes += 1
         }
+    }
+
+    /// Opens the pre-game difficulty & time/lives setup sheet from `homeButton`, optionally verifies
+    /// zero-overlap layout on the setup sheet, and taps `pregame.startButton` to enter the game.
+    private func launchThroughSetupSheet(
+        from homeButton: XCUIElement,
+        expecting expected: XCUIElement,
+        verifyLayout: Bool = false,
+        screenBounds: CGRect,
+        timeout: TimeInterval = 10
+    ) -> Bool {
+        let pregameStart = app.buttons["pregame.startButton"]
+        guard tapAndWait(homeButton, for: pregameStart, timeout: 8) else {
+            return false
+        }
+
+        if verifyLayout {
+            let pregameClose = app.buttons["pregame.closeButton"]
+            let difficultyPicker = app.descendants(matching: .any)["pregame.difficultyPicker"].firstMatch
+            let modePicker = app.descendants(matching: .any)["pregame.modePicker"].firstMatch
+            let valuePicker = app.descendants(matching: .any)["pregame.valuePicker"].firstMatch
+            XCTAssertTrue(difficultyPicker.waitForExistence(timeout: 5), "Difficulty picker should exist in pre-game setup")
+            XCTAssertTrue(modePicker.exists, "Time/Lives mode picker should exist in pre-game setup")
+            XCTAssertTrue(valuePicker.exists, "Time/Lives value picker should exist in pre-game setup")
+
+            assertNoOverlapsAndInBounds(
+                screen: "PreGameSetup",
+                elements: [
+                    ("pregame.closeButton", pregameClose),
+                    ("pregame.difficultyPicker", difficultyPicker),
+                    ("pregame.modePicker", modePicker),
+                    ("pregame.valuePicker", valuePicker),
+                    ("pregame.startButton", pregameStart)
+                ],
+                screenBounds: screenBounds
+            )
+            attachScreenshot(named: "05a_GameSetupSheet")
+        }
+
+        return tapAndWait(pregameStart, for: expected, timeout: timeout)
     }
 
     /// Taps a button and retries once if iOS swallowed the first tap while finishing a scroll or sheet transition.

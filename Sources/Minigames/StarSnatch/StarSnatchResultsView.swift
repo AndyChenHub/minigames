@@ -45,7 +45,12 @@ public struct StarSnatchResultsView: View {
     }
 
     private var nextConfig: StarSnatchConfig {
-        StarSnatchConfig(difficulty: selectedDifficulty, totalRounds: selectedRounds)
+        StarSnatchConfig(
+            difficulty: selectedDifficulty,
+            totalRounds: selectedRounds,
+            soloLives: viewModel.config.soloLives,
+            soloDurationSeconds: viewModel.config.soloDurationSeconds
+        )
     }
 
     private var headlineText: String {

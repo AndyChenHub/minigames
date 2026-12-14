@@ -108,9 +108,12 @@ public struct MathleticsResultsView: View {
                                 .foregroundStyle(ArcadeTheme.stageWhite)
                         }
 
+                        let soloLivesLabel = "\(viewModel.maxLives) \(viewModel.maxLives == 1 ? "life" : "lives")"
                         Text(
                             viewModel.mode == .solo
-                                ? "Level \(viewModel.level) · \(durationSecondsInt)s arithmetic sprint"
+                                ? (viewModel.usesLives
+                                    ? "Level \(viewModel.level) · \(soloLivesLabel) arithmetic trial"
+                                    : "Level \(viewModel.level) · \(durationSecondsInt)s arithmetic sprint")
                                 : (localWon ? "First across the finish · Level \(viewModel.level)" : "Race complete · Level \(viewModel.level)")
                         )
                         .font(.system(size: 13.5, weight: .medium, design: .rounded))
@@ -224,8 +227,11 @@ public struct MathleticsResultsView: View {
                                 ArcadeFeedback.shared.playButtonTap()
                                 onPlayAgain()
                             } label: {
+                                let soloRetryLabel = viewModel.usesLives
+                                    ? "Play again (\(viewModel.maxLives) \(viewModel.maxLives == 1 ? "life" : "lives"))"
+                                    : "Play again (\(durationSecondsInt)s)"
                                 Label(
-                                    viewModel.mode == .solo ? "Play again (\(durationSecondsInt)s)" : "Rematch everyone",
+                                    viewModel.mode == .solo ? soloRetryLabel : "Rematch everyone",
                                     systemImage: "arrow.counterclockwise"
                                 )
                                 .font(.system(size: 16, weight: .bold, design: .rounded))

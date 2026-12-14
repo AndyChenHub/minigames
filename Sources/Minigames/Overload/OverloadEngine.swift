@@ -426,7 +426,7 @@ public struct OverloadEngine: Sendable {
     private var sectorProgress: Int = 0
     private var sectorGoal: Int = 6
     private var shields: Int = OverloadRules.maxShields
-    private let maxShields: Int = OverloadRules.maxShields
+    private let maxShields: Int
     private var tookDamageInCurrentSector: Bool = false
     private var invulnerableUntilHostMs: Int64 = Int64.min
 
@@ -451,6 +451,8 @@ public struct OverloadEngine: Sendable {
         self.config = config
         self.seed = seed
         self.startHostMs = startHostMs
+        self.maxShields = config.maxShields
+        self.shields = config.maxShields
         self.rng = SplitMix64(seed: SplitMix64.deriveSeed(base: seed, salt: 0x4F56_4552_4C4F_4144))
 
         var deduplicatedProfiles: [PlayerProfile] = []
@@ -800,6 +802,23 @@ public struct OverloadEngine: Sendable {
 
     public func nextDirectiveDeadlineHostMs() -> Int64? {
         directives.map(\.deadlineHostMs).min()
+    }
+
+    /// Concludes an optional timed reactor shift once the clock reaches zero (victory if hull shields held).
+    public mutating func finishByTimeLimit() -> OverloadTransition? {
+        guard !isFinished else { return nil }
+        isFinished = true
+        didWin = shields > 0
+        directives.removeAll()
+        lastEvent = makeEvent(
+            kind: .sectorCleared,
+            actorPlayerId: nil,
+            controlId: nil,
+            pointsDelta: 0,
+            message: didWin ? "Shift complete" : "Hull breached"
+        )
+        version &+= 1
+        return OverloadTransition(snapshot: currentSnapshot(), summary: currentSummary())
     }
 
     // MARK: - Private Helpers

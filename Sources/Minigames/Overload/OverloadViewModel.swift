@@ -49,6 +49,7 @@ public final class OverloadViewModel: ObservableObject {
     @Published public private(set) var config: OverloadConfig = .standard
     @Published public private(set) var countdownNumber: Int = 3
     @Published public private(set) var countdownProgress: Double = 0.0
+    @Published public private(set) var remainingSeconds: Double? = nil
     @Published public private(set) var showGoFlash: Bool = false
     @Published public private(set) var snapshot: OverloadStateSnapshot?
     @Published public private(set) var finalSummary: OverloadTeamSummary?
@@ -489,6 +490,7 @@ public final class OverloadViewModel: ObservableObject {
         self.showGoFlash = false
         self.countdownProgress = 0.0
         self.countdownNumber = leadInMs > 0 ? 3 : 0
+        self.remainingSeconds = config.durationSeconds
         self.phase = leadInMs > 0 ? .readyLeadIn : .playing
         if stopArbiter {
             Task { await arbiter.stop(ifEpoch: priorEpoch) }
@@ -543,7 +545,7 @@ public final class OverloadViewModel: ObservableObject {
             }
         }
 
-        if mode == .solo || mode == .multiplayerHost {
+        if mode == .solo || mode == .multiplayerHost || config.durationSeconds != nil {
             startExpiryTicker(epoch: epoch)
         }
         updateSoloPauseState()
@@ -563,6 +565,35 @@ public final class OverloadViewModel: ObservableObject {
                 }
                 guard self.phase == .playing else { continue }
                 let nowMs = MonotonicClock.nowMs()
+
+                if let limitSec = self.config.durationSeconds {
+                    let elapsed = max(0.0, (Double(nowMs) / 1_000.0) - self.localStartSeconds)
+                    let nextRem = max(0.0, limitSec - elapsed)
+                    let prevWhole = Int(ceil(self.remainingSeconds ?? limitSec))
+                    let nextWhole = Int(ceil(nextRem))
+                    if prevWhole != nextWhole || nextRem <= 0.001 {
+                        self.remainingSeconds = nextRem
+                    }
+                    if nextRem <= 0.001 {
+                        if self.mode == .solo {
+                            if var engine = self.soloEngine, let transition = engine.finishByTimeLimit() {
+                                self.soloEngine = engine
+                                self.applyAuthoritativeSnapshot(transition.snapshot)
+                                if let summary = transition.summary {
+                                    self.finishMatch(summary: summary)
+                                }
+                            }
+                            return
+                        } else if self.mode == .multiplayerHost {
+                            await self.arbiter.finishByTimeLimit(epoch: epoch)
+                            return
+                        } else {
+                            // Client only runs this loop for the timed countdown display; stop ticking once zero.
+                            return
+                        }
+                    }
+                }
+
                 if self.mode == .solo {
                     guard var engine = self.soloEngine else { continue }
                     if let transition = engine.processExpirations(nowHostMs: nowMs) {

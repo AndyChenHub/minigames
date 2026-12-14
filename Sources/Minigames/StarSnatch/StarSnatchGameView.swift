@@ -252,15 +252,27 @@ public struct StarSnatchGameView: View {
 
             HStack(spacing: 8) {
                 if viewModel.isSolo {
-                    HStack(spacing: 3) {
-                        ForEach(0..<viewModel.soloMaxLives, id: \.self) { index in
-                            let filled = index < viewModel.soloLives
-                            Image(systemName: filled ? "heart.fill" : "heart")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(filled ? ArcadeTheme.coral : Color.white.opacity(0.28))
+                    if let rem = viewModel.soloRemainingSeconds {
+                        let secs = max(0, Int(ceil(rem)))
+                        HStack(spacing: 3) {
+                            Image(systemName: "timer")
+                                .font(.system(size: 11.5, weight: .bold))
+                            Text("\(secs)s")
+                                .font(.system(size: 13, weight: .black, design: .monospaced))
+                                .monospacedDigit()
                         }
+                        .foregroundStyle(secs <= 10 ? ArcadeTheme.coral : ArcadeTheme.stageWhite)
+                    } else {
+                        HStack(spacing: 3) {
+                            ForEach(0..<viewModel.soloMaxLives, id: \.self) { index in
+                                let filled = index < viewModel.soloLives
+                                Image(systemName: filled ? "heart.fill" : "heart")
+                                    .font(.system(size: viewModel.soloMaxLives >= 5 ? 10.5 : 12, weight: .bold))
+                                    .foregroundStyle(filled ? ArcadeTheme.coral : Color.white.opacity(0.28))
+                            }
+                        }
+                        .accessibilityLabel("\(viewModel.soloLives) of \(viewModel.soloMaxLives) lives remaining")
                     }
-                    .accessibilityLabel("\(viewModel.soloLives) of \(viewModel.soloMaxLives) lives remaining")
                 }
 
                 Text("\(viewModel.localScoreValue)")

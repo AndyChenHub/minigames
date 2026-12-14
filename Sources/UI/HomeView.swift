@@ -46,7 +46,7 @@ public struct HomeView: View {
     }
 
     private var isHomeOccluded: Bool {
-        scenePhase != .active || appState.activeGame != nil || showFaceStudio || showUpdater || appState.isShowingLobby
+        scenePhase != .active || appState.activeGame != nil || showFaceStudio || showUpdater || appState.isShowingLobby || appState.setupGame != nil
     }
 
     private var isRegularWidth: Bool {
@@ -111,7 +111,7 @@ public struct HomeView: View {
                                     brainSession: appState.brainSession,
                                     isRegularWidth: isRegularWidth,
                                     onLaunch: { id in
-                                        appState.launchSoloBrainGame(id)
+                                        appState.openGameSetup(for: id)
                                     }
                                 )
 
@@ -139,6 +139,11 @@ public struct HomeView: View {
             }
             .sheet(isPresented: $showUpdater) {
                 UpdateSheetView(updater: updater)
+            }
+            .sheet(item: $appState.setupGame, onDismiss: {
+                appState.handleSetupSheetDismissed()
+            }) { game in
+                GameSetupSheetView(appState: appState, gameId: game)
             }
         }
         .fullScreenCover(item: $appState.activeGame, onDismiss: {
@@ -470,7 +475,7 @@ public struct HomeView: View {
                 id: "home.railQuickPlayButton"
             ) {
                 ArcadeFeedback.shared.playButtonTap()
-                appState.launchSoloWanted()
+                appState.openGameSetup(for: .wanted)
             }
         }
         .frame(width: 58)
@@ -676,7 +681,7 @@ public struct HomeView: View {
 
         return Button {
             ArcadeFeedback.shared.playButtonTap()
-            appState.launchSoloWanted()
+            appState.openGameSetup(for: .wanted)
         } label: {
             ZStack(alignment: .bottom) {
                 WantedSpotlightBackdrop()
@@ -827,7 +832,7 @@ public struct HomeView: View {
             subtitleColor: best > 0 ? ArcadeTheme.mint : Color(hex: 0xC9DDD2),
             buttonId: "home.timberSoloButton",
             accessibilityLabel: "Play Timber solo\(best > 0 ? ", best \(best) chops" : "")",
-            onPlay: { appState.launchSoloTimber() },
+            onPlay: { appState.openGameSetup(for: .timber) },
             backdrop: { TimberSpotlightBackdrop() }
         )
     }
@@ -842,7 +847,7 @@ public struct HomeView: View {
             subtitleColor: best > 0 ? ArcadeTheme.sky : Color(hex: 0xCAD8EC),
             buttonId: "home.mathleticsSoloButton",
             accessibilityLabel: "Play Mathletics solo\(best > 0 ? ", best \(best) solved" : "")",
-            onPlay: { appState.launchSoloMathletics() },
+            onPlay: { appState.openGameSetup(for: .mathletics) },
             backdrop: { MathleticsSpotlightBackdrop() }
         )
     }
@@ -864,7 +869,7 @@ public struct HomeView: View {
             subtitleColor: best > 0 ? Color(hex: 0xFDA4AF) : Color(hex: 0xF0CFD5),
             buttonId: "home.overloadSoloButton",
             accessibilityLabel: "Play Overload co-op or solo\(best > 0 ? ", best score \(best), sector \(max(1, bestSector))" : "")",
-            onPlay: { appState.launchSoloOverload() },
+            onPlay: { appState.openGameSetup(for: .overload) },
             backdrop: { OverloadSpotlightBackdrop() }
         )
     }
@@ -880,7 +885,7 @@ public struct HomeView: View {
             subtitleColor: bestMs != nil ? ArcadeTheme.gold : Color(hex: 0xDAD2EC),
             buttonId: "home.starSnatchSoloButton",
             accessibilityLabel: "Play Star Snatch solo\(bestMs.map { ", best reaction \($0) milliseconds" } ?? "")",
-            onPlay: { appState.launchSoloStarSnatch() },
+            onPlay: { appState.openGameSetup(for: .starSnatch) },
             backdrop: { StarSnatchSpotlightBackdrop() }
         )
     }

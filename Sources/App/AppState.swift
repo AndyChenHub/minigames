@@ -24,12 +24,14 @@ public final class AppState: ObservableObject {
 
     @Published public var isShowingLobby: Bool = false
     @Published public var lobbyEntryMode: LobbyEntryMode = .createRoom
+    @Published public var setupGame: MinigameID? = nil
     @Published public var activeGame: MinigameID? = nil
     @Published public private(set) var isTransitioningToMatch: Bool = false
 
     private var pendingPresentationTask: Task<Void, Never>?
     private var pendingReopenLobbyTask: Task<Void, Never>?
     private var pendingGameToPresent: (game: MinigameID, requiresActiveMatch: Bool)?
+    private var pendingLobbyGameAfterSetup: MinigameID? = nil
     private var currentScenePhase: ScenePhase = .active
 
     public init() {
@@ -106,6 +108,7 @@ public final class AppState: ObservableObject {
             self.pendingPresentationTask?.cancel()
             self.pendingPresentationTask = nil
             self.pendingGameToPresent = nil
+            self.setupGame = nil
             self.cancelAllActiveMatches()
             self.activeGame = nil
             self.isTransitioningToMatch = false
@@ -171,6 +174,8 @@ public final class AppState: ObservableObject {
         pendingPresentationTask?.cancel()
         pendingPresentationTask = nil
         pendingGameToPresent = nil
+        pendingLobbyGameAfterSetup = nil
+        setupGame = nil
         isTransitioningToMatch = false
         if let defaultGame {
             p2pSession.selectedGame = defaultGame
@@ -191,6 +196,8 @@ public final class AppState: ObservableObject {
         pendingPresentationTask?.cancel()
         pendingPresentationTask = nil
         pendingGameToPresent = nil
+        pendingLobbyGameAfterSetup = nil
+        setupGame = nil
         isTransitioningToMatch = false
         lobbyEntryMode = .joinRoom
         if p2pSession.role != .client || p2pSession.phase == .idle {
@@ -240,40 +247,162 @@ public final class AppState: ObservableObject {
         openCreateRoom(defaultGame: game)
     }
 
-    public func launchSoloWanted() {
+    /// Presents the pre-game difficulty & time/lives setup sheet for any of the 18 games.
+    public func openGameSetup(for game: MinigameID) {
+        pendingReopenLobbyTask?.cancel()
+        pendingReopenLobbyTask = nil
+        pendingPresentationTask?.cancel()
+        pendingPresentationTask = nil
+        pendingGameToPresent = nil
+        pendingLobbyGameAfterSetup = nil
+        isTransitioningToMatch = false
+        setupGame = game
+    }
+
+    /// Transitions cleanly from the pre-game setup sheet into creating a multiplayer lobby for `game`,
+    /// waiting for SwiftUI's `onDismiss` (with a 750ms fallback guard) so UIKit never drops the sheet.
+    public func transitionSetupToCreateRoom(for game: MinigameID) {
+        pendingPresentationTask?.cancel()
+        pendingPresentationTask = nil
+        pendingGameToPresent = nil
+        pendingReopenLobbyTask?.cancel()
+        pendingReopenLobbyTask = nil
+
+        if setupGame != nil {
+            pendingLobbyGameAfterSetup = game
+            setupGame = nil
+            pendingReopenLobbyTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 750_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.commitPendingLobbyFromSetupIfNeeded()
+            }
+        } else {
+            openCreateRoom(defaultGame: game)
+        }
+    }
+
+    private func commitPendingLobbyFromSetupIfNeeded() {
+        pendingReopenLobbyTask = nil
+        guard let targetGame = pendingLobbyGameAfterSetup else { return }
+        pendingLobbyGameAfterSetup = nil
+        openCreateRoom(defaultGame: targetGame)
+    }
+
+    // MARK: - Persisted Per-Game Solo Setup Configs
+
+    private func setupStorageKey(for game: MinigameID) -> String {
+        "minigames.soloSetup.v1.\(game.rawValue)"
+    }
+
+    private func loadSavedConfig<T: Decodable>(_ type: T.Type, for game: MinigameID) -> T? {
+        guard !ArcadeTheme.isUITestQuiesce,
+              let data = UserDefaults.standard.data(forKey: setupStorageKey(for: game)) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    private func saveConfig<T: Encodable>(_ value: T, for game: MinigameID) {
+        guard !ArcadeTheme.isUITestQuiesce,
+              let data = try? JSONEncoder().encode(value) else {
+            return
+        }
+        UserDefaults.standard.set(data, forKey: setupStorageKey(for: game))
+    }
+
+    public func savedSoloWantedConfig() -> WantedMatchConfig {
+        loadSavedConfig(WantedMatchConfig.self, for: .wanted) ?? .standard
+    }
+
+    public func savedSoloTimberConfig() -> TimberMatchConfig {
+        loadSavedConfig(TimberMatchConfig.self, for: .timber) ?? .standard
+    }
+
+    public func savedSoloMathleticsConfig() -> MathleticsConfig {
+        loadSavedConfig(MathleticsConfig.self, for: .mathletics) ?? .standard
+    }
+
+    public func savedSoloOverloadConfig() -> OverloadConfig {
+        loadSavedConfig(OverloadConfig.self, for: .overload) ?? .standard
+    }
+
+    public func savedSoloStarSnatchConfig() -> StarSnatchConfig {
+        loadSavedConfig(StarSnatchConfig.self, for: .starSnatch) ?? .standard
+    }
+
+    public func savedSoloBrainConfig(for gameId: MinigameID) -> BrainMatchConfig {
+        if let saved = loadSavedConfig(BrainMatchConfig.self, for: gameId) {
+            return saved
+        }
+        return brainSession.preferredSoloConfig(for: gameId, base: .standard)
+    }
+
+    public func launchSoloWanted(config: WantedMatchConfig? = nil) {
+        let resolved = config ?? savedSoloWantedConfig()
+        if let config {
+            saveConfig(config, for: .wanted)
+        }
         p2pSession.disconnect()
-        wantedViewModel.startSoloArcade()
+        wantedViewModel.startSoloArcade(config: resolved)
         presentGameSafely(.wanted)
     }
 
-    public func launchSoloTimber() {
+    public func launchSoloTimber(config: TimberMatchConfig? = nil) {
+        let resolved = config ?? savedSoloTimberConfig()
+        if let config {
+            saveConfig(config, for: .timber)
+        }
         p2pSession.disconnect()
-        timberViewModel.startSoloSprint()
+        timberViewModel.startSoloSprint(config: resolved)
         presentGameSafely(.timber)
     }
 
-    public func launchSoloMathletics() {
+    public func launchSoloMathletics(config: MathleticsConfig? = nil) {
+        let resolved = config ?? savedSoloMathleticsConfig()
+        if let config {
+            saveConfig(config, for: .mathletics)
+        }
         p2pSession.disconnect()
-        mathleticsViewModel.startSolo()
+        mathleticsViewModel.startSolo(config: resolved)
         presentGameSafely(.mathletics)
     }
 
-    public func launchSoloOverload() {
+    public func launchSoloOverload(config: OverloadConfig? = nil) {
+        let resolved = config ?? savedSoloOverloadConfig()
+        if let config {
+            saveConfig(config, for: .overload)
+        }
         p2pSession.disconnect()
-        overloadViewModel.startSolo()
+        overloadViewModel.startSolo(config: resolved)
         presentGameSafely(.overload)
     }
 
-    public func launchSoloStarSnatch() {
+    public func launchSoloStarSnatch(config: StarSnatchConfig? = nil) {
+        let resolved = config ?? savedSoloStarSnatchConfig()
+        if let config {
+            saveConfig(config, for: .starSnatch)
+        }
         p2pSession.disconnect()
-        starSnatchViewModel.startSolo()
+        starSnatchViewModel.startSolo(config: resolved)
         presentGameSafely(.starSnatch)
     }
 
-    public func launchSoloBrainGame(_ gameId: MinigameID, config: BrainMatchConfig = .standard) {
+    public func launchSoloBrainGame(_ gameId: MinigameID, config: BrainMatchConfig? = nil) {
         guard gameId.isBrainTraining else { return }
         p2pSession.disconnect()
-        let resolvedConfig = brainSession.preferredSoloConfig(for: gameId, base: config)
+        let resolvedConfig: BrainMatchConfig
+        if let config {
+            saveConfig(config, for: gameId)
+            if !ArcadeTheme.isUITestQuiesce {
+                brainSession.saveSoloModePreference(
+                    useLives: config.resolvedUsesLives(for: gameId),
+                    for: gameId
+                )
+            }
+            resolvedConfig = config
+        } else {
+            resolvedConfig = savedSoloBrainConfig(for: gameId)
+        }
         brainSession.startSolo(gameId: gameId, config: resolvedConfig)
         presentGameSafely(gameId)
     }
@@ -301,6 +430,32 @@ public final class AppState: ObservableObject {
             brainSession.startMultiplayerAsHost(gameId: selected)
             presentGameSafely(selected, requiresActiveMatch: true)
         }
+    }
+
+    public func handleSetupSheetDismissed() {
+        if pendingGameToPresent != nil {
+            // UIKit has finished tearing down the pre-game setup sheet; yield one brief slice
+            // before presenting the full-screen cover so UIKit never drops or collides the cover.
+            pendingPresentationTask?.cancel()
+            pendingPresentationTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.commitPendingGamePresentationIfNeeded()
+            }
+            updateIdleTimer()
+            return
+        }
+        if pendingLobbyGameAfterSetup != nil {
+            pendingReopenLobbyTask?.cancel()
+            pendingReopenLobbyTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.commitPendingLobbyFromSetupIfNeeded()
+            }
+            updateIdleTimer()
+            return
+        }
+        updateIdleTimer()
     }
 
     public func handleLobbySheetDismissed() {
@@ -362,6 +517,7 @@ public final class AppState: ObservableObject {
         pendingPresentationTask = nil
         pendingReopenLobbyTask?.cancel()
         pendingReopenLobbyTask = nil
+        pendingLobbyGameAfterSetup = nil
 
         if activeGame == game {
             pendingGameToPresent = nil
@@ -369,10 +525,11 @@ public final class AppState: ObservableObject {
             updateIdleTimer()
             return
         }
-        if isShowingLobby {
+        if isShowingLobby || setupGame != nil {
             isTransitioningToMatch = true
             pendingGameToPresent = (game: game, requiresActiveMatch: requiresActiveMatch)
             isShowingLobby = false
+            setupGame = nil
             // Fallback guard if `onDismiss` never arrives (e.g. headless test or interrupted sheet).
             pendingPresentationTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 750_000_000)

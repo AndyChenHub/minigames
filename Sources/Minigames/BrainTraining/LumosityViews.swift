@@ -7,7 +7,13 @@ struct SpeedMatchGameView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var engine: SpeedMatchEngine
     @State private var autoBeginTask: Task<Void, Never>?
+    @State private var levelIntroTask: Task<Void, Never>?
     @State private var deckEffectTask: Task<Void, Never>?
+    @State private var showingLevelIntro: Bool = !ArcadeTheme.isUITestQuiesce
+    @State private var levelIntroCompletedLevel: Int? = nil
+    @State private var levelIntroFillProgress: CGFloat = 0.0
+    @State private var lastPresentedIntroLevel: Int = 0
+    @State private var starterInputUnlockAt: Double = 0.0
     @State private var lastOutcomeFlash: Color?
     @State private var lastOutcomeWasCorrect: Bool = true
     @State private var lastSwipeMatched: Bool = true
@@ -24,7 +30,22 @@ struct SpeedMatchGameView: View {
         self._engine = State(initialValue: SpeedMatchEngine(seed: session.seed, difficulty: session.config.difficulty))
     }
 
+    private var levelRuleTitle: String {
+        engine.nBack == 1
+            ? "Match the previous card"
+            : "Match \(engine.nBack) cards back"
+    }
+
+    private var levelRuleSubtitle: String {
+        engine.nBack == 1
+            ? "Remember the first card, then tap YES or NO."
+            : "Memorize the next \(engine.nBack) cards, then compare \(engine.nBack) back."
+    }
+
     private var promptText: String {
+        if showingLevelIntro {
+            return "Level \(engine.level) · \(levelRuleTitle)"
+        }
         if !engine.hasStartedMatching {
             return "Memorize card \(engine.primingCardNumber) of \(engine.nBack)"
         }
@@ -54,7 +75,7 @@ struct SpeedMatchGameView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.84)
 
-                if !engine.hasStartedMatching && engine.nBack > 1 {
+                if !showingLevelIntro && !engine.hasStartedMatching && engine.nBack > 1 {
                     if engine.nBack <= 6 {
                         HStack(spacing: 4) {
                             ForEach(0..<engine.nBack, id: \.self) { idx in
@@ -107,28 +128,38 @@ struct SpeedMatchGameView: View {
                             .scaleEffect(discardBump ? 1.05 : 1.0)
                     }
 
-                    activeCard(
-                        symbol: engine.currentSymbol,
-                        cardNumber: engine.cardIndex + 1,
-                        isStarter: !engine.hasStartedMatching,
-                        primingNumber: engine.primingCardNumber,
-                        nBack: engine.nBack,
-                        width: cardW,
-                        height: cardH
-                    )
-                    .id(engine.cardIndex)
-                    .transition(
-                        isMotionOff
-                            ? .identity
-                            : .asymmetric(
-                                insertion: .move(edge: .trailing)
-                                    .combined(with: .scale(scale: 0.87))
-                                    .combined(with: .opacity),
-                                removal: .move(edge: .leading)
-                                    .combined(with: .scale(scale: 0.84))
-                                    .combined(with: .opacity)
+                    if showingLevelIntro {
+                        levelIntroCard(width: cardW, height: cardH)
+                            .id("level-intro-\(engine.level)")
+                            .transition(
+                                isMotionOff
+                                    ? .identity
+                                    : .scale(scale: 0.92).combined(with: .opacity)
                             )
-                    )
+                    } else {
+                        activeCard(
+                            symbol: engine.currentSymbol,
+                            cardNumber: engine.cardIndex + 1,
+                            isStarter: !engine.hasStartedMatching,
+                            primingNumber: engine.primingCardNumber,
+                            nBack: engine.nBack,
+                            width: cardW,
+                            height: cardH
+                        )
+                        .id(engine.cardIndex)
+                        .transition(
+                            isMotionOff
+                                ? .identity
+                                : .asymmetric(
+                                    insertion: .move(edge: .trailing)
+                                        .combined(with: .scale(scale: 0.87))
+                                        .combined(with: .opacity),
+                                    removal: .move(edge: .leading)
+                                        .combined(with: .scale(scale: 0.84))
+                                        .combined(with: .opacity)
+                                )
+                        )
+                    }
 
                     if let flashColor = lastOutcomeFlash {
                         RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -153,12 +184,21 @@ struct SpeedMatchGameView: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("brain.stage")
             .onTapGesture {
-                if !engine.hasStartedMatching && canInteract {
+                guard canInteract else { return }
+                if showingLevelIntro {
+                    dismissLevelIntroAndDeal(triggeredAutomatically: false)
+                } else if !engine.hasStartedMatching {
                     advanceStarter(triggeredAutomatically: false)
                 }
             }
 
-            if !engine.hasStartedMatching && session.phase == .playing {
+            if showingLevelIntro && session.phase == .playing {
+                Text("Dealing Level \(engine.level) cards… or tap to start now")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(ArcadeTheme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+            } else if !engine.hasStartedMatching && session.phase == .playing {
                 Text(engine.primingCardNumber < engine.nBack ? "Showing next starter… or tap card" : "Dealing match card… or tap card")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(ArcadeTheme.textSecondary)
@@ -172,7 +212,42 @@ struct SpeedMatchGameView: View {
             }
 
             Group {
-                if engine.hasStartedMatching {
+                if showingLevelIntro {
+                    BrainTouchButton(
+                        accessibilityLabel: "Start Level \(engine.level), \(levelRuleTitle)",
+                        accessibilityId: "speedMatch.continueLevelButton",
+                        isEnabled: canInteract,
+                        onTouchDown: { dismissLevelIntroAndDeal(triggeredAutomatically: false) }
+                    ) { pressed in
+                        ZStack(alignment: .bottomLeading) {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(Color(hex: 0xFCD34D).opacity(pressed ? 0.84 : 1.0))
+
+                            if !isMotionOff && session.phase == .playing {
+                                GeometryReader { barGeo in
+                                    Rectangle()
+                                        .fill(Color(hex: 0x92400E).opacity(0.28))
+                                        .frame(width: barGeo.size.width * levelIntroFillProgress, height: 5)
+                                        .frame(maxHeight: .infinity, alignment: .bottom)
+                                }
+                            }
+
+                            HStack(spacing: 8) {
+                                Text("Deal Level \(engine.level) cards")
+                                    .font(.system(size: 17, weight: .black))
+                                Image(systemName: "play.circle.fill")
+                                    .font(.system(size: 19, weight: .bold))
+                            }
+                            .foregroundStyle(ArcadeTheme.inkOnGold)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 60)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.45), lineWidth: 1.2))
+                        .shadow(color: Color.black.opacity(pressed ? 0.14 : 0.32), radius: pressed ? 4 : 10, y: pressed ? 2 : 5)
+                    }
+                } else if engine.hasStartedMatching {
                     HStack(spacing: 12) {
                         BrainTouchButton(
                             accessibilityLabel: "No Match",
@@ -281,37 +356,53 @@ struct SpeedMatchGameView: View {
         }
         .onChange(of: session.phase) { _, newPhase in
             if newPhase == .playing && !engine.hasStartedMatching && !session.isLocalEliminated {
-                scheduleStarterAdvance()
+                if lastPresentedIntroLevel != engine.level {
+                    presentLevelIntro(completedLevel: nil)
+                } else if !showingLevelIntro {
+                    scheduleStarterAdvance()
+                }
             } else if newPhase != .playing {
                 autoBeginTask?.cancel()
+                levelIntroTask?.cancel()
                 starterFillProgress = 0.0
+                levelIntroFillProgress = 0.0
             }
         }
         .onChange(of: session.isLocalEliminated) { _, eliminated in
             if eliminated {
                 autoBeginTask?.cancel()
+                levelIntroTask?.cancel()
                 starterFillProgress = 0.0
+                levelIntroFillProgress = 0.0
             }
         }
         .onAppear {
             if canInteract && !engine.hasStartedMatching {
-                scheduleStarterAdvance()
+                if lastPresentedIntroLevel != engine.level {
+                    presentLevelIntro(completedLevel: nil)
+                } else if !showingLevelIntro {
+                    scheduleStarterAdvance()
+                }
             }
         }
         .onDisappear {
             autoBeginTask?.cancel()
+            levelIntroTask?.cancel()
             deckEffectTask?.cancel()
         }
     }
 
     private var soloModeToggle: some View {
-        HStack(spacing: 3) {
-            modeOptionButton(title: "60s", systemImage: "timer", isSelected: !session.usesLives) {
+        let secs = Int((session.config.durationSeconds > 0 ? session.config.durationSeconds : 60.0).rounded())
+        let lives = session.config.livesCount ?? max(1, session.maxLives > 0 ? session.maxLives : 3)
+        let livesLabel = lives == 1 ? "1 Life" : "\(lives) Lives"
+        return HStack(spacing: 3) {
+            modeOptionButton(title: "\(secs)s", systemImage: "timer", isSelected: !session.usesLives) {
                 guard session.usesLives else { return }
                 ArcadeFeedback.shared.playButtonTap()
                 session.switchSoloMode(useLives: false)
             }
-            modeOptionButton(title: "3 Lives", systemImage: "heart.fill", isSelected: session.usesLives) {
+            modeOptionButton(title: livesLabel, systemImage: "heart.fill", isSelected: session.usesLives) {
                 guard !session.usesLives else { return }
                 ArcadeFeedback.shared.playButtonTap()
                 session.switchSoloMode(useLives: true)
@@ -526,22 +617,155 @@ struct SpeedMatchGameView: View {
             )
     }
 
+    private func levelIntroCard(width: CGFloat, height: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 24, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [Color(hex: 0x2C181C), Color(hex: 0x170D12)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .frame(width: width, height: height)
+            .overlay(
+                RoundedRectangle(cornerRadius: 19, style: .continuous)
+                    .strokeBorder(Color(hex: 0xFCD34D).opacity(0.38), lineWidth: 1.2)
+                    .padding(6)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(Color(hex: 0xFCD34D).opacity(0.75), lineWidth: 1.6)
+            )
+            .shadow(color: Color.black.opacity(0.45), radius: 16, y: 8)
+            .overlay(
+                VStack(spacing: 8) {
+                    if let completed = levelIntroCompletedLevel {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("LEVEL \(completed) COMPLETE")
+                                .font(.system(size: 11, weight: .black))
+                                .tracking(0.8)
+                        }
+                        .foregroundStyle(ArcadeTheme.stageInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3)
+                        .background(ArcadeTheme.mint, in: Capsule())
+                    } else {
+                        Text("\(engine.nBack)-BACK RULE")
+                            .font(.system(size: 11, weight: .black))
+                            .tracking(0.8)
+                            .foregroundStyle(ArcadeTheme.inkOnGold)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 3)
+                            .background(Color(hex: 0xFCD34D), in: Capsule())
+                    }
+
+                    Text("LEVEL \(engine.level)")
+                        .font(.system(size: 32, weight: .black))
+                        .fontWidth(.condensed)
+                        .foregroundStyle(Color(hex: 0xFEF3C7))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+
+                    Text(levelRuleTitle)
+                        .font(.system(size: 16.5, weight: .black))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.84)
+
+                    Text(levelRuleSubtitle)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.76))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.82)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+            )
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("speedMatch.levelIntroCard")
+    }
+
     private func resetEngine() {
         autoBeginTask?.cancel()
+        levelIntroTask?.cancel()
         deckEffectTask?.cancel()
         lastOutcomeFlash = nil
         discardBump = false
         starterFillProgress = 0.0
+        levelIntroFillProgress = 0.0
         matchingInputUnlockAt = 0.0
+        starterInputUnlockAt = 0.0
         levelUpShimmer = false
+        levelIntroCompletedLevel = nil
+        lastPresentedIntroLevel = 0
+        showingLevelIntro = !ArcadeTheme.isUITestQuiesce
         engine = SpeedMatchEngine(seed: session.seed, difficulty: session.config.difficulty)
         if canInteract {
-            scheduleStarterAdvance()
+            presentLevelIntro(completedLevel: nil)
         }
+    }
+
+    private func presentLevelIntro(completedLevel: Int?) {
+        autoBeginTask?.cancel()
+        levelIntroTask?.cancel()
+        starterFillProgress = 0.0
+        levelIntroFillProgress = 0.0
+        lastPresentedIntroLevel = engine.level
+        levelIntroCompletedLevel = completedLevel
+
+        guard !ArcadeTheme.isUITestQuiesce else {
+            showingLevelIntro = false
+            engine.beginMatching()
+            return
+        }
+
+        if isMotionOff {
+            showingLevelIntro = true
+        } else {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.80)) {
+                showingLevelIntro = true
+            }
+        }
+
+        let delaySeconds: Double = completedLevel == nil ? 1.55 : 1.95
+        let delayNs = UInt64(delaySeconds * 1_000_000_000.0)
+        if !isMotionOff {
+            withAnimation(.linear(duration: delaySeconds)) {
+                levelIntroFillProgress = 1.0
+            }
+        }
+        levelIntroTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: delayNs)
+            guard !Task.isCancelled else { return }
+            if showingLevelIntro && canInteract {
+                dismissLevelIntroAndDeal(triggeredAutomatically: true)
+            }
+        }
+    }
+
+    private func dismissLevelIntroAndDeal(triggeredAutomatically: Bool) {
+        guard showingLevelIntro, canInteract else { return }
+        levelIntroTask?.cancel()
+        levelIntroFillProgress = 0.0
+        starterInputUnlockAt = triggeredAutomatically ? MonotonicClock.nowSeconds() + 0.18 : MonotonicClock.nowSeconds() + 0.14
+        if isMotionOff {
+            showingLevelIntro = false
+        } else {
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.80)) {
+                showingLevelIntro = false
+            }
+        }
+        ArcadeFeedback.shared.playKeyClick()
+        scheduleStarterAdvance()
     }
 
     private func scheduleStarterAdvance() {
         autoBeginTask?.cancel()
+        guard !showingLevelIntro else { return }
         guard !ArcadeTheme.isUITestQuiesce else {
             engine.beginMatching()
             return
@@ -557,14 +781,17 @@ struct SpeedMatchGameView: View {
         autoBeginTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: delayNs)
             guard !Task.isCancelled else { return }
-            if !engine.hasStartedMatching && canInteract {
+            if !showingLevelIntro && !engine.hasStartedMatching && canInteract {
                 advanceStarter(triggeredAutomatically: true)
             }
         }
     }
 
     private func advanceStarter(triggeredAutomatically: Bool) {
-        guard !engine.hasStartedMatching, canInteract else { return }
+        guard !showingLevelIntro, !engine.hasStartedMatching, canInteract else { return }
+        if !triggeredAutomatically && MonotonicClock.nowSeconds() < starterInputUnlockAt {
+            return
+        }
         autoBeginTask?.cancel()
         starterFillProgress = 0.0
         lastSwipeMatched = true
@@ -590,7 +817,7 @@ struct SpeedMatchGameView: View {
     }
 
     private func submit(matches: Bool) {
-        guard canInteract, engine.hasStartedMatching else { return }
+        guard canInteract, !showingLevelIntro, engine.hasStartedMatching else { return }
         guard MonotonicClock.nowSeconds() >= matchingInputUnlockAt else { return }
         lastSwipeMatched = matches
         let outcome: SpeedMatchAnswerOutcome?
@@ -608,11 +835,11 @@ struct SpeedMatchGameView: View {
                 session.recordCorrect(
                     points: pts + 100,
                     roundCompleted: true,
-                    feedbackText: "LEVEL \(outcome.newLevel)! \(outcome.newLevel) CARDS BACK"
+                    feedbackText: "LEVEL \(outcome.newLevel)! MATCH \(outcome.newLevel) CARDS BACK"
                 )
                 triggerDeckEffect(flash: ArcadeTheme.gold, wasCorrect: true, didLevelUp: true)
                 if canInteract {
-                    scheduleStarterAdvance()
+                    presentLevelIntro(completedLevel: outcome.previousLevel)
                 }
             } else {
                 session.recordCorrect(

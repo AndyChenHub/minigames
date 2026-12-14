@@ -65,7 +65,7 @@ public struct WantedGameView: View {
                     onPlayAgain: {
                         guard case .finished = viewModel.phase else { return }
                         if viewModel.mode == .soloArcade {
-                            viewModel.startSoloArcade()
+                            viewModel.startSoloArcade(config: viewModel.activeConfig)
                         } else if viewModel.isHost {
                             viewModel.startMultiplayerAsHost()
                         }
@@ -232,22 +232,37 @@ public struct WantedGameView: View {
 
             // Center WANTED Poster Portrait Frame
             HStack(spacing: 10) {
-                // Left timer column with per-second urgency pulse & -3s nudge
+                // Left timer / lives column
                 VStack(spacing: 2) {
-                    Text("TIME")
-                        .font(.system(size: 11, weight: .black))
-                        .foregroundStyle(posterMutedInk)
-                    Text(String(format: "%.1f", displayedRemainingSeconds))
-                        .font(.system(size: 24, weight: .black, design: .monospaced))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.76)
-                        .foregroundStyle(
-                            viewModel.remainingSeconds <= 5.0
-                                ? Color(red: 0.72, green: 0.05, blue: 0.05)
-                                : posterInk
-                        )
-                        .scaleEffect(timerPulseScale)
+                    if viewModel.usesLives {
+                        Text("LIVES")
+                            .font(.system(size: 11, weight: .black))
+                            .foregroundStyle(posterMutedInk)
+                        HStack(spacing: 3) {
+                            ForEach(0..<max(1, viewModel.maxLives), id: \.self) { idx in
+                                let alive = idx < viewModel.remainingLives
+                                Image(systemName: alive ? "heart.fill" : "heart")
+                                    .font(.system(size: viewModel.maxLives >= 5 ? 12 : 15, weight: .black))
+                                    .foregroundStyle(alive ? Color(red: 0.78, green: 0.08, blue: 0.08) : posterMutedInk.opacity(0.32))
+                            }
+                        }
+                        .frame(minHeight: 28)
+                    } else {
+                        Text("TIME")
+                            .font(.system(size: 11, weight: .black))
+                            .foregroundStyle(posterMutedInk)
+                        Text(String(format: "%.1f", displayedRemainingSeconds))
+                            .font(.system(size: 24, weight: .black, design: .monospaced))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.76)
+                            .foregroundStyle(
+                                viewModel.remainingSeconds <= 5.0
+                                    ? Color(red: 0.72, green: 0.05, blue: 0.05)
+                                    : posterInk
+                            )
+                            .scaleEffect(timerPulseScale)
+                    }
                 }
                 .overlay(alignment: .topTrailing) {
                     if penaltyToastOpacity > 0.01 {
@@ -398,20 +413,22 @@ public struct WantedGameView: View {
             }
             .padding(.horizontal, 12)
 
-            // Slim countdown progress bar along bottom edge of poster
-            GeometryReader { geo in
-                let fraction = max(0, min(1, viewModel.remainingSeconds / max(1, viewModel.maxTimerSeconds)))
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.black.opacity(0.28))
-                    Capsule()
-                        .fill(viewModel.remainingSeconds <= 5.0 ? Color(red: 0.80, green: 0.08, blue: 0.08) : Color.white)
-                        .frame(width: geo.size.width * fraction)
-                        .animation(isMotionOff ? nil : .linear(duration: 0.10), value: fraction)
+            // Slim countdown progress bar along bottom edge of poster (timed mode only)
+            if !viewModel.usesLives {
+                GeometryReader { geo in
+                    let fraction = max(0, min(1, viewModel.remainingSeconds / max(1, viewModel.maxTimerSeconds)))
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.black.opacity(0.28))
+                        Capsule()
+                            .fill(viewModel.remainingSeconds <= 5.0 ? Color(red: 0.80, green: 0.08, blue: 0.08) : Color.white)
+                            .frame(width: geo.size.width * fraction)
+                            .animation(isMotionOff ? nil : .linear(duration: 0.10), value: fraction)
+                    }
                 }
+                .frame(height: 5)
+                .padding(.horizontal, 16)
             }
-            .frame(height: 5)
-            .padding(.horizontal, 16)
         }
         .padding(.top, 2)
         .padding(.bottom, 9)
@@ -1194,7 +1211,7 @@ public struct WantedGameView: View {
     private func roundRevealCard(_ banner: RoundRevealBanner) -> some View {
         VStack(spacing: 4) {
             if banner.timedOut {
-                Text("TIME'S UP")
+                Text(viewModel.usesLives ? "OUT OF LIVES" : "TIME'S UP")
                     .font(.system(size: 21, weight: .black))
                     .fontWidth(.condensed)
                     .foregroundStyle(ArcadeTheme.coral)

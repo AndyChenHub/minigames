@@ -225,10 +225,22 @@ public struct OverloadGameView: View {
             Spacer(minLength: 4)
 
             HStack(spacing: 6) {
+                if let rem = viewModel.remainingSeconds {
+                    let secs = max(0, Int(ceil(rem)))
+                    HStack(spacing: 3) {
+                        Image(systemName: "timer")
+                            .font(.system(size: 11.5, weight: .bold))
+                        Text("\(secs)s")
+                            .font(.system(size: 13.5, weight: .black, design: .monospaced))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(secs <= 10 ? ArcadeTheme.coral : ArcadeTheme.gold)
+                    .padding(.trailing, 4)
+                }
                 ForEach(0..<maxShields, id: \.self) { index in
                     let intact = index < shields
                     Image(systemName: intact ? "shield.fill" : "shield")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.system(size: maxShields >= 5 ? 12 : 14, weight: .bold))
                         .foregroundStyle(intact ? Color(hex: 0xF43F5E) : Color.white.opacity(0.24))
                 }
             }

@@ -50,6 +50,9 @@ public final class WantedViewModel: ObservableObject {
     @Published public private(set) var currentLevel: Int = 1
     @Published public private(set) var remainingSeconds: Double = 30.0
     @Published public private(set) var maxTimerSeconds: Double = 30.0
+    @Published public private(set) var usesLives: Bool = false
+    @Published public private(set) var maxLives: Int = 0
+    @Published public private(set) var remainingLives: Int = 0
     @Published public private(set) var standings: [PlayerMatchStats] = []
     @Published public private(set) var tapEffects: [TapFeedbackEffect] = []
     @Published public private(set) var isTapLockedOut: Bool = false
@@ -128,6 +131,10 @@ public final class WantedViewModel: ObservableObject {
 
     public var isHost: Bool {
         mode == .multiplayerHost
+    }
+
+    public var activeConfig: WantedMatchConfig {
+        matchConfig
     }
 
     /// Computes exact deterministic elapsed seconds for the current board at a given monotonic clock time.
@@ -254,6 +261,9 @@ public final class WantedViewModel: ObservableObject {
         currentRoundNumber = 1
         totalRounds = 999
         currentLevel = config.startingLevel
+        usesLives = config.useLivesMode
+        maxLives = config.useLivesMode ? config.livesCount : 0
+        remainingLives = maxLives
         internalRemainingSeconds = config.soloStartingClockSeconds
         remainingSeconds = config.soloStartingClockSeconds
         maxTimerSeconds = max(50.0, config.soloStartingClockSeconds)
@@ -295,6 +305,9 @@ public final class WantedViewModel: ObservableObject {
         totalRounds = matchConfig.totalRounds
         currentRoundNumber = 1
         currentLevel = matchConfig.startingLevel
+        usesLives = false
+        maxLives = 0
+        remainingLives = 0
         maxTimerSeconds = matchConfig.roundTimeLimitSeconds
         internalRemainingSeconds = matchConfig.roundTimeLimitSeconds
         remainingSeconds = matchConfig.roundTimeLimitSeconds
@@ -386,6 +399,9 @@ public final class WantedViewModel: ObservableObject {
         totalRounds = config.totalRounds
         currentRoundNumber = 1
         currentLevel = config.startingLevel
+        usesLives = false
+        maxLives = 0
+        remainingLives = 0
         maxTimerSeconds = config.roundTimeLimitSeconds
         internalRemainingSeconds = config.roundTimeLimitSeconds
         remainingSeconds = config.roundTimeLimitSeconds
@@ -524,12 +540,20 @@ public final class WantedViewModel: ObservableObject {
                 soloStreak = 0
                 soloWrongTaps += 1
                 soloScore = max(0, soloScore - WantedScoring.wrongTapPenaltyPoints)
-                internalRemainingSeconds = max(0.0, internalRemainingSeconds - 3.0)
-                remainingSeconds = internalRemainingSeconds
-                lastTimerPenaltyAtMonotonic = nowSec
-                updateSoloStandings()
-                if internalRemainingSeconds <= 0.01 {
-                    beginSoloTimeoutReveal()
+                if usesLives {
+                    remainingLives = max(0, remainingLives - 1)
+                    updateSoloStandings()
+                    if remainingLives <= 0 {
+                        beginSoloTimeoutReveal()
+                    }
+                } else {
+                    internalRemainingSeconds = max(0.0, internalRemainingSeconds - 3.0)
+                    remainingSeconds = internalRemainingSeconds
+                    lastTimerPenaltyAtMonotonic = nowSec
+                    updateSoloStandings()
+                    if internalRemainingSeconds <= 0.01 {
+                        beginSoloTimeoutReveal()
+                    }
                 }
             case .multiplayerHost, .multiplayerClient:
                 triggerMultiplayerLockout()
@@ -671,6 +695,7 @@ public final class WantedViewModel: ObservableObject {
 
     private func startSoloClockLoop() {
         clockTickTask?.cancel()
+        guard !usesLives else { return }
         let epochCopy = currentEpoch
         let sleepNs: UInt64 = ArcadeTheme.isUITestQuiesce ? 1_000_000_000 : 33_000_000
         clockTickTask = Task { [weak self] in
@@ -736,9 +761,15 @@ public final class WantedViewModel: ObservableObject {
         )
         soloScore += awarded
 
-        let bonusTime = board.levelSpec.soloTimeBonusSeconds
-        internalRemainingSeconds = min(maxTimerSeconds, internalRemainingSeconds + bonusTime)
-        remainingSeconds = internalRemainingSeconds
+        let bonusTime: Double?
+        if usesLives {
+            bonusTime = nil
+        } else {
+            let bonus = board.levelSpec.soloTimeBonusSeconds
+            internalRemainingSeconds = min(maxTimerSeconds, internalRemainingSeconds + bonus)
+            remainingSeconds = internalRemainingSeconds
+            bonusTime = bonus
+        }
         updateSoloStandings()
 
         revealFrozenElapsed = elapsedSec
@@ -1224,7 +1255,9 @@ public final class WantedViewModel: ObservableObject {
         shakeTrigger += 1
         lastWrongEntityIndex = entityIndex
         lastWrongAtMonotonic = now
-        let penaltyLabel = (mode == .soloArcade) ? "-3s · -100" : "-100"
+        let penaltyLabel = (mode == .soloArcade)
+            ? (usesLives ? "-1 LIFE · -100" : "-3s · -100")
+            : "-100"
         spawnTapEffect(x: x, y: y, isCorrect: false, label: penaltyLabel)
     }
 

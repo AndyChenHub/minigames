@@ -36,6 +36,14 @@ public struct OverloadResultsView: View {
 
     private var outcomeSubtitle: String {
         if summary.victory {
+            if viewModel.config.durationSeconds != nil {
+                if summary.sectorsCleared == 0 {
+                    let fixUnit = summary.totalFixes == 1 ? "fix" : "fixes"
+                    return "Timed shift complete · \(summary.totalFixes) \(fixUnit) logged"
+                }
+                let sectorUnit = summary.sectorsCleared == 1 ? "sector" : "sectors"
+                return "Timed shift complete · \(summary.sectorsCleared) \(sectorUnit) cleared"
+            }
             let count = max(1, summary.sectorsCleared)
             return count == 1 ? "Sector 1 held cleanly" : "All \(count) sectors held cleanly"
         }
@@ -138,14 +146,15 @@ public struct OverloadResultsView: View {
     // MARK: - Shift Metrics
 
     private var metricsBar: some View {
-        HStack(spacing: 0) {
+        let totalShields = viewModel.snapshot?.maxShields ?? viewModel.config.maxShields
+        return HStack(spacing: 0) {
             metricColumn(value: "\(summary.sectorsCleared)", label: "Cleared")
             verticalDivider
             metricColumn(value: "\(summary.totalFixes)", label: "Fixes")
             verticalDivider
             metricColumn(value: "x\(summary.bestCombo)", label: "Best streak")
             verticalDivider
-            metricColumn(value: "\(summary.shieldsRemaining)/\(OverloadRules.maxShields)", label: "Shields")
+            metricColumn(value: "\(summary.shieldsRemaining)/\(totalShields)", label: "Shields")
         }
         .padding(.vertical, 14)
         .consolePanel(cornerRadius: 18, fill: ArcadeTheme.surfaceRaised, borderColor: outcomeAccent.opacity(0.28))
@@ -360,7 +369,9 @@ public struct OverloadResultsView: View {
                     ArcadeFeedback.shared.playButtonTap()
                     let nextConfig = OverloadConfig(
                         difficulty: selectedDifficulty,
-                        targetSectors: selectedTargetSectors
+                        targetSectors: selectedTargetSectors,
+                        maxShields: viewModel.config.maxShields,
+                        durationSeconds: viewModel.config.durationSeconds
                     )
                     onPlayAgain(nextConfig)
                 } label: {

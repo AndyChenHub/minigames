@@ -32,6 +32,9 @@ public final class MathleticsViewModel: ObservableObject {
     @Published public private(set) var typedInput: String = ""
     @Published public private(set) var remainingSeconds: Double = 60.0
     @Published public private(set) var maxDurationSeconds: Double = 60.0
+    @Published public private(set) var usesLives: Bool = false
+    @Published public private(set) var maxLives: Int = 0
+    @Published public private(set) var remainingLives: Int = 0
     @Published public private(set) var level: Int = 2
     @Published public private(set) var standings: [MathleticsPlayerProgress] = []
     @Published public private(set) var answerFeedback: MathleticsAnswerFeedback? = nil
@@ -92,9 +95,11 @@ public final class MathleticsViewModel: ObservableObject {
     public var isHost: Bool { mode == .multiplayerHost }
     public var canRestart: Bool { mode == .solo || mode == .multiplayerHost }
     public var raceStartMonotonicSeconds: Double { raceLocalStartSeconds }
+    public var activeConfig: MathleticsConfig { matchConfig }
 
     public var isStandardSoloConfig: Bool {
         mode == .solo
+            && !usesLives
             && level == MathleticsConfig.standard.level
             && abs(maxDurationSeconds - MathleticsConfig.standard.durationSeconds) < 0.5
     }
@@ -137,6 +142,9 @@ public final class MathleticsViewModel: ObservableObject {
         let seed = UInt64.random(in: 1...UInt64.max)
         engine = MathleticsEngine(seed: seed, level: config.level)
         level = engine.level
+        usesLives = config.useLivesMode
+        maxLives = config.useLivesMode ? config.livesCount : 0
+        remainingLives = maxLives
         maxDurationSeconds = config.durationSeconds
         remainingSeconds = config.durationSeconds
 
@@ -162,6 +170,9 @@ public final class MathleticsViewModel: ObservableObject {
         mode = .multiplayerHost
         phase = .readyLeadIn
         matchConfig = p2pSession.mathleticsConfig
+        usesLives = false
+        maxLives = 0
+        remainingLives = 0
         maxDurationSeconds = matchConfig.durationSeconds
         remainingSeconds = matchConfig.durationSeconds
         currentEpoch = UInt64(Date().timeIntervalSince1970 * 1000) ^ UInt64.random(in: 1...UInt64.max)
@@ -238,6 +249,9 @@ public final class MathleticsViewModel: ObservableObject {
         countdownNumber = payload.leadInMs > 0 ? max(1, min(3, Int(ceil(Double(payload.leadInMs) / 1000.0)))) : 0
         currentEpoch = payload.epoch
         matchConfig = payload.config
+        usesLives = false
+        maxLives = 0
+        remainingLives = 0
         maxDurationSeconds = payload.config.durationSeconds
         remainingSeconds = payload.config.durationSeconds
         engine = MathleticsEngine(seed: payload.seed, level: payload.config.level)
@@ -372,10 +386,21 @@ public final class MathleticsViewModel: ObservableObject {
             wrongCooldownEndsAt = now + Self.wrongSubmitCooldownSeconds
             scheduleWrongCooldownClear(after: Self.wrongSubmitCooldownSeconds)
             ArcadeFeedback.shared.playWrong()
-            flashFeedback(.wrong(correctionText: question.solvedText), durationNs: 550_000_000)
+            if mode == .solo && usesLives {
+                remainingLives = max(0, remainingLives - 1)
+                let suffix = remainingLives == 0 ? "OUT OF LIVES" : "\(remainingLives) LEFT"
+                flashFeedback(.wrong(correctionText: "\(question.solvedText) · \(suffix)"), durationNs: 600_000_000)
+            } else {
+                flashFeedback(.wrong(correctionText: question.solvedText), durationNs: 550_000_000)
+            }
         }
 
         applyLocalProgressImmediately()
+
+        if mode == .solo && usesLives && remainingLives <= 0 {
+            finishSoloRace()
+            return
+        }
 
         if mode != .solo {
             sendProgressImmediately()
@@ -559,6 +584,7 @@ public final class MathleticsViewModel: ObservableObject {
 
     private func startClockLoop() {
         clockTickTask?.cancel()
+        guard !(mode == .solo && usesLives) else { return }
         let epochCopy = currentEpoch
         let sleepNs: UInt64 = ArcadeTheme.isUITestQuiesce ? 1_000_000_000 : 50_000_000
 

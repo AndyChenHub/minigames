@@ -139,7 +139,8 @@ public final class BrainSessionViewModel: ObservableObject {
         return BrainMatchConfig(
             difficulty: base.difficulty,
             durationSeconds: base.durationSeconds,
-            useLivesMode: saved
+            useLivesMode: saved,
+            livesCount: base.livesCount
         )
     }
 
@@ -147,7 +148,7 @@ public final class BrainSessionViewModel: ObservableObject {
         UserDefaults.standard.set(useLives, forKey: modePreferenceKey(for: id))
     }
 
-    /// Switches between untimed 3-lives mode and timed mode for the active solo game and restarts cleanly.
+    /// Switches between untimed lives mode and timed mode for the active solo game and restarts cleanly.
     public func switchSoloMode(useLives: Bool) {
         guard mode == .solo else { return }
         saveSoloModePreference(useLives: useLives, for: gameId)
@@ -155,7 +156,8 @@ public final class BrainSessionViewModel: ObservableObject {
         let nextConfig = BrainMatchConfig(
             difficulty: config.difficulty,
             durationSeconds: preservedDuration,
-            useLivesMode: useLives
+            useLivesMode: useLives,
+            livesCount: config.livesCount
         )
         startSolo(gameId: gameId, config: nextConfig)
     }

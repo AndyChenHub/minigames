@@ -192,20 +192,23 @@ struct BrainTopHUD: View {
             .layoutPriority(1)
 
             if session.mode == .solo {
+                let menuDurationSecs = Int((session.config.durationSeconds > 0 ? session.config.durationSeconds : 60.0).rounded())
+                let menuLivesCount = session.config.livesCount ?? max(1, session.maxLives > 0 ? session.maxLives : 3)
+                let menuLivesText = menuLivesCount == 1 ? "1 Life (No Timer)" : "\(menuLivesCount) Lives (No Timer)"
                 Menu {
                     Button {
                         guard session.usesLives else { return }
                         ArcadeFeedback.shared.playButtonTap()
                         session.switchSoloMode(useLives: false)
                     } label: {
-                        Label("60s Timer", systemImage: session.usesLives ? "timer" : "checkmark")
+                        Label("\(menuDurationSecs)s Timer", systemImage: session.usesLives ? "timer" : "checkmark")
                     }
                     Button {
                         guard !session.usesLives else { return }
                         ArcadeFeedback.shared.playButtonTap()
                         session.switchSoloMode(useLives: true)
                     } label: {
-                        Label("3 Lives (No Timer)", systemImage: session.usesLives ? "checkmark" : "heart.fill")
+                        Label(menuLivesText, systemImage: session.usesLives ? "checkmark" : "heart.fill")
                     }
                 } label: {
                     ruleStatusPill(secs: secs, isUrgent: isUrgent, showModeChevron: true)
@@ -218,7 +221,7 @@ struct BrainTopHUD: View {
                         ? "\(session.remainingLives) of \(session.maxLives) lives remaining"
                         : "\(secs) seconds remaining"
                 )
-                .accessibilityHint("Switch between 60-second timer and 3 lives")
+                .accessibilityHint("Switch between timed mode and lives mode")
                 .accessibilityIdentifier(session.usesLives ? "brain.livesBadge" : "brain.timerBadge")
                 .layoutPriority(2)
             } else {
@@ -241,11 +244,12 @@ struct BrainTopHUD: View {
         if session.usesLives {
             let isLastLife = session.remainingLives <= 1 && session.phase == .playing
             let heartColor = isLightTheme ? ArcadeTheme.stampRed : Color(red: 0.96, green: 0.30, blue: 0.35)
-            HStack(spacing: 3) {
+            let heartSize: CGFloat = session.maxLives >= 5 ? 10.5 : 12.5
+            HStack(spacing: session.maxLives >= 5 ? 2 : 3) {
                 ForEach(Array(0..<session.maxLives), id: \.self) { idx in
                     let isAlive = idx < session.remainingLives
                     Image(systemName: isAlive ? "heart.fill" : "heart")
-                        .font(.system(size: 12.5, weight: .black))
+                        .font(.system(size: heartSize, weight: .black))
                         .foregroundStyle(isAlive ? heartColor : textColor.opacity(0.28))
                         .scaleEffect(isAlive ? 1.0 : 0.82)
                 }
@@ -913,7 +917,10 @@ public struct BrainResultsView: View {
 
                     HStack(spacing: 8) {
                         let best = session.bestScore(for: session.gameId, usesLives: session.usesLives)
-                        let modeSuffix = session.usesLives ? "3 lives" : "\(Int(session.config.durationSeconds.rounded()))s"
+                        let livesValue = session.config.livesCount ?? max(1, session.maxLives)
+                        let modeSuffix = session.usesLives
+                            ? "\(livesValue) \(livesValue == 1 ? "life" : "lives")"
+                            : "\(Int(session.config.durationSeconds.rounded()))s"
                         if best > 0 {
                             Text("Best \(best) (\(modeSuffix))")
                                 .font(.system(size: 12, weight: .bold))
@@ -1010,6 +1017,8 @@ public struct BrainResultsView: View {
 
                 if session.mode == .solo {
                     let timedLabel = "\(Int((session.config.durationSeconds > 0 ? session.config.durationSeconds : 60.0).rounded()))s"
+                    let preservedLives = session.config.livesCount ?? 3
+                    let livesLabel = preservedLives == 1 ? "1 life" : "\(preservedLives) lives"
                     VStack(spacing: 10) {
                         HStack {
                             Text("Difficulty")
@@ -1034,7 +1043,7 @@ public struct BrainResultsView: View {
                             Spacer()
                             Picker("Mode", selection: $selectedUsesLives) {
                                 Text(timedLabel).tag(false)
-                                Text("3 lives").tag(true)
+                                Text(livesLabel).tag(true)
                             }
                             .pickerStyle(.segmented)
                             .frame(width: 170)
@@ -1049,6 +1058,8 @@ public struct BrainResultsView: View {
                 VStack(spacing: 10) {
                     if session.canRestart {
                         let preservedDuration = session.config.durationSeconds > 0 ? session.config.durationSeconds : 60.0
+                        let preservedLives = session.config.livesCount ?? max(1, session.maxLives > 0 ? session.maxLives : 3)
+                        let livesLabel = preservedLives == 1 ? "1 life" : "\(preservedLives) lives"
                         Button {
                             guard !didTapPlayAgain, session.phase == .finished else { return }
                             didTapPlayAgain = true
@@ -1058,7 +1069,8 @@ public struct BrainResultsView: View {
                                     BrainMatchConfig(
                                         difficulty: selectedDifficulty,
                                         durationSeconds: preservedDuration,
-                                        useLivesMode: selectedUsesLives
+                                        useLivesMode: selectedUsesLives,
+                                        livesCount: preservedLives
                                     )
                                 )
                             } else {
@@ -1068,11 +1080,12 @@ public struct BrainResultsView: View {
                             let retryLabel: String = {
                                 if session.mode == .solo {
                                     return selectedUsesLives
-                                        ? "Play again (3 lives)"
+                                        ? "Play again (\(livesLabel))"
                                         : "Play again (\(Int(preservedDuration.rounded()))s)"
                                 }
+                                let mpLivesLabel = session.maxLives == 1 ? "1 life" : "\(session.maxLives) lives"
                                 return session.usesLives
-                                    ? "Play again (\(session.maxLives) lives)"
+                                    ? "Play again (\(mpLivesLabel))"
                                     : "Play again (\(Int(preservedDuration.rounded()))s)"
                             }()
                             let buttonFg: Color = isLightTheme

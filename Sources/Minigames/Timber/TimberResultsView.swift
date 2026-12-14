@@ -75,7 +75,9 @@ public struct TimberResultsView: View {
 
                         Text(
                             viewModel.mode == .soloSprint
-                                ? "\(Int(viewModel.maxDurationSeconds.rounded()))s Timber! blitz complete"
+                                ? (viewModel.usesLives
+                                    ? "\(viewModel.maxLives) \(viewModel.maxLives == 1 ? "life" : "lives") · Timber! trial complete"
+                                    : "\(Int(viewModel.maxDurationSeconds.rounded()))s Timber! blitz complete")
                                 : "Final race standings"
                         )
                         .font(.system(size: 13.5, weight: .semibold, design: .rounded))

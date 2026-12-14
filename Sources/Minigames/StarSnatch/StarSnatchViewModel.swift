@@ -74,6 +74,7 @@ public final class StarSnatchViewModel: ObservableObject {
     @Published public private(set) var soloBestStreak: Int = 0
     @Published public private(set) var soloLives: Int = StarSnatchEngine.soloStartingLives
     @Published public private(set) var soloMaxLives: Int = StarSnatchEngine.soloStartingLives
+    @Published public private(set) var soloRemainingSeconds: Double? = nil
     @Published public private(set) var soloRoundsCleared: Int = 0
     @Published public private(set) var soloRunBestReactionMs: Int?
     @Published public private(set) var soloBestReactionMs: Int?
@@ -112,6 +113,8 @@ public final class StarSnatchViewModel: ObservableObject {
     private var roundAdvanceTask: Task<Void, Never>?
     private var goFlashTask: Task<Void, Never>?
     private var foulBannerTask: Task<Void, Never>?
+    private var soloClockTask: Task<Void, Never>?
+    private var soloTimerEndSeconds: Double = 0.0
 
     private static let bestReactionKey = "minigames.starSnatch.soloBestReactionMs"
     private static let bestRoundKey = "minigames.starSnatch.soloBestRound"
@@ -178,8 +181,9 @@ public final class StarSnatchViewModel: ObservableObject {
         self.soloScore = 0
         self.soloStreak = 0
         self.soloBestStreak = 0
-        self.soloLives = StarSnatchEngine.soloStartingLives
-        self.soloMaxLives = StarSnatchEngine.soloStartingLives
+        self.soloLives = config.soloLives
+        self.soloMaxLives = config.soloLives
+        self.soloRemainingSeconds = config.soloDurationSeconds
         self.soloRoundsCleared = 0
         self.soloRunBestReactionMs = nil
         self.lastOutcome = nil
@@ -231,6 +235,7 @@ public final class StarSnatchViewModel: ObservableObject {
 
         self.mode = .multiplayerHost
         self.config = activeConfig
+        self.soloRemainingSeconds = nil
         self.matchSeed = resolvedSeed
         self.roundIndex = 0
         self.currentRound = nil
@@ -319,6 +324,7 @@ public final class StarSnatchViewModel: ObservableObject {
         self.currentEpoch = payload.epoch
         self.mode = .multiplayerClient
         self.config = payload.config
+        self.soloRemainingSeconds = nil
         self.matchSeed = payload.seed
         self.roundIndex = 0
         self.currentRound = nil
@@ -437,10 +443,14 @@ public final class StarSnatchViewModel: ObservableObject {
         let now = MonotonicClock.nowSeconds()
         let pausedDuration = max(0.0, now - pausedAt)
         roundLocalStartSeconds += pausedDuration
+        if soloRemainingSeconds != nil {
+            soloTimerEndSeconds += pausedDuration
+        }
         isPaused = false
         pausedAtSeconds = nil
         pausedByBackground = false
         scheduleActiveRoundTimers(for: descriptor, expectedMode: .solo)
+        startSoloClockIfNeeded(epoch: currentEpoch)
     }
 
     // MARK: - 0ms Touch-Down Input
@@ -694,6 +704,41 @@ public final class StarSnatchViewModel: ObservableObject {
         }
 
         scheduleActiveRoundTimers(for: descriptor, expectedMode: expectedMode)
+        if expectedMode == .solo, descriptor.roundIndex == 0, let dur = config.soloDurationSeconds {
+            soloTimerEndSeconds = roundLocalStartSeconds + dur
+            soloRemainingSeconds = dur
+            startSoloClockIfNeeded(epoch: descriptor.epoch)
+        }
+    }
+
+    private func startSoloClockIfNeeded(epoch: UInt64) {
+        soloClockTask?.cancel()
+        guard mode == .solo, config.soloDurationSeconds != nil, !isPaused else { return }
+        let sleepNs: UInt64 = ArcadeTheme.isUITestQuiesce ? 1_000_000_000 : 100_000_000
+        soloClockTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: sleepNs)
+                guard !Task.isCancelled, let self, self.currentEpoch == epoch, self.mode == .solo, !self.isPaused, self.phase != .finished else {
+                    return
+                }
+                let rem = max(0.0, self.soloTimerEndSeconds - MonotonicClock.nowSeconds())
+                let prevWhole = Int(ceil(self.soloRemainingSeconds ?? rem))
+                let nextWhole = Int(ceil(rem))
+                if prevWhole != nextWhole || rem <= 0.001 {
+                    self.soloRemainingSeconds = rem
+                }
+                if rem <= 0.001 {
+                    self.cancelRoundTasks()
+                    self.phase = .finished
+                    if self.soloRoundsCleared >= 3 {
+                        ArcadeFeedback.shared.playVictory()
+                    } else {
+                        ArcadeFeedback.shared.playNeutralFinish()
+                    }
+                    return
+                }
+            }
+        }
     }
 
     private func scheduleActiveRoundTimers(for descriptor: SnatchRoundDescriptor, expectedMode: StarSnatchMode) {
@@ -825,17 +870,21 @@ public final class StarSnatchViewModel: ObservableObject {
 
         if isSolo {
             cancelStandoffAudioAndCueTasks()
-            soloLives = max(0, soloLives - 1)
+            let isTimedSolo = config.soloDurationSeconds != nil
+            if !isTimedSolo {
+                soloLives = max(0, soloLives - 1)
+            }
             soloStreak = 0
             soloScore = max(0, soloScore - StarSnatchEngine.foulPenaltyPoints)
             updateSoloStandingSnapshot(fouled: true)
 
             let headline = decoy != nil ? "Baited" : "Too early"
+            let penaltySuffix = isTimedSolo ? "-\(StarSnatchEngine.foulPenaltyPoints) pts" : "-1 life"
             let detail: String
             if let decoy {
-                detail = "\(StarSnatchEngine.decoyLabel(for: decoy)) fake-out · -1 life"
+                detail = "\(StarSnatchEngine.decoyLabel(for: decoy)) fake-out · \(penaltySuffix)"
             } else {
-                detail = "Wait for the gold bell · -1 life"
+                detail = "Wait for the gold bell · \(penaltySuffix)"
             }
             revealBanner = SnatchRevealBanner(
                 headline: headline,
@@ -981,14 +1030,18 @@ public final class StarSnatchViewModel: ObservableObject {
         guard isSolo, phase == .cueLive, currentEpoch == descriptor.epoch else { return }
         cancelStandoffAudioAndCueTasks()
         localFouledThisRound = true
-        soloLives = max(0, soloLives - 1)
+        let isTimedSolo = config.soloDurationSeconds != nil
+        if !isTimedSolo {
+            soloLives = max(0, soloLives - 1)
+        }
         soloStreak = 0
         foulFlashTrigger += 1
         updateSoloStandingSnapshot(fouled: true)
         ArcadeFeedback.shared.playHollowBonk()
 
         let windowMs = soloCurrentTargetWindowMs
-        let detail = actualMs.map { "\($0) ms · dome shut at \(windowMs) ms" } ?? "Dome shut at \(windowMs) ms · -1 life"
+        let missSuffix = isTimedSolo ? "streak reset" : "-1 life"
+        let detail = actualMs.map { "\($0) ms · dome shut at \(windowMs) ms" } ?? "Dome shut at \(windowMs) ms · \(missSuffix)"
         revealBanner = SnatchRevealBanner(
             headline: "Too slow",
             detail: detail,
@@ -1013,7 +1066,10 @@ public final class StarSnatchViewModel: ObservableObject {
                   self.phase != .finished else {
                 return
             }
-            if self.soloLives <= 0 {
+            let isTimedSolo = self.config.soloDurationSeconds != nil
+            if (!isTimedSolo && self.soloLives <= 0) || (isTimedSolo && (self.soloRemainingSeconds ?? 0) <= 0.001) {
+                self.soloClockTask?.cancel()
+                self.soloClockTask = nil
                 self.phase = .finished
                 if self.soloRoundsCleared >= 3 {
                     ArcadeFeedback.shared.playVictory()
@@ -1267,6 +1323,8 @@ public final class StarSnatchViewModel: ObservableObject {
         guard isSolo, !isPaused else { return }
         pausedAtSeconds = MonotonicClock.nowSeconds()
         isPaused = true
+        soloClockTask?.cancel()
+        soloClockTask = nil
         cancelStandoffAudioAndCueTasks()
     }
 
@@ -1398,6 +1456,8 @@ public final class StarSnatchViewModel: ObservableObject {
     private func cancelAllTasks() {
         startTask?.cancel()
         startTask = nil
+        soloClockTask?.cancel()
+        soloClockTask = nil
         cancelRoundTasks()
     }
 }
