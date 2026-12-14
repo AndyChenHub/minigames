@@ -75,6 +75,7 @@ public final class WantedViewModel: ObservableObject {
     private var matchConfig: WantedMatchConfig = .standard
     private var frozenTuning: OTAGameConfig.WantedTuning?
     private var cachedBoardKey: (epoch: UInt64, roundIndex: Int)?
+    private var pendingClientRoundKey: (epoch: UInt64, roundIndex: Int)?
     private var maxClaimTransitMs: Int = 260
     private var currentEpoch: UInt64 = 0
     private var currentRoundDescriptor: RoundDescriptor?
@@ -240,6 +241,7 @@ public final class WantedViewModel: ObservableObject {
         matchConfig = config
         frozenTuning = OTAAssetStore.shared.currentConfig()?.wanted
         cachedBoardKey = nil
+        pendingClientRoundKey = nil
         soloInitialLeadInMs = max(0, leadInMs)
         currentEpoch &+= 1
         currentRoundDescriptor = nil
@@ -279,8 +281,11 @@ public final class WantedViewModel: ObservableObject {
         matchConfig = p2pSession.matchConfig
         frozenTuning = OTAAssetStore.shared.currentConfig()?.wanted
         cachedBoardKey = nil
+        pendingClientRoundKey = nil
         currentEpoch = UInt64(Date().timeIntervalSince1970 * 1000) ^ UInt64.random(in: 1...UInt64.max)
         currentRoundDescriptor = nil
+        board = nil
+        targetAsset = nil
         disconnectBanner = nil
         lastWrongEntityIndex = nil
         lastWrongAtMonotonic = 0.0
@@ -290,6 +295,13 @@ public final class WantedViewModel: ObservableObject {
         totalRounds = matchConfig.totalRounds
         currentRoundNumber = 1
         currentLevel = matchConfig.startingLevel
+        maxTimerSeconds = matchConfig.roundTimeLimitSeconds
+        internalRemainingSeconds = matchConfig.roundTimeLimitSeconds
+        remainingSeconds = matchConfig.roundTimeLimitSeconds
+        isInitialCountdown = (matchLeadInMs >= 900)
+        countdownNumber = matchLeadInMs > 0 ? max(1, min(3, Int(ceil(Double(matchLeadInMs) / 1000.0)))) : 0
+        let openingSpec = WantedLevelSpec.spec(for: matchConfig.startingLevel, tuning: frozenTuning)
+        phase = .readyLeadIn(level: matchConfig.startingLevel, title: openingSpec.title)
 
         let maxPeerRtt = p2pSession.players.compactMap(\.pingMs).max() ?? 20
         let adaptiveWindowMs = UInt64(max(45, min(90, maxPeerRtt / 2 + 30)))
@@ -299,10 +311,11 @@ public final class WantedViewModel: ObservableObject {
         bindMultiplayerCallbacks()
         ArcadeFeedback.shared.prepareHaptics()
 
-        let roster = p2pSession.players
+        let roster = p2pSession.players.isEmpty ? [p2pSession.localProfile] : p2pSession.players
         let epochCopy = currentEpoch
         let configCopy = matchConfig
         let deckCopy = activeDeck
+        let initialLeadMs = matchLeadInMs
 
         startTask = Task { [weak self] in
             guard let self else { return }
@@ -318,17 +331,32 @@ public final class WantedViewModel: ObservableObject {
                 players: roster
             )
             guard !Task.isCancelled, self.currentEpoch == epochCopy, self.mode == .multiplayerHost else { return }
+
+            let round0 = self.makeRoundDescriptor(
+                epoch: epochCopy,
+                roundIndex: 0,
+                deck: deckCopy,
+                leadMs: initialLeadMs
+            )
+            if let round0 {
+                await self.arbiter.beginRound(round0, enableAutoTimeout: true)
+            }
+            guard !Task.isCancelled, self.currentEpoch == epochCopy, self.mode == .multiplayerHost else { return }
+
             self.standings = initialStandings
             self.p2pSession.broadcast(
                 .matchStarted(
                     epoch: epochCopy,
                     config: configCopy,
                     deck: deckCopy,
-                    standings: initialStandings
+                    standings: initialStandings,
+                    initialRound: round0
                 ),
                 reliable: true
             )
-            self.hostLaunchRound(roundIndex: 0)
+            if let round0 {
+                self.applySynchronizedRoundStart(round0, localStartMs: round0.hostStartUptimeMs)
+            }
         }
     }
 
@@ -338,7 +366,8 @@ public final class WantedViewModel: ObservableObject {
         epoch: UInt64,
         config: WantedMatchConfig,
         deck: [FaceAsset],
-        initialStandings: [PlayerMatchStats]
+        initialStandings: [PlayerMatchStats],
+        initialRound: RoundDescriptor? = nil
     ) {
         stopAllTasks()
         resetPauseState()
@@ -347,19 +376,33 @@ public final class WantedViewModel: ObservableObject {
         matchConfig = config
         frozenTuning = OTAAssetStore.shared.currentConfig()?.wanted
         cachedBoardKey = nil
+        pendingClientRoundKey = nil
         currentRoundDescriptor = nil
+        board = nil
+        targetAsset = nil
         let preferred = deck.isEmpty ? faceStore.deckForMatch(useRemoteSessionDeck: true) : deck
         activeDeck = resolvedPlayableDeck(preferred: preferred)
         standings = initialStandings
         totalRounds = config.totalRounds
         currentRoundNumber = 1
         currentLevel = config.startingLevel
+        maxTimerSeconds = config.roundTimeLimitSeconds
+        internalRemainingSeconds = config.roundTimeLimitSeconds
+        remainingSeconds = config.roundTimeLimitSeconds
+        isInitialCountdown = true
+        countdownNumber = 3
+        let openingSpec = WantedLevelSpec.spec(for: config.startingLevel, tuning: frozenTuning)
+        phase = .readyLeadIn(level: config.startingLevel, title: openingSpec.title)
         disconnectBanner = nil
         lastWrongEntityIndex = nil
         lastWrongAtMonotonic = 0.0
         lastTimerPenaltyAtMonotonic = 0.0
         bindMultiplayerCallbacks()
         ArcadeFeedback.shared.prepareHaptics()
+
+        if let initialRound {
+            clientApplyRoundStart(initialRound)
+        }
     }
 
     public func bindMultiplayerCallbacks() {
@@ -431,6 +474,7 @@ public final class WantedViewModel: ObservableObject {
 
     /// Cancels all active round/sync/clock tasks and invalidates the current match epoch without disconnecting peers.
     public func cancelActiveMatch() {
+        let priorEpoch = currentEpoch
         currentEpoch &+= 1
         stopAllTasks()
         clearMultiplayerCallbacks()
@@ -438,8 +482,9 @@ public final class WantedViewModel: ObservableObject {
         localClaimSentForRound = -1
         currentRoundDescriptor = nil
         cachedBoardKey = nil
+        pendingClientRoundKey = nil
         disconnectBanner = nil
-        Task { await arbiter.stop() }
+        Task { await arbiter.stop(ifEpoch: priorEpoch) }
     }
 
     public func leaveMatch() {
@@ -813,23 +858,21 @@ public final class WantedViewModel: ObservableObject {
 
     // MARK: - Multiplayer Synchronization & Arbitration
 
-    private func hostLaunchRound(roundIndex: Int) {
-        guard mode == .multiplayerHost else { return }
-        let deck = resolvedPlayableDeck(preferred: activeDeck)
-        guard !deck.isEmpty else { return }
-        activeDeck = deck
-
+    private func makeRoundDescriptor(
+        epoch: UInt64,
+        roundIndex: Int,
+        deck: [FaceAsset],
+        leadMs: Int
+    ) -> RoundDescriptor? {
+        guard !deck.isEmpty else { return nil }
         let seed = UInt64.random(in: 1...UInt64.max)
         var rng = SplitMix64(seed: seed)
         let target = deck[rng.nextInt(in: 0...(deck.count - 1))]
         let level = matchConfig.startingLevel + roundIndex
+        let hostStartMs = MonotonicClock.nowMs() + Int64(max(0, leadMs))
 
-        let leadMs = (roundIndex == 0) ? matchLeadInMs : min(matchLeadInMs, 650)
-        let hostStartMs = MonotonicClock.nowMs() + Int64(leadMs)
-        let epochCopy = currentEpoch
-
-        let descriptor = RoundDescriptor(
-            epoch: epochCopy,
+        return RoundDescriptor(
+            epoch: epoch,
             roundIndex: roundIndex,
             totalRounds: matchConfig.totalRounds,
             level: level,
@@ -837,9 +880,25 @@ public final class WantedViewModel: ObservableObject {
             deckFaceIds: deck.map(\.id),
             targetFaceId: target.id,
             hostStartUptimeMs: hostStartMs,
-            leadInMs: leadMs,
+            leadInMs: max(0, leadMs),
             timeLimitSeconds: matchConfig.roundTimeLimitSeconds
         )
+    }
+
+    private func hostLaunchRound(roundIndex: Int) {
+        guard mode == .multiplayerHost else { return }
+        let deck = resolvedPlayableDeck(preferred: activeDeck)
+        guard !deck.isEmpty else { return }
+        activeDeck = deck
+
+        let leadMs = (roundIndex == 0) ? matchLeadInMs : min(matchLeadInMs, 650)
+        let epochCopy = currentEpoch
+        guard let descriptor = makeRoundDescriptor(
+            epoch: epochCopy,
+            roundIndex: roundIndex,
+            deck: deck,
+            leadMs: leadMs
+        ) else { return }
 
         startTask?.cancel()
         startTask = Task { [weak self] in
@@ -847,13 +906,24 @@ public final class WantedViewModel: ObservableObject {
             await self.arbiter.beginRound(descriptor, enableAutoTimeout: true)
             guard !Task.isCancelled, self.currentEpoch == epochCopy, self.mode == .multiplayerHost else { return }
             self.p2pSession.broadcast(.roundStarted(round: descriptor), reliable: true)
-            self.applySynchronizedRoundStart(descriptor, localStartMs: hostStartMs)
+            self.applySynchronizedRoundStart(descriptor, localStartMs: descriptor.hostStartUptimeMs)
         }
     }
 
     private func clientApplyRoundStart(_ descriptor: RoundDescriptor) {
         guard mode == .multiplayerClient, descriptor.epoch == currentEpoch else { return }
+        if let existing = currentRoundDescriptor,
+           existing.epoch == descriptor.epoch,
+           existing.roundIndex == descriptor.roundIndex {
+            return
+        }
+        if let pending = pendingClientRoundKey,
+           pending.epoch == descriptor.epoch,
+           pending.roundIndex == descriptor.roundIndex {
+            return
+        }
         let epochCopy = descriptor.epoch
+        pendingClientRoundKey = (descriptor.epoch, descriptor.roundIndex)
         startTask?.cancel()
         startTask = Task { [weak self] in
             guard let self else { return }
@@ -862,6 +932,7 @@ public final class WantedViewModel: ObservableObject {
                 leadInMs: descriptor.leadInMs
             )
             guard !Task.isCancelled, self.currentEpoch == epochCopy, self.mode == .multiplayerClient else { return }
+            self.pendingClientRoundKey = nil
             self.applySynchronizedRoundStart(descriptor, localStartMs: localStartMs)
         }
     }

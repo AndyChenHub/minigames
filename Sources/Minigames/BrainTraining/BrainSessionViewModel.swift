@@ -276,7 +276,8 @@ public final class BrainSessionViewModel: ObservableObject {
         let matchSeed = self.seed
         let clampedLeadInMs = max(0, leadInMs)
         let hostStartMs = MonotonicClock.nowMs() + Int64(clampedLeadInMs)
-        let joinedRoster = p2pSession.players
+        let joinedRoster = p2pSession.players.isEmpty ? [p2pSession.localProfile] : p2pSession.players
+        self.countdownNumber = clampedLeadInMs > 0 ? max(1, min(3, Int(ceil(Double(clampedLeadInMs) / 1000.0)))) : 0
         self.standings = joinedRoster.map {
             BrainPlayerProgress(playerId: $0.id, displayName: $0.displayName, character: $0.character)
         }
@@ -324,6 +325,7 @@ public final class BrainSessionViewModel: ObservableObject {
         self.gameId = payload.gameId
         self.mode = .multiplayerClient
         self.phase = .readyLeadIn
+        self.countdownNumber = payload.leadInMs > 0 ? max(1, min(3, Int(ceil(Double(payload.leadInMs) / 1000.0)))) : 0
         self.currentEpoch = payload.epoch
         self.config = payload.config
         self.seed = payload.seed
@@ -349,10 +351,11 @@ public final class BrainSessionViewModel: ObservableObject {
 
     /// Cancels active timers and arbitration when returning to the lobby without tearing down P2P.
     public func cancelActiveMatch() {
+        let priorEpoch = currentEpoch
         currentEpoch &+= 1
         stopAllTasks()
         clearMultiplayerCallbacks()
-        Task { await arbiter.stop() }
+        Task { await arbiter.stop(ifEpoch: priorEpoch) }
     }
 
     public func leaveMatch() {
@@ -360,7 +363,7 @@ public final class BrainSessionViewModel: ObservableObject {
         currentEpoch &+= 1
         stopAllTasks()
         clearMultiplayerCallbacks()
-        Task { await arbiter.stop() }
+        Task { await arbiter.stop(ifEpoch: broadcastEpoch) }
         if mode == .multiplayerHost {
             p2pSession.broadcast(.returnToLobby(epoch: broadcastEpoch), reliable: true)
             p2pSession.markMatchPhase(false)

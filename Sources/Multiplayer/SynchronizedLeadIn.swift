@@ -15,7 +15,6 @@ public enum SynchronizedLeadIn {
     ) async -> Bool {
         let clampedTotal = Double(max(1, totalLeadInMs))
         let maxSeconds = max(1, Int(ceil(clampedTotal / 1000.0)))
-        let clock = ContinuousClock()
         var lastSpoken = Int.min
 
         while !Task.isCancelled && shouldContinue() {
@@ -39,9 +38,10 @@ public enum SynchronizedLeadIn {
             // Aim 2ms early on longer spans so scheduler wake jitter finishes right on the beat.
             let nextBoundaryMs = ((remMs - 1) / 1000) * 1000
             let deltaToBoundaryMs = remMs - nextBoundaryMs
-            let sleepMs: Int64 = deltaToBoundaryMs > 6 ? (deltaToBoundaryMs - 2) : max(1, deltaToBoundaryMs)
+            let rawSleepMs: Int64 = deltaToBoundaryMs > 6 ? (deltaToBoundaryMs - 2) : max(1, deltaToBoundaryMs)
+            let clampedSleepMs = UInt64(max(1, min(1_000, rawSleepMs)))
             do {
-                try await clock.sleep(for: .milliseconds(sleepMs), tolerance: .milliseconds(1))
+                try await Task.sleep(nanoseconds: clampedSleepMs * 1_000_000)
             } catch {
                 return false
             }

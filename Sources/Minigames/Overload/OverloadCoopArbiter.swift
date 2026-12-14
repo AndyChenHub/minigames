@@ -126,8 +126,11 @@ public actor OverloadCoopArbiter {
         return engine?.currentSnapshot()
     }
 
-    /// Clears all active match state so subsequent late callbacks are rejected.
-    public func stop() {
+    /// Clears active match state (fenced by optional `expectedEpoch` so a stale stop never cancels a newer match).
+    public func stop(ifEpoch expectedEpoch: UInt64? = nil) {
+        if let expectedEpoch, expectedEpoch != activeEpoch {
+            return
+        }
         activeEpoch &+= 1
         engine = nil
         lastSeqByPlayer = [:]

@@ -86,6 +86,8 @@ final class MinigamesUITests: XCTestCase {
         dismissSystemPermissionAlertIfPresent()
 
         let closeLobbyBtn = app.buttons["lobby.closeButton"]
+        let modeHostBtn = app.buttons["lobby.modeHostButton"]
+        let modeJoinBtn = app.buttons["lobby.modeJoinButton"]
         let roomCodeText = app.staticTexts["lobby.roomCodeText"]
         let leaveRoomBtn = app.buttons["lobby.leaveRoomButton"]
         let startMatchBtn = app.buttons["lobby.startMatchButton"]
@@ -93,12 +95,16 @@ final class MinigamesUITests: XCTestCase {
             dismissSystemPermissionAlertIfPresent()
         }
         XCTAssertTrue(roomCodeText.waitForExistence(timeout: 6), "Room code should appear immediately in Create a Room")
+        XCTAssertTrue(modeHostBtn.exists, "Host lobby switcher button should exist")
+        XCTAssertTrue(modeJoinBtn.exists, "Join lobby switcher button should exist")
         XCTAssertEqual(roomCodeText.label.count, 4, "Room code should be 4 characters")
 
         assertNoOverlapsAndInBounds(
             screen: "CreateRoomLobbyHeader",
             elements: [
                 ("lobby.closeButton", closeLobbyBtn),
+                ("lobby.modeHostButton", modeHostBtn),
+                ("lobby.modeJoinButton", modeJoinBtn),
                 ("lobby.roomCodeText", roomCodeText),
                 ("lobby.leaveRoomButton", leaveRoomBtn)
             ],
@@ -136,6 +142,8 @@ final class MinigamesUITests: XCTestCase {
             screen: "JoinRoomLobby",
             elements: [
                 ("lobby.closeButton", closeLobbyBtn),
+                ("lobby.modeHostButton", modeHostBtn),
+                ("lobby.modeJoinButton", modeJoinBtn),
                 ("lobby.roomCodeField", codeField),
                 ("lobby.joinByCodeButton", joinByCodeBtn)
             ],

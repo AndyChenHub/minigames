@@ -314,7 +314,10 @@ public actor BrainRaceArbiter {
         }
     }
 
-    public func stop() {
+    public func stop(ifEpoch expectedEpoch: UInt64? = nil) {
+        if let expectedEpoch, expectedEpoch != epoch {
+            return
+        }
         finishTask?.cancel()
         finishTask = nil
         isFinished = true

@@ -275,11 +275,18 @@ public final class StarSnatchViewModel: ObservableObject {
                 }
             }
 
-            let startPayload = await self.arbiter.startMatch(
+            let basePayload = await self.arbiter.startMatch(
                 epoch: nextEpoch,
                 config: activeConfig,
                 seed: resolvedSeed,
                 players: roster
+            )
+            let targetHostStartMs = MonotonicClock.nowMs() &+ Int64(safeLeadIn)
+            let round0 = await self.arbiter.beginRound(
+                roundIndex: 0,
+                hostStartUptimeMs: targetHostStartMs,
+                leadInMs: safeLeadIn,
+                enableAutoTimeout: true
             )
             guard !Task.isCancelled,
                   self.currentEpoch == nextEpoch,
@@ -287,9 +294,23 @@ public final class StarSnatchViewModel: ObservableObject {
                 return
             }
 
+            let startPayload = SnatchMatchStartPayload(
+                epoch: basePayload.epoch,
+                config: basePayload.config,
+                seed: basePayload.seed,
+                standings: basePayload.standings,
+                initialRound: round0
+            )
             self.standings = startPayload.standings
+            self.resetRoundFlagsInStandings()
             self.p2pSession.broadcast(.starSnatchMatchStarted(payload: startPayload), reliable: true)
-            await self.hostLaunchRound(index: 0, leadInMs: safeLeadIn, epoch: nextEpoch)
+            if let round0 {
+                self.beginLocalRound(
+                    descriptor: round0,
+                    targetLocalStartMs: round0.hostStartUptimeMs,
+                    expectedMode: .multiplayerHost
+                )
+            }
         }
     }
 
@@ -319,6 +340,10 @@ public final class StarSnatchViewModel: ObservableObject {
 
         bindMultiplayerCallbacks()
         ArcadeFeedback.shared.prepareHaptics()
+
+        if let initialRound = payload.initialRound {
+            clientHandleRoundStarted(initialRound)
+        }
     }
 
     /// Guarded Play Again entry point blocking double-taps during rematch transition or countdown.
@@ -557,7 +582,10 @@ public final class StarSnatchViewModel: ObservableObject {
         let expectedRound = descriptor.roundIndex
         currentRound = descriptor
         roundIndex = expectedRound
-        roundLocalStartSeconds = Double(targetLocalStartMs) / 1000.0
+        let nowMs = MonotonicClock.nowMs()
+        let clampedTargetMs = min(nowMs &+ 4_500, targetLocalStartMs)
+        let remainingLeadMs = clampedTargetMs &- nowMs
+        roundLocalStartSeconds = Double(clampedTargetMs) / 1000.0
         spotlightFlickerMs = StarSnatchEngine.spotlightFlickerOffsetMs(for: descriptor, difficulty: config.difficulty)
         localFouledThisRound = false
         localClaimedThisRound = false
@@ -574,14 +602,14 @@ public final class StarSnatchViewModel: ObservableObject {
         let showFullCountdown = expectedRound == 0 && descriptor.leadInMs >= 1_500
         isInitialCountdown = showFullCountdown
 
-        if descriptor.leadInMs <= 0 {
+        if descriptor.leadInMs <= 0 || remainingLeadMs <= 0 {
             countdownNumber = 0
             countdownProgress = 1.0
-            enterStandoff(descriptor: descriptor, targetLocalStartMs: targetLocalStartMs, expectedMode: expectedMode, flashGo: false)
+            enterStandoff(descriptor: descriptor, targetLocalStartMs: clampedTargetMs, expectedMode: expectedMode, flashGo: false)
             return
         }
 
-        let initialDigit = initialCountdownDigit(for: descriptor.leadInMs)
+        let initialDigit = initialCountdownDigit(for: Int(remainingLeadMs))
         countdownNumber = initialDigit
         countdownProgress = 0.0
         phase = .readyLeadIn
@@ -594,8 +622,8 @@ public final class StarSnatchViewModel: ObservableObject {
         leadInTask = Task { [weak self] in
             guard let self else { return }
             let completed = await SynchronizedLeadIn.run(
-                targetLocalStartMs: targetLocalStartMs,
-                totalLeadInMs: descriptor.leadInMs,
+                targetLocalStartMs: clampedTargetMs,
+                totalLeadInMs: max(descriptor.leadInMs, Int(remainingLeadMs)),
                 onTick: { [weak self] secondsRemaining, progress in
                     guard let self else { return }
                     let clampedDigit = max(0, min(3, secondsRemaining))
@@ -628,7 +656,7 @@ public final class StarSnatchViewModel: ObservableObject {
             // Preserve the exact synced target start instant verbatim (never overwrite with nowSeconds()).
             self.enterStandoff(
                 descriptor: descriptor,
-                targetLocalStartMs: targetLocalStartMs,
+                targetLocalStartMs: clampedTargetMs,
                 expectedMode: expectedMode,
                 flashGo: showFullCountdown
             )

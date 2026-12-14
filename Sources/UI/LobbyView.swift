@@ -21,14 +21,26 @@ public struct LobbyView: View {
     @State private var roomCodeInput = ""
     @State private var showFaceStudio = false
     @State private var showCloseRoomConfirm = false
+    @State private var pendingHostConfirmAction: HostDisconnectAction = .dismissLobby
     @State private var selectedCategory: MinigameCategory = .arcade
     @State private var didCopyRoomCode = false
     @State private var copyFeedbackCount = 0
     @State private var copyResetTask: Task<Void, Never>?
 
+    private enum HostDisconnectAction {
+        case dismissLobby
+        case switchToJoin
+    }
+
     private enum LobbyField: Hashable {
         case roomCode
         case displayName
+    }
+
+    private var isHostModeSelected: Bool {
+        if p2p.role == .host { return true }
+        if p2p.role == .client { return false }
+        return appState.lobbyEntryMode == .createRoom
     }
 
     private var sanitizedRoomCode: String {
@@ -61,13 +73,10 @@ public struct LobbyView: View {
     }
 
     private var navigationHeaderTitle: String {
-        if p2p.role == .host {
-            return "Create a room"
-        }
         if p2p.role == .client && (p2p.phase == .inLobby || p2p.phase == .inMatch) {
             return "Party room"
         }
-        return appState.lobbyEntryMode == .createRoom ? "Create a room" : "Join a room"
+        return "Multiplayer lobby"
     }
 
     public var body: some View {
@@ -77,6 +86,10 @@ public struct LobbyView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 14) {
+                        if p2p.phase != .inMatch {
+                            lobbyModeSwitcher
+                        }
+
                         switch p2p.phase {
                         case .idle:
                             if appState.lobbyEntryMode == .createRoom {
@@ -140,9 +153,17 @@ public struct LobbyView: View {
                 isPresented: $showCloseRoomConfirm,
                 titleVisibility: .visible
             ) {
-                Button("Close room", role: .destructive) {
-                    p2p.disconnect()
-                    dismiss()
+                Button(
+                    pendingHostConfirmAction == .switchToJoin ? "Close room & join another" : "Close room",
+                    role: .destructive
+                ) {
+                    switch pendingHostConfirmAction {
+                    case .dismissLobby:
+                        p2p.disconnect()
+                        dismiss()
+                    case .switchToJoin:
+                        appState.switchLobbyMode(to: .joinRoom)
+                    }
                 }
                 Button("Stay in room", role: .cancel) {}
             } message: {
@@ -178,6 +199,7 @@ public struct LobbyView: View {
 
     private func requestCloseLobby() {
         if shouldConfirmHostDisconnect {
+            pendingHostConfirmAction = .dismissLobby
             showCloseRoomConfirm = true
             return
         }
@@ -185,6 +207,79 @@ public struct LobbyView: View {
             p2p.disconnect()
         }
         dismiss()
+    }
+
+    private func requestSwitchLobbyMode(to mode: LobbyEntryMode) {
+        focusedField = nil
+        switch mode {
+        case .createRoom:
+            guard !isHostModeSelected || p2p.phase == .idle else { return }
+            ArcadeFeedback.shared.playButtonTap()
+            appState.switchLobbyMode(to: .createRoom)
+        case .joinRoom:
+            guard isHostModeSelected || p2p.phase == .idle else { return }
+            ArcadeFeedback.shared.playButtonTap()
+            if shouldConfirmHostDisconnect {
+                pendingHostConfirmAction = .switchToJoin
+                showCloseRoomConfirm = true
+                return
+            }
+            appState.switchLobbyMode(to: .joinRoom)
+        }
+    }
+
+    // MARK: - Host / Join Mode Switcher
+
+    private var lobbyModeSwitcher: some View {
+        HStack(spacing: 6) {
+            Button {
+                requestSwitchLobbyMode(to: .createRoom)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.system(size: 13, weight: .bold))
+                    Text("Host lobby")
+                        .font(.system(size: 14, weight: .bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
+                }
+                .foregroundStyle(isHostModeSelected ? ArcadeTheme.stageInk : ArcadeTheme.textSecondary)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 44)
+                .background(
+                    isHostModeSelected ? ArcadeTheme.stageWhite : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isHostModeSelected ? [.isSelected] : [])
+            .accessibilityIdentifier("lobby.modeHostButton")
+
+            Button {
+                requestSwitchLobbyMode(to: .joinRoom)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "person.badge.plus")
+                        .font(.system(size: 13, weight: .bold))
+                    Text("Join lobby")
+                        .font(.system(size: 14, weight: .bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
+                }
+                .foregroundStyle(!isHostModeSelected ? ArcadeTheme.stageInk : ArcadeTheme.textSecondary)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 44)
+                .background(
+                    !isHostModeSelected ? ArcadeTheme.sky : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(!isHostModeSelected ? [.isSelected] : [])
+            .accessibilityIdentifier("lobby.modeJoinButton")
+        }
+        .padding(4)
+        .consolePanel(cornerRadius: 16, fill: ArcadeTheme.surfaceRaised, borderColor: ArcadeTheme.cardBorder)
     }
 
     private func ensureSessionMatchesEntryMode() {
@@ -391,13 +486,29 @@ public struct LobbyView: View {
             }
 
             if p2p.nearbyRooms.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("No rooms on your network yet")
                         .font(.system(size: min(sectionHeadingSize, 17), weight: .semibold))
                         .foregroundStyle(ArcadeTheme.textPrimary)
-                    Text("Ask a friend nearby to tap Create a room on Wi-Fi or Bluetooth, or type their 4-letter code above.")
+                    Text("Ask a friend nearby to tap Host lobby on Wi-Fi or Bluetooth, or type their 4-letter code above.")
                         .font(.system(size: min(bodyCopySize, 16), weight: .regular))
                         .foregroundStyle(ArcadeTheme.textSecondary)
+                    Button {
+                        requestSwitchLobbyMode(to: .createRoom)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 13, weight: .bold))
+                            Text("Host your own lobby instead")
+                                .font(.system(size: 13.5, weight: .bold))
+                        }
+                        .foregroundStyle(ArcadeTheme.gold)
+                        .frame(minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, -4)
+                    .padding(.bottom, -6)
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -459,121 +570,144 @@ public struct LobbyView: View {
         let accent = p2p.role == .host ? ArcadeTheme.gold : ArcadeTheme.mint
         let chars = Array(p2p.roomCode)
 
-        return HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(p2p.role == .host ? "Share room code" : "Connected to room")
-                        .font(.system(size: max(11, min(captionSize, 14.5)), weight: .semibold))
-                        .foregroundStyle(accent)
+        return VStack(alignment: .leading, spacing: 11) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text(p2p.role == .host ? "Share room code" : "Connected to room")
+                            .font(.system(size: max(11, min(captionSize, 14.5)), weight: .semibold))
+                            .foregroundStyle(accent)
 
-                    Button {
-                        ArcadeFeedback.shared.playButtonTap()
-                        copyRoomCode()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: didCopyRoomCode ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 10, weight: .bold))
-                            Text(didCopyRoomCode ? "Copied" : "Copy")
-                                .font(.system(size: 11, weight: .semibold))
-                        }
-                        .foregroundStyle(didCopyRoomCode ? ArcadeTheme.mint : ArcadeTheme.textSecondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(ArcadeTheme.surfaceWell, in: Capsule())
-                        .overlay(
-                            Capsule().strokeBorder(
-                                didCopyRoomCode ? ArcadeTheme.mint.opacity(0.45) : Color.white.opacity(0.12),
-                                lineWidth: 0.9
+                        Button {
+                            ArcadeFeedback.shared.playButtonTap()
+                            copyRoomCode()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: didCopyRoomCode ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text(didCopyRoomCode ? "Copied" : "Copy")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundStyle(didCopyRoomCode ? ArcadeTheme.mint : ArcadeTheme.textSecondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(ArcadeTheme.surfaceWell, in: Capsule())
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    didCopyRoomCode ? ArcadeTheme.mint.opacity(0.45) : Color.white.opacity(0.12),
+                                    lineWidth: 0.9
+                                )
                             )
-                        )
-                        .frame(minHeight: 44)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.vertical, -11)
+                        .sensoryFeedback(.success, trigger: copyFeedbackCount) { _, _ in
+                            !ArcadeTheme.isUITestQuiesce
+                        }
+                        .accessibilityLabel(didCopyRoomCode ? "Room code copied" : "Copy room code")
+                    }
+
+                    // Exact 4-char AXStaticText with speech spell-out overlaid by decorative split-flap tiles
+                    Text(spelledRoomCode)
+                        .font(.system(size: 26, weight: .black, design: .monospaced))
+                        .foregroundStyle(.clear)
+                        .frame(width: 158, height: 48)
+                        .overlay {
+                            HStack(spacing: 6) {
+                                ForEach(0..<max(4, chars.count), id: \.self) { index in
+                                    let glyph = index < chars.count ? String(chars[index]) : ""
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(ArcadeTheme.surfaceWell)
+                                        Rectangle()
+                                            .fill(Color.white.opacity(0.06))
+                                            .frame(height: 1)
+                                        Text(glyph)
+                                            .font(.system(size: 25, weight: .black, design: .monospaced))
+                                            .foregroundStyle(ArcadeTheme.stageWhite)
+                                    }
+                                    .frame(width: 35, height: 48)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(accent.opacity(0.42), lineWidth: 1.1)
+                                    )
+                                }
+                            }
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        }
                         .contentShape(Rectangle())
+                        .onTapGesture {
+                            ArcadeFeedback.shared.playButtonTap()
+                            copyRoomCode()
+                        }
+                        .accessibilityIdentifier("lobby.roomCodeText")
+                }
+
+                Spacer(minLength: 4)
+
+                VStack(alignment: .trailing, spacing: 8) {
+                    if p2p.role == .client {
+                        let isLocked = p2p.isClockLocked
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(isLocked ? ArcadeTheme.mint : ArcadeTheme.gold)
+                                .frame(width: 7, height: 7)
+                            Text(isLocked ? "\(p2p.clockSyncState.bestRttMs) ms" : "Syncing…")
+                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(ArcadeTheme.textPrimary)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(ArcadeTheme.surfaceWell, in: Capsule())
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(isLocked ? "Clock synced, \(p2p.clockSyncState.bestRttMs) milliseconds ping" : "Syncing room clock")
+                    }
+
+                    Button(role: .destructive) {
+                        if shouldConfirmHostDisconnect {
+                            pendingHostConfirmAction = .dismissLobby
+                            showCloseRoomConfirm = true
+                        } else {
+                            p2p.disconnect()
+                            dismiss()
+                        }
+                    } label: {
+                        Text(p2p.role == .host ? "Close room" : "Leave room")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Color(hex: 0xFF8C82))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 9)
+                            .background(ArcadeTheme.coral.opacity(0.14), in: Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .padding(.vertical, -11)
-                    .sensoryFeedback(.success, trigger: copyFeedbackCount) { _, _ in
-                        !ArcadeTheme.isUITestQuiesce
-                    }
-                    .accessibilityLabel(didCopyRoomCode ? "Room code copied" : "Copy room code")
+                    .accessibilityIdentifier("lobby.leaveRoomButton")
                 }
-
-                // Exact 4-char AXStaticText with speech spell-out overlaid by decorative split-flap tiles
-                Text(spelledRoomCode)
-                    .font(.system(size: 26, weight: .black, design: .monospaced))
-                    .foregroundStyle(.clear)
-                    .frame(width: 158, height: 48)
-                    .overlay {
-                        HStack(spacing: 6) {
-                            ForEach(0..<max(4, chars.count), id: \.self) { index in
-                                let glyph = index < chars.count ? String(chars[index]) : ""
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(ArcadeTheme.surfaceWell)
-                                    Rectangle()
-                                        .fill(Color.white.opacity(0.06))
-                                        .frame(height: 1)
-                                    Text(glyph)
-                                        .font(.system(size: 25, weight: .black, design: .monospaced))
-                                        .foregroundStyle(ArcadeTheme.stageWhite)
-                                }
-                                .frame(width: 35, height: 48)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(accent.opacity(0.42), lineWidth: 1.1)
-                                )
-                            }
-                        }
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        ArcadeFeedback.shared.playButtonTap()
-                        copyRoomCode()
-                    }
-                    .accessibilityIdentifier("lobby.roomCodeText")
             }
 
-            Spacer(minLength: 4)
-
-            VStack(alignment: .trailing, spacing: 8) {
-                if p2p.role == .client {
-                    let isLocked = p2p.isClockLocked
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(isLocked ? ArcadeTheme.mint : ArcadeTheme.gold)
-                            .frame(width: 7, height: 7)
-                        Text(isLocked ? "\(p2p.clockSyncState.bestRttMs) ms" : "Syncing…")
-                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                            .monospacedDigit()
-                            .foregroundStyle(ArcadeTheme.textPrimary)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(ArcadeTheme.surfaceWell, in: Capsule())
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(isLocked ? "Clock synced, \(p2p.clockSyncState.bestRttMs) milliseconds ping" : "Syncing room clock")
+            if p2p.role == .host {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(ArcadeTheme.mint)
+                        .frame(width: 7, height: 7)
+                    Text(
+                        p2p.players.count == 1
+                            ? "Live on Wi-Fi & Bluetooth — friends tap Join lobby and enter \(p2p.roomCode)"
+                            : "\(p2p.players.count) players connected — everyone starts together"
+                    )
+                    .font(.system(size: max(11, min(captionSize, 14)), weight: .medium))
+                    .foregroundStyle(ArcadeTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-
-                Button(role: .destructive) {
-                    if shouldConfirmHostDisconnect {
-                        showCloseRoomConfirm = true
-                    } else {
-                        p2p.disconnect()
-                        dismiss()
-                    }
-                } label: {
-                    Text(p2p.role == .host ? "Close room" : "Leave room")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(Color(hex: 0xFF8C82))
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 9)
-                        .background(ArcadeTheme.coral.opacity(0.14), in: Capsule())
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("lobby.leaveRoomButton")
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(ArcadeTheme.surfaceWell, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             }
         }
         .padding(16)
@@ -778,29 +912,39 @@ public struct LobbyView: View {
             .padding(15)
             .consolePanel(cornerRadius: 20, fill: ArcadeTheme.surfaceRaised, borderColor: gameColor.opacity(0.32))
 
-            Button {
-                guard !appState.isTransitioningToMatch else { return }
-                focusedField = nil
-                ArcadeFeedback.shared.playButtonTap()
-                appState.launchHostMultiplayerGame()
-            } label: {
-                let countSuffix = p2p.players.count > 1 ? " (\(p2p.players.count) players)" : ""
-                HStack(spacing: 9) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 14, weight: .bold))
-                    Text("Start \(def.shortTitle)\(countSuffix)")
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
+            VStack(spacing: 7) {
+                Button {
+                    guard !appState.isTransitioningToMatch else { return }
+                    focusedField = nil
+                    ArcadeFeedback.shared.playButtonTap()
+                    appState.launchHostMultiplayerGame()
+                } label: {
+                    let countSuffix = p2p.players.count > 1 ? " (\(p2p.players.count) players)" : ""
+                    HStack(spacing: 9) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 14, weight: .bold))
+                        Text("Start \(def.shortTitle)\(countSuffix)")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                    }
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(ArcadeTheme.stageInk)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 54)
                 }
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(ArcadeTheme.stageInk)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 54)
+                .buttonStyle(StageActionButtonStyle(variant: .primaryWhite, cornerRadius: 13))
+                .disabled(appState.isTransitioningToMatch)
+                .opacity(appState.isTransitioningToMatch ? 0.65 : 1.0)
+                .accessibilityIdentifier("lobby.startMatchButton")
+
+                if p2p.players.count == 1 {
+                    Text("Waiting for friends? Share code \(p2p.roomCode), or start now to play solo in this lobby.")
+                        .font(.system(size: max(11, min(captionSize, 14)), weight: .medium))
+                        .foregroundStyle(ArcadeTheme.textTertiary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .buttonStyle(StageActionButtonStyle(variant: .primaryWhite, cornerRadius: 13))
-            .disabled(appState.isTransitioningToMatch)
-            .opacity(appState.isTransitioningToMatch ? 0.65 : 1.0)
-            .accessibilityIdentifier("lobby.startMatchButton")
         } else {
             let def = MinigameCatalog.definition(for: p2p.selectedGame)
             VStack(spacing: 8) {

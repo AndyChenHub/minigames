@@ -127,8 +127,14 @@ final class MultiplayerSyncTests: XCTestCase {
             clientVM.leaveMatch()
         }
 
-        net.clientSession.onMatchStarted = { epoch, config, deck, standings in
-            clientVM.attachAsMultiplayerClient(epoch: epoch, config: config, deck: deck, initialStandings: standings)
+        net.clientSession.onMatchStarted = { epoch, config, deck, standings, initialRound in
+            clientVM.attachAsMultiplayerClient(
+                epoch: epoch,
+                config: config,
+                deck: deck,
+                initialStandings: standings,
+                initialRound: initialRound
+            )
         }
 
         hostVM.startMultiplayerAsHost(leadInMs: 50)
@@ -448,6 +454,207 @@ final class MultiplayerSyncTests: XCTestCase {
         let decodedTimber = try decoder.decode(TimberProgressPayload.self, from: legacyTimberJSON)
         XCTAssertNil(decodedTimber.seq)
         XCTAssertEqual(decodedTimber.chops, 5)
+    }
+
+    // MARK: - 9. Regression: Multiplayer Timers Advance & Never Freeze Across Lead-In -> Play
+
+    func testWantedAndStarSnatchAtomicInitialRoundStartAndClockTicking() async throws {
+        // Wanted!: Client starts counting down and ticking solely from `.matchStarted(..., initialRound:)`
+        do {
+            let net = LoopbackP2PNetwork()
+            defer { net.teardown() }
+
+            net.hostSession.matchConfig = WantedMatchConfig(totalRounds: 2, startingLevel: 1, roundTimeLimitSeconds: 15, soloStartingClockSeconds: 30)
+            let wantedHost = WantedViewModel(faceStore: net.hostStore, p2pSession: net.hostSession)
+            let wantedClient = WantedViewModel(faceStore: net.clientStore, p2pSession: net.clientSession)
+            defer {
+                wantedHost.cancelActiveMatch()
+                wantedClient.cancelActiveMatch()
+            }
+
+            var receivedInitialRound = false
+            net.clientSession.onMatchStarted = { epoch, config, deck, standings, initialRound in
+                receivedInitialRound = (initialRound != nil)
+                wantedClient.attachAsMultiplayerClient(
+                    epoch: epoch,
+                    config: config,
+                    deck: deck,
+                    initialStandings: standings,
+                    initialRound: initialRound
+                )
+            }
+
+            wantedHost.startMultiplayerAsHost(leadInMs: 120)
+
+            try await waitUntil(timeoutSeconds: 2.0) {
+                wantedHost.phase == .playing && wantedClient.phase == .playing
+            }
+            XCTAssertTrue(receivedInitialRound, "Host must bundle Round 0 atomically in matchStarted")
+
+            let hostStartRem = wantedHost.remainingSeconds
+            let clientStartRem = wantedClient.remainingSeconds
+            try await waitUntil(timeoutSeconds: 2.0) {
+                wantedHost.remainingSeconds < hostStartRem - 0.15 && wantedClient.remainingSeconds < clientStartRem - 0.15
+            }
+        }
+
+        // Star Snatch!: Client enters standoff atomically from `.starSnatchMatchStarted`
+        do {
+            let net = LoopbackP2PNetwork()
+            defer { net.teardown() }
+
+            let snatchHost = StarSnatchViewModel(p2pSession: net.hostSession)
+            let snatchClient = StarSnatchViewModel(p2pSession: net.clientSession)
+            defer {
+                snatchHost.cancelActiveMatch()
+                snatchClient.cancelActiveMatch()
+            }
+
+            var receivedSnatchInitialRound = false
+            net.clientSession.onStarSnatchMatchStarted = { payload in
+                receivedSnatchInitialRound = (payload.initialRound != nil)
+                snatchClient.attachAsMultiplayerClient(payload)
+            }
+
+            snatchHost.startMultiplayerAsHost(leadInMs: 120, seed: 4242)
+
+            try await waitUntil(timeoutSeconds: 2.0) {
+                snatchHost.phase == .standoff && snatchClient.phase == .standoff
+            }
+            XCTAssertTrue(receivedSnatchInitialRound, "Star Snatch host must bundle Round 0 atomically in starSnatchMatchStarted")
+        }
+    }
+
+    func testTimberMathleticsAndBrainMultiplayerClocksAdvancePastLeadIn() async throws {
+        // Timber!
+        do {
+            let net = LoopbackP2PNetwork()
+            defer { net.teardown() }
+
+            let timberHost = TimberViewModel(p2pSession: net.hostSession)
+            let timberClient = TimberViewModel(p2pSession: net.clientSession)
+            defer {
+                timberHost.cancelActiveMatch()
+                timberClient.cancelActiveMatch()
+            }
+            net.clientSession.onTimberMatchStarted = { timberClient.attachAsMultiplayerClient($0) }
+            timberHost.startMultiplayerAsHost(leadInMs: 100, seed: 101)
+            try await waitUntil(timeoutSeconds: 2.0) {
+                timberHost.phase == .playing && timberClient.phase == .playing
+            }
+            let timberHostRem = timberHost.remainingSeconds
+            let timberClientRem = timberClient.remainingSeconds
+            try await waitUntil(timeoutSeconds: 2.0) {
+                timberHost.remainingSeconds < timberHostRem - 0.15 && timberClient.remainingSeconds < timberClientRem - 0.15
+            }
+        }
+
+        // Mathletics
+        do {
+            let net = LoopbackP2PNetwork()
+            defer { net.teardown() }
+
+            let mathHost = MathleticsViewModel(p2pSession: net.hostSession)
+            let mathClient = MathleticsViewModel(p2pSession: net.clientSession)
+            defer {
+                mathHost.cancelActiveMatch()
+                mathClient.cancelActiveMatch()
+            }
+            net.clientSession.onMathleticsMatchStarted = { mathClient.attachAsMultiplayerClient($0) }
+            mathHost.startMultiplayerAsHost(leadInMs: 100, seed: 202)
+            try await waitUntil(timeoutSeconds: 2.0) {
+                mathHost.phase == .playing && mathClient.phase == .playing
+            }
+            let mathHostRem = mathHost.remainingSeconds
+            let mathClientRem = mathClient.remainingSeconds
+            try await waitUntil(timeoutSeconds: 2.0) {
+                mathHost.remainingSeconds < mathHostRem - 0.15 && mathClient.remainingSeconds < mathClientRem - 0.15
+            }
+        }
+
+        // Brain Training (timed)
+        do {
+            let net = LoopbackP2PNetwork()
+            defer { net.teardown() }
+
+            net.hostSession.brainConfig = BrainMatchConfig(difficulty: 1, durationSeconds: 45.0, useLivesMode: false)
+            let brainHost = BrainSessionViewModel(p2pSession: net.hostSession)
+            let brainClient = BrainSessionViewModel(p2pSession: net.clientSession)
+            defer {
+                brainHost.cancelActiveMatch()
+                brainClient.cancelActiveMatch()
+            }
+            net.clientSession.onBrainMatchStarted = { brainClient.attachAsMultiplayerClient($0) }
+            brainHost.startMultiplayerAsHost(gameId: .speedMatch, leadInMs: 100, seed: 303)
+            try await waitUntil(timeoutSeconds: 2.0) {
+                brainHost.phase == .playing && brainClient.phase == .playing
+            }
+            let brainHostRem = brainHost.remainingSeconds
+            let brainClientRem = brainClient.remainingSeconds
+            try await waitUntil(timeoutSeconds: 2.5) {
+                brainHost.remainingSeconds < brainHostRem && brainClient.remainingSeconds < brainClientRem
+            }
+        }
+    }
+
+    // MARK: - 10. Regression: AppState Lobby Mode Switching & Sheet-to-Game Handoff
+
+    func testAppStateLobbyModeSwitchingAndDeterministicSheetToGameHandoff() async throws {
+        let appState = AppState()
+        defer {
+            appState.timberViewModel.cancelActiveMatch()
+            appState.dismissGame()
+            appState.handleGameCoverDismissed()
+            appState.p2pSession.disconnect()
+        }
+
+        appState.openCreateRoom(defaultGame: .timber)
+        XCTAssertTrue(appState.isShowingLobby)
+        XCTAssertEqual(appState.lobbyEntryMode, .createRoom)
+        XCTAssertEqual(appState.p2pSession.role, .host)
+        XCTAssertEqual(appState.p2pSession.phase, .inLobby)
+        XCTAssertEqual(appState.p2pSession.roomCode.count, 4)
+
+        // Switch seamlessly to Join lobby inside the open sheet
+        appState.switchLobbyMode(to: .joinRoom)
+        XCTAssertTrue(appState.isShowingLobby)
+        XCTAssertEqual(appState.lobbyEntryMode, .joinRoom)
+        XCTAssertEqual(appState.p2pSession.role, .client)
+        XCTAssertEqual(appState.p2pSession.phase, .browsing)
+
+        // Switch back to Host lobby and launch a multiplayer game
+        appState.switchLobbyMode(to: .createRoom)
+        XCTAssertEqual(appState.p2pSession.role, .host)
+        XCTAssertEqual(appState.p2pSession.phase, .inLobby)
+
+        appState.p2pSession.selectedGame = .timber
+        appState.launchHostMultiplayerGame()
+        XCTAssertFalse(appState.isShowingLobby)
+        XCTAssertTrue(appState.isTransitioningToMatch)
+        XCTAssertEqual(appState.p2pSession.phase, .inMatch)
+
+        // Simulate SwiftUI's .sheet(onDismiss:) firing after dismissal completes
+        appState.handleLobbySheetDismissed()
+        try await waitUntil(timeoutSeconds: 1.5) {
+            appState.activeGame == .timber && !appState.isTransitioningToMatch
+        }
+        // Ensure Timber did not get cancelled during transition and transitions smoothly into .playing
+        try await waitUntil(timeoutSeconds: 4.5) {
+            appState.timberViewModel.phase == .playing
+        }
+    }
+
+    func testEpochFencedArbiterStopDoesNotCancelNewerMatch() async {
+        let arbiter = TimberRaceArbiter()
+        let roster = [PlayerProfile(id: "host", displayName: "Host", isHost: true)]
+        _ = await arbiter.startRace(epoch: 200, config: .standard, hostStartUptimeMs: MonotonicClock.nowMs(), players: roster, enableAutoTimeout: false)
+        // A stale stop for epoch 100 must be ignored once epoch 200 has started.
+        await arbiter.stop(ifEpoch: 100)
+        let update = TimberProgressPayload(epoch: 200, playerId: "host", chops: 5, score: 500, currentStreak: 5, bestStreak: 5, penalties: 0, finishedElapsedMs: nil, seq: 1)
+        let result = await arbiter.submitProgressTracked(update)
+        XCTAssertTrue(result.didChange, "Epoch 200 must remain active after stale epoch 100 stop")
+        XCTAssertEqual(result.standings.first?.chops, 5)
+        await arbiter.stop(ifEpoch: 200)
     }
 
     // MARK: - Async Helper

@@ -13,7 +13,6 @@ public struct StarSnatchGameView: View {
     @GestureState private var isPadPressed: Bool = false
     @State private var padTouchLatched: Bool = false
     @State private var showExitConfirmation: Bool = false
-    @State private var didExitExplicitly: Bool = false
     @State private var foulShakePhase: CGFloat = 0
 
     private let twilightAccent = Color(hex: 0xA78BFA)
@@ -64,7 +63,6 @@ public struct StarSnatchGameView: View {
                         viewModel.requestPlayAgain(with: nextConfig)
                     },
                     onExit: {
-                        didExitExplicitly = true
                         viewModel.leaveMatch()
                         onExit()
                     }
@@ -132,13 +130,8 @@ public struct StarSnatchGameView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .onAppear {
-            didExitExplicitly = false
-        }
         .onDisappear {
-            if !didExitExplicitly {
-                viewModel.cancelActiveMatch()
-            }
+            padTouchLatched = false
         }
         .onChange(of: scenePhase) { _, newPhase in
             viewModel.handleScenePhase(newPhase)
@@ -159,7 +152,6 @@ public struct StarSnatchGameView: View {
         }
         .confirmationDialog("Leave Star Snatch?", isPresented: $showExitConfirmation, titleVisibility: .visible) {
             Button("Leave Game", role: .destructive) {
-                didExitExplicitly = true
                 viewModel.leaveMatch()
                 onExit()
             }
@@ -805,7 +797,6 @@ public struct StarSnatchGameView: View {
                     .multilineTextAlignment(.center)
                 Button {
                     ArcadeFeedback.shared.playButtonTap()
-                    didExitExplicitly = true
                     viewModel.leaveMatch()
                     onExit()
                 } label: {

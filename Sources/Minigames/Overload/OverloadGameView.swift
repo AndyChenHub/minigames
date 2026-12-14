@@ -89,9 +89,7 @@ public struct OverloadGameView: View {
             }
         }
         .onDisappear {
-            if !didExplicitlyExit {
-                viewModel.cancelActiveMatch()
-            }
+            shieldPulse = false
         }
         .confirmationDialog(
             "Leave this shift?",

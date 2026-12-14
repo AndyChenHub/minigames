@@ -119,7 +119,6 @@ public struct MathleticsGameView: View {
         }
         .onDisappear {
             keypadResetToken &+= 1
-            viewModel.cancelActiveMatch()
         }
         .confirmationDialog("Leave Mathletics?", isPresented: $showExitConfirm, titleVisibility: .visible) {
             Button("Leave Game", role: .destructive) {

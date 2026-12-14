@@ -216,7 +216,11 @@ public final class TimberViewModel: ObservableObject {
         let matchSeed = seed ?? UInt64.random(in: 1...UInt64.max)
         let clampedLead = max(0, leadInMs)
         let hostStartMs = MonotonicClock.nowMs() + Int64(clampedLead)
-        let roster = p2pSession.players
+        let roster = p2pSession.players.isEmpty ? [p2pSession.localProfile] : p2pSession.players
+        maxDurationSeconds = matchConfig.durationSeconds
+        remainingSeconds = matchConfig.durationSeconds
+        targetChops = matchConfig.targetChops
+        countdownNumber = clampedLead > 0 ? max(1, min(3, Int(ceil(Double(clampedLead) / 1000.0)))) : 0
         let epochCopy = currentEpoch
         let configCopy = matchConfig
 
@@ -260,6 +264,10 @@ public final class TimberViewModel: ObservableObject {
         phase = .readyLeadIn
         currentEpoch = payload.epoch
         matchConfig = payload.config
+        maxDurationSeconds = payload.config.durationSeconds
+        remainingSeconds = payload.config.durationSeconds
+        targetChops = payload.config.targetChops
+        countdownNumber = payload.leadInMs > 0 ? max(1, min(3, Int(ceil(Double(payload.leadInMs) / 1000.0)))) : 0
         disconnectBanner = nil
         hasReportedFinish = false
         progressPacketSeq = 0
@@ -329,13 +337,14 @@ public final class TimberViewModel: ObservableObject {
 
     /// Cancels all in-flight timers, async tasks, and multiplayer callbacks without altering the P2P room connection.
     public func cancelActiveMatch() {
+        let priorEpoch = currentEpoch
         currentEpoch &+= 1
         stopAllTasks()
         clearMultiplayerCallbacksIfBound()
         resetPauseState()
         hasReportedFinish = false
         hostStandingsDirty = false
-        Task { await arbiter.stop() }
+        Task { await arbiter.stop(ifEpoch: priorEpoch) }
     }
 
     public func leaveMatch() {

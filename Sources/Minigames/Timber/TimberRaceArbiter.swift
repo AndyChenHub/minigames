@@ -185,7 +185,10 @@ public actor TimberRaceArbiter {
         sortedStandings()
     }
 
-    public func stop() {
+    public func stop(ifEpoch expectedEpoch: UInt64? = nil) {
+        if let expectedEpoch, expectedEpoch != epoch {
+            return
+        }
         cancelTimers()
         isFinished = true
     }

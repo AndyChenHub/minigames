@@ -897,17 +897,22 @@ public struct SnatchMatchStartPayload: Codable, Hashable, Sendable {
     public let config: StarSnatchConfig
     public let seed: UInt64
     public let standings: [SnatchPlayerScore]
+    /// Optional Round-0 descriptor bundled atomically so clients begin their countdown
+    /// immediately on match start without waiting for a separate second packet.
+    public let initialRound: SnatchRoundDescriptor?
 
     public init(
         epoch: UInt64,
         config: StarSnatchConfig,
         seed: UInt64,
-        standings: [SnatchPlayerScore]
+        standings: [SnatchPlayerScore],
+        initialRound: SnatchRoundDescriptor? = nil
     ) {
         self.epoch = epoch
         self.config = config
         self.seed = seed
         self.standings = standings
+        self.initialRound = initialRound
     }
 }
 
@@ -1016,7 +1021,8 @@ public enum WireMessage: Codable, Sendable {
         epoch: UInt64,
         config: WantedMatchConfig,
         deck: [FaceAsset],
-        standings: [PlayerMatchStats]
+        standings: [PlayerMatchStats],
+        initialRound: RoundDescriptor? = nil
     )
     case roundStarted(round: RoundDescriptor)
     case tapClaim(claim: TapClaimPayload)

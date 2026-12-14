@@ -185,7 +185,8 @@ public final class MathleticsViewModel: ObservableObject {
         let matchSeed = seed ?? UInt64.random(in: 1...UInt64.max)
         let clampedLead = max(0, leadInMs)
         let hostStartMs = MonotonicClock.nowMs() + Int64(clampedLead)
-        let joinedRoster = p2pSession.players
+        let joinedRoster = p2pSession.players.isEmpty ? [p2pSession.localProfile] : p2pSession.players
+        countdownNumber = clampedLead > 0 ? max(1, min(3, Int(ceil(Double(clampedLead) / 1000.0)))) : 0
         let initialStandings = joinedRoster.map {
             MathleticsPlayerProgress(playerId: $0.id, displayName: $0.displayName, character: $0.character)
         }
@@ -234,6 +235,7 @@ public final class MathleticsViewModel: ObservableObject {
         resetPauseState()
         mode = .multiplayerClient
         phase = .readyLeadIn
+        countdownNumber = payload.leadInMs > 0 ? max(1, min(3, Int(ceil(Double(payload.leadInMs) / 1000.0)))) : 0
         currentEpoch = payload.epoch
         matchConfig = payload.config
         maxDurationSeconds = payload.config.durationSeconds
@@ -270,6 +272,7 @@ public final class MathleticsViewModel: ObservableObject {
 
     /// Cancels all in-flight timers, async tasks, and multiplayer callbacks without changing the P2P room connection.
     public func cancelActiveMatch() {
+        let priorEpoch = currentEpoch
         currentEpoch &+= 1
         stopAllTasks()
         clearMultiplayerCallbacksIfBound()
@@ -277,7 +280,7 @@ public final class MathleticsViewModel: ObservableObject {
         hostStandingsDirty = false
         wrongCooldownEndsAt = 0
         isWrongCooldownActive = false
-        Task { await arbiter.stop() }
+        Task { await arbiter.stop(ifEpoch: priorEpoch) }
     }
 
     public func leaveMatch() {

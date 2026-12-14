@@ -165,7 +165,7 @@ public final class P2PMultiplayerSession: ObservableObject {
 
     // MARK: - Match Event Callbacks (consumed by Active Minigame ViewModel)
 
-    public var onMatchStarted: ((UInt64, WantedMatchConfig, [FaceAsset], [PlayerMatchStats]) -> Void)?
+    public var onMatchStarted: ((UInt64, WantedMatchConfig, [FaceAsset], [PlayerMatchStats], RoundDescriptor?) -> Void)?
     public var onRoundStarted: ((RoundDescriptor) -> Void)?
     public var onTapClaimReceived: ((TapClaimPayload, String) -> Void)?
     /// Invoked alongside `onTapClaimReceived` with `claim.playerId` already replaced by the
@@ -217,8 +217,9 @@ public final class P2PMultiplayerSession: ObservableObject {
     // MARK: - Private Transport Plumbing
 
     private weak var faceStore: FaceStore?
-    private let transportQueue = DispatchQueue(label: "com.minigames.p2p.transport", qos: .userInteractive)
-    private lazy var transportSender = SerialTransportSender(queue: transportQueue)
+    private let sendQueue = DispatchQueue(label: "com.minigames.p2p.send", qos: .userInteractive)
+    private let receiveQueue = DispatchQueue(label: "com.minigames.p2p.receive", qos: .userInteractive)
+    private lazy var transportSender = SerialTransportSender(queue: sendQueue)
     private var localPeerID: MCPeerID!
     private var mcSession: MCSession?
     private var advertiser: MCNearbyServiceAdvertiser?
@@ -367,7 +368,7 @@ public final class P2PMultiplayerSession: ObservableObject {
 
     public func hostRoom(config: WantedMatchConfig? = nil) {
         disconnect()
-        rebuildLocalPeerIdentity()
+        rebuildLocalPeerIdentity(forceFreshPeerID: true)
         if let config {
             self.matchConfig = config
         }
@@ -382,8 +383,8 @@ public final class P2PMultiplayerSession: ObservableObject {
         self.syncedPlayerIds = [localPlayerId]
         self.currentDeckSignature = deckSignature(for: faceStore?.activeLocalDeck ?? [])
 
-        let proxy = makeDelegateProxy(isHostRole: true)
-        let session = MCSession(peer: localPeerID, securityIdentity: nil, encryptionPreference: .required)
+        let proxy = makeDelegateProxy(isHostRole: true, generation: sessionGeneration)
+        let session = MCSession(peer: localPeerID, securityIdentity: nil, encryptionPreference: .optional)
         session.delegate = proxy
         self.mcSession = session
 
@@ -392,7 +393,7 @@ public final class P2PMultiplayerSession: ObservableObject {
 
     public func startBrowsing(autoJoinCode: String? = nil) {
         disconnect()
-        rebuildLocalPeerIdentity()
+        rebuildLocalPeerIdentity(forceFreshPeerID: true)
         self.role = .client
         self.phase = .browsing
         if let autoJoinCode {
@@ -404,8 +405,8 @@ public final class P2PMultiplayerSession: ObservableObject {
         self.errorMessage = nil
         self.statusBanner = "Scanning nearby Wi-Fi & Bluetooth..."
 
-        let proxy = makeDelegateProxy(isHostRole: false)
-        let session = MCSession(peer: localPeerID, securityIdentity: nil, encryptionPreference: .required)
+        let proxy = makeDelegateProxy(isHostRole: false, generation: sessionGeneration)
+        let session = MCSession(peer: localPeerID, securityIdentity: nil, encryptionPreference: .optional)
         session.delegate = proxy
         self.mcSession = session
 
@@ -1021,11 +1022,11 @@ public final class P2PMultiplayerSession: ObservableObject {
             guard syncedPlayerIds.insert(senderId).inserted else { return }
             broadcastLobbySnapshot()
 
-        case .matchStarted(let epoch, let config, let deck, let standings):
+        case .matchStarted(let epoch, let config, let deck, let standings, let initialRound):
             guard isFromAuthoritativeHost(peer: peer) else { return }
             phase = .inMatch
             faceStore?.registerRemoteDeckManifest(deck)
-            onMatchStarted?(epoch, config, deck, standings)
+            onMatchStarted?(epoch, config, deck, standings, initialRound)
 
         case .roundStarted(let round):
             guard isFromAuthoritativeHost(peer: peer) else { return }
@@ -1230,17 +1231,22 @@ public final class P2PMultiplayerSession: ObservableObject {
     fileprivate func handleIncomingInvitation(
         from peer: MCPeerID,
         context: Data?,
+        generation: UInt64,
         on advertiser: MCNearbyServiceAdvertiser,
         invitationHandler: @escaping (Bool, MCSession?) -> Void
     ) {
-        guard advertiser === self.advertiser,
+        guard generation == self.sessionGeneration,
               role == .host,
               phase == .inLobby,
               let session = mcSession,
               let context,
               let invite = try? mainDecoder.decode(InviteContext.self, from: context),
-              invite.roomCode.uppercased() == roomCode.uppercased(),
-              invite.protocolVersion == WireProtocolVersion.current else {
+              invite.roomCode.uppercased() == roomCode.uppercased() else {
+            invitationHandler(false, nil)
+            return
+        }
+        guard invite.protocolVersion == WireProtocolVersion.current else {
+            errorMessage = "A nearby player is running an older version of Minigames. Ask them to update."
             invitationHandler(false, nil)
             return
         }
@@ -1332,11 +1338,21 @@ public final class P2PMultiplayerSession: ObservableObject {
             .sorted { $0.roomCode < $1.roomCode }
     }
 
-    private func rebuildLocalPeerIdentity() {
-        let suffix = Self.utf8Prefix(localPlayerId, maxBytes: 4)
+    private func rebuildLocalPeerIdentity(forceFreshPeerID: Bool = false) {
         let trimmed = localDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let safePrefix = Self.utf8Prefix(trimmed.isEmpty ? "Player" : trimmed, maxBytes: Self.maxPeerDisplayNamePrefixBytes)
-        let displayName = "\(safePrefix.isEmpty ? "Player" : safePrefix)#\(suffix)"
+        let baseName = safePrefix.isEmpty ? "Player" : safePrefix
+
+        if forceFreshPeerID {
+            // A fresh MCPeerID per host/browse session avoids stale Bonjour/MCSession peer caches
+            // when switching between hosting and joining on the same devices.
+            let nonce = Self.generateRoomCode()
+            self.localPeerID = MCPeerID(displayName: "\(baseName)#\(nonce)")
+            return
+        }
+
+        let suffix = Self.utf8Prefix(localPlayerId, maxBytes: 4)
+        let displayName = "\(baseName)#\(suffix)"
 
         if !usesCustomIdentity,
            let savedName = UserDefaults.standard.string(forKey: Self.peerIDArchiveNameKey),
@@ -1357,8 +1373,13 @@ public final class P2PMultiplayerSession: ObservableObject {
         }
     }
 
-    private func makeDelegateProxy(isHostRole: Bool) -> MultipeerDelegateProxy {
-        let proxy = MultipeerDelegateProxy(owner: self, transportQueue: transportQueue, isHostRole: isHostRole)
+    private func makeDelegateProxy(isHostRole: Bool, generation: UInt64) -> MultipeerDelegateProxy {
+        let proxy = MultipeerDelegateProxy(
+            owner: self,
+            receiveQueue: receiveQueue,
+            isHostRole: isHostRole,
+            sessionGeneration: generation
+        )
         self.delegateProxy = proxy
         return proxy
     }
@@ -1419,25 +1440,43 @@ private final class MultipeerDelegateProxy: NSObject,
     @unchecked Sendable {
 
     private weak var owner: P2PMultiplayerSession?
-    private let transportQueue: DispatchQueue
+    private let receiveQueue: DispatchQueue
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     private var isHostRole: Bool
+    private let sessionGeneration: UInt64
 
-    init(owner: P2PMultiplayerSession, transportQueue: DispatchQueue, isHostRole: Bool) {
+    init(
+        owner: P2PMultiplayerSession,
+        receiveQueue: DispatchQueue,
+        isHostRole: Bool,
+        sessionGeneration: UInt64
+    ) {
         self.owner = owner
-        self.transportQueue = transportQueue
+        self.receiveQueue = receiveQueue
         self.isHostRole = isHostRole
+        self.sessionGeneration = sessionGeneration
     }
 
     func setHostRole(_ isHost: Bool) {
-        transportQueue.async {
+        receiveQueue.async {
             self.isHostRole = isHost
         }
     }
 
+    func session(
+        _ session: MCSession,
+        didReceiveCertificate certificate: [Any]?,
+        fromPeer peerID: MCPeerID,
+        certificateHandler: @escaping (Bool) -> Void
+    ) {
+        // Accept ephemeral local MultipeerConnectivity TLS certificates (room code & protocol
+        // validation are enforced at invitation time). Without this callback, iOS rejects peer handshakes.
+        certificateHandler(true)
+    }
+
     func session(_ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
-        transportQueue.async { [weak self] in
+        receiveQueue.async { [weak self] in
             guard let self else { return }
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
@@ -1451,7 +1490,7 @@ private final class MultipeerDelegateProxy: NSObject,
         // Capture monotonic timestamp immediately on the MultipeerConnectivity receive thread
         // before queuing so clock-sync RTT excludes MainActor scheduling jitter.
         let recvMs = MonotonicClock.nowMs()
-        transportQueue.async { [weak self] in
+        receiveQueue.async { [weak self] in
             guard let self else { return }
             if self.isHostRole && data.count <= 256,
                let message = try? self.decoder.decode(WireMessage.self, from: data),
@@ -1494,7 +1533,8 @@ private final class MultipeerDelegateProxy: NSObject,
         withContext context: Data?,
         invitationHandler: @escaping (Bool, MCSession?) -> Void
     ) {
-        transportQueue.async { [weak self] in
+        let gen = sessionGeneration
+        receiveQueue.async { [weak self] in
             guard let self else {
                 DispatchQueue.main.async {
                     invitationHandler(false, nil)
@@ -1504,7 +1544,13 @@ private final class MultipeerDelegateProxy: NSObject,
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
                     if let owner = self?.owner {
-                        owner.handleIncomingInvitation(from: peerID, context: context, on: advertiser, invitationHandler: invitationHandler)
+                        owner.handleIncomingInvitation(
+                            from: peerID,
+                            context: context,
+                            generation: gen,
+                            on: advertiser,
+                            invitationHandler: invitationHandler
+                        )
                     } else {
                         invitationHandler(false, nil)
                     }
@@ -1515,7 +1561,7 @@ private final class MultipeerDelegateProxy: NSObject,
 
     func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didNotStartAdvertisingPeer error: Error) {
         let msg = "Could not host local room: \(error.localizedDescription)"
-        transportQueue.async { [weak self] in
+        receiveQueue.async { [weak self] in
             guard let self else { return }
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
@@ -1526,7 +1572,7 @@ private final class MultipeerDelegateProxy: NSObject,
     }
 
     func browser(_ browser: MCNearbyServiceBrowser, foundPeer peerID: MCPeerID, withDiscoveryInfo info: [String: String]?) {
-        transportQueue.async { [weak self] in
+        receiveQueue.async { [weak self] in
             guard let self else { return }
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
@@ -1537,7 +1583,7 @@ private final class MultipeerDelegateProxy: NSObject,
     }
 
     func browser(_ browser: MCNearbyServiceBrowser, lostPeer peerID: MCPeerID) {
-        transportQueue.async { [weak self] in
+        receiveQueue.async { [weak self] in
             guard let self else { return }
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
@@ -1549,7 +1595,7 @@ private final class MultipeerDelegateProxy: NSObject,
 
     func browser(_ browser: MCNearbyServiceBrowser, didNotStartBrowsingForPeers error: Error) {
         let msg = "Could not scan nearby rooms: \(error.localizedDescription)"
-        transportQueue.async { [weak self] in
+        receiveQueue.async { [weak self] in
             guard let self else { return }
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {

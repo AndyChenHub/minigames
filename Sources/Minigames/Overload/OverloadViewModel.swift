@@ -430,6 +430,7 @@ public final class OverloadViewModel: ObservableObject {
     }
 
     public func cancelActiveMatch() {
+        let priorEpoch = currentEpoch
         currentEpoch &+= 1
         isStartingMatch = false
         stopAllTasks()
@@ -440,7 +441,7 @@ public final class OverloadViewModel: ObservableObject {
         isPausedForBackground = false
         isPausedForExitPrompt = false
         optimisticValues.removeAll()
-        Task { await arbiter.stop() }
+        Task { await arbiter.stop(ifEpoch: priorEpoch) }
     }
 
     public func leaveMatch() {
@@ -464,6 +465,7 @@ public final class OverloadViewModel: ObservableObject {
         explicitEpoch: UInt64? = nil,
         stopArbiter: Bool
     ) {
+        let priorEpoch = self.currentEpoch
         stopAllTasks()
         clearOwnedMultiplayerCallbacks()
         self.mode = mode
@@ -489,7 +491,7 @@ public final class OverloadViewModel: ObservableObject {
         self.countdownNumber = leadInMs > 0 ? 3 : 0
         self.phase = leadInMs > 0 ? .readyLeadIn : .playing
         if stopArbiter {
-            Task { await arbiter.stop() }
+            Task { await arbiter.stop(ifEpoch: priorEpoch) }
         }
     }
 

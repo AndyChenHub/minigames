@@ -140,33 +140,35 @@ public struct HomeView: View {
             .sheet(isPresented: $showUpdater) {
                 UpdateSheetView(updater: updater)
             }
-            .fullScreenCover(item: $appState.activeGame) { game in
-                switch game {
-                case .wanted:
-                    WantedGameView(viewModel: appState.wantedViewModel) {
-                        appState.dismissGame()
-                    }
-                case .timber:
-                    TimberGameView(viewModel: appState.timberViewModel) {
-                        appState.dismissGame()
-                    }
-                case .mathletics:
-                    MathleticsGameView(viewModel: appState.mathleticsViewModel) {
-                        appState.dismissGame()
-                    }
-                case .overload:
-                    OverloadGameView(viewModel: appState.overloadViewModel) {
-                        appState.dismissGame()
-                    }
-                case .starSnatch:
-                    StarSnatchGameView(viewModel: appState.starSnatchViewModel) {
-                        appState.dismissGame()
-                    }
-                case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow, .echoPulse,
-                     .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
-                    BrainGameHostView(session: appState.brainSession) {
-                        appState.dismissGame()
-                    }
+        }
+        .fullScreenCover(item: $appState.activeGame, onDismiss: {
+            appState.handleGameCoverDismissed()
+        }) { game in
+            switch game {
+            case .wanted:
+                WantedGameView(viewModel: appState.wantedViewModel) {
+                    appState.dismissGame()
+                }
+            case .timber:
+                TimberGameView(viewModel: appState.timberViewModel) {
+                    appState.dismissGame()
+                }
+            case .mathletics:
+                MathleticsGameView(viewModel: appState.mathleticsViewModel) {
+                    appState.dismissGame()
+                }
+            case .overload:
+                OverloadGameView(viewModel: appState.overloadViewModel) {
+                    appState.dismissGame()
+                }
+            case .starSnatch:
+                StarSnatchGameView(viewModel: appState.starSnatchViewModel) {
+                    appState.dismissGame()
+                }
+            case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow, .echoPulse,
+                 .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
+                BrainGameHostView(session: appState.brainSession) {
+                    appState.dismissGame()
                 }
             }
         }
@@ -374,7 +376,16 @@ public struct HomeView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Return to room \(p2p.roomCode)")
             } else {
-                statusCapsuleContent(isLive: false)
+                Button {
+                    ArcadeFeedback.shared.playButtonTap()
+                    appState.openCreateRoom()
+                } label: {
+                    statusCapsuleContent(isLive: false)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open multiplayer lobby, 2 to 8 local Wi-Fi")
             }
         }
     }
@@ -560,7 +571,7 @@ public struct HomeView: View {
                     HStack(spacing: 7) {
                         Image(systemName: "plus")
                             .font(.system(size: 14, weight: .bold))
-                        Text("Create a room")
+                        Text("Host lobby")
                             .font(.system(size: 15.5, weight: .bold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.84)
@@ -578,9 +589,9 @@ public struct HomeView: View {
                     appState.openJoinRoom()
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "wifi")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text("Join room")
+                        Image(systemName: "person.badge.plus")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text("Join lobby")
                             .font(.system(size: 15.5, weight: .semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.84)

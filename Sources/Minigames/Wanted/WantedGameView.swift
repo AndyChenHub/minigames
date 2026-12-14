@@ -128,9 +128,6 @@ public struct WantedGameView: View {
         }
         .onDisappear {
             activeTouchProcessed = false
-            if viewModel.phase != .finished {
-                viewModel.cancelActiveMatch()
-            }
         }
         .confirmationDialog("Leave this match?", isPresented: $showExitConfirm, titleVisibility: .visible) {
             Button("Leave Match", role: .destructive) {

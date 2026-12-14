@@ -29,6 +29,7 @@ public final class AppState: ObservableObject {
 
     private var pendingPresentationTask: Task<Void, Never>?
     private var pendingReopenLobbyTask: Task<Void, Never>?
+    private var pendingGameToPresent: (game: MinigameID, requiresActiveMatch: Bool)?
     private var currentScenePhase: ScenePhase = .active
 
     public init() {
@@ -58,13 +59,14 @@ public final class AppState: ObservableObject {
             store?.reloadBuiltinFaces()
         }
 
-        session.onMatchStarted = { [weak self] epoch, config, deck, standings in
+        session.onMatchStarted = { [weak self] epoch, config, deck, standings, initialRound in
             guard let self else { return }
             self.wantedViewModel.attachAsMultiplayerClient(
                 epoch: epoch,
                 config: config,
                 deck: deck,
-                initialStandings: standings
+                initialStandings: standings,
+                initialRound: initialRound
             )
             self.presentGameSafely(.wanted, requiresActiveMatch: true)
         }
@@ -103,6 +105,7 @@ public final class AppState: ObservableObject {
             guard let self else { return }
             self.pendingPresentationTask?.cancel()
             self.pendingPresentationTask = nil
+            self.pendingGameToPresent = nil
             self.cancelAllActiveMatches()
             self.activeGame = nil
             self.isTransitioningToMatch = false
@@ -165,11 +168,17 @@ public final class AppState: ObservableObject {
     public func openCreateRoom(defaultGame: MinigameID? = nil) {
         pendingReopenLobbyTask?.cancel()
         pendingReopenLobbyTask = nil
+        pendingPresentationTask?.cancel()
+        pendingPresentationTask = nil
+        pendingGameToPresent = nil
+        isTransitioningToMatch = false
         if let defaultGame {
             p2pSession.selectedGame = defaultGame
         }
         lobbyEntryMode = .createRoom
-        if p2pSession.role != .host || p2pSession.phase == .idle {
+        if p2pSession.role == .host && p2pSession.phase == .inMatch && activeGame == nil {
+            p2pSession.markMatchPhase(false)
+        } else if p2pSession.role != .host || p2pSession.phase == .idle {
             p2pSession.hostRoom()
         }
         isShowingLobby = true
@@ -179,6 +188,10 @@ public final class AppState: ObservableObject {
     public func openJoinRoom() {
         pendingReopenLobbyTask?.cancel()
         pendingReopenLobbyTask = nil
+        pendingPresentationTask?.cancel()
+        pendingPresentationTask = nil
+        pendingGameToPresent = nil
+        isTransitioningToMatch = false
         lobbyEntryMode = .joinRoom
         if p2pSession.role != .client || p2pSession.phase == .idle {
             p2pSession.startBrowsing()
@@ -187,11 +200,35 @@ public final class AppState: ObservableObject {
         updateIdleTimer()
     }
 
+    /// Switches seamlessly between hosting your own lobby and joining a friend's lobby
+    /// without dismissing the lobby sheet.
+    public func switchLobbyMode(to mode: LobbyEntryMode) {
+        pendingReopenLobbyTask?.cancel()
+        pendingReopenLobbyTask = nil
+        lobbyEntryMode = mode
+        switch mode {
+        case .createRoom:
+            if p2pSession.role != .host || p2pSession.phase == .idle {
+                p2pSession.hostRoom()
+            } else if p2pSession.phase == .inMatch && activeGame == nil {
+                p2pSession.markMatchPhase(false)
+            }
+        case .joinRoom:
+            if p2pSession.role != .client || p2pSession.phase == .idle {
+                p2pSession.startBrowsing()
+            }
+        }
+        updateIdleTimer()
+    }
+
     public func openActiveRoom() {
         pendingReopenLobbyTask?.cancel()
         pendingReopenLobbyTask = nil
         if p2pSession.role == .host {
             lobbyEntryMode = .createRoom
+            if p2pSession.phase == .inMatch && activeGame == nil {
+                p2pSession.markMatchPhase(false)
+            }
         } else if p2pSession.role == .client {
             lobbyEntryMode = .joinRoom
         }
@@ -267,15 +304,36 @@ public final class AppState: ObservableObject {
     }
 
     public func handleLobbySheetDismissed() {
+        if pendingGameToPresent != nil {
+            // UIKit has finished tearing down the Lobby sheet; yield one brief runloop slice
+            // before presenting the full-screen cover so UIKit never drops or collides the cover.
+            pendingPresentationTask?.cancel()
+            pendingPresentationTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.commitPendingGamePresentationIfNeeded()
+            }
+            updateIdleTimer()
+            return
+        }
         if !isTransitioningToMatch && activeGame == nil && p2pSession.phase != .inMatch {
             p2pSession.disconnect()
         }
         updateIdleTimer()
     }
 
+    /// Invoked by SwiftUI's `.fullScreenCover(..., onDismiss:)` only after the cover has genuinely
+    /// finished dismissing — guarantees match tasks are cleaned up without spurious view-diff cancels.
+    public func handleGameCoverDismissed() {
+        guard activeGame == nil, !isTransitioningToMatch, pendingGameToPresent == nil else { return }
+        cancelAllActiveMatches()
+        updateIdleTimer()
+    }
+
     public func dismissGame() {
         pendingPresentationTask?.cancel()
         pendingPresentationTask = nil
+        pendingGameToPresent = nil
         let shouldReturnToRoom = (p2pSession.role != .idle && p2pSession.phase == .inLobby)
         activeGame = nil
         isTransitioningToMatch = false
@@ -306,28 +364,44 @@ public final class AppState: ObservableObject {
         pendingReopenLobbyTask = nil
 
         if activeGame == game {
+            pendingGameToPresent = nil
             isTransitioningToMatch = false
             updateIdleTimer()
             return
         }
         if isShowingLobby {
             isTransitioningToMatch = true
+            pendingGameToPresent = (game: game, requiresActiveMatch: requiresActiveMatch)
             isShowingLobby = false
+            // Fallback guard if `onDismiss` never arrives (e.g. headless test or interrupted sheet).
             pendingPresentationTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 340_000_000)
+                try? await Task.sleep(nanoseconds: 750_000_000)
                 guard let self, !Task.isCancelled else { return }
-                self.pendingPresentationTask = nil
-                self.isTransitioningToMatch = false
-                if requiresActiveMatch && self.p2pSession.phase != .inMatch {
-                    self.updateIdleTimer()
-                    return
-                }
-                self.activeGame = game
-                self.updateIdleTimer()
+                self.commitPendingGamePresentationIfNeeded()
             }
         } else {
+            pendingGameToPresent = nil
+            isTransitioningToMatch = false
             activeGame = game
             updateIdleTimer()
         }
+    }
+
+    private func commitPendingGamePresentationIfNeeded() {
+        pendingPresentationTask = nil
+        guard let pending = pendingGameToPresent else {
+            isTransitioningToMatch = false
+            updateIdleTimer()
+            return
+        }
+        pendingGameToPresent = nil
+        isTransitioningToMatch = false
+        if pending.requiresActiveMatch && p2pSession.phase != .inMatch {
+            cancelAllActiveMatches()
+            updateIdleTimer()
+            return
+        }
+        activeGame = pending.game
+        updateIdleTimer()
     }
 }

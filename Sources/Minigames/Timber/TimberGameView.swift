@@ -91,7 +91,6 @@ public struct TimberGameView: View {
         .onDisappear {
             leftTouchActive = false
             rightTouchActive = false
-            viewModel.cancelActiveMatch()
         }
         .confirmationDialog("Leave this game?", isPresented: $showExitConfirm, titleVisibility: .visible) {
             Button("Leave Game", role: .destructive) {
