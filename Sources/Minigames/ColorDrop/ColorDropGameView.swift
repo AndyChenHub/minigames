@@ -414,8 +414,8 @@ public struct ColorDropGameView: View {
             Path(CGRect(origin: .zero, size: size)),
             with: .linearGradient(
                 Gradient(colors: [Color(hex: 0x0C1022), Color(hex: 0x121833), Color(hex: 0x160E20)]),
-                startPoint: .top,
-                endPoint: .bottom
+                startPoint: CGPoint(x: 0, y: 0),
+                endPoint: CGPoint(x: 0, y: h)
             )
         )
 
@@ -560,8 +560,8 @@ public struct ColorDropGameView: View {
             Path(roundedRect: nozzleRect, cornerRadius: 8),
             with: .linearGradient(
                 Gradient(colors: [Color(hex: 0x334155), Color(hex: 0x1E293B)]),
-                startPoint: .top,
-                endPoint: .bottom
+                startPoint: CGPoint(x: nozzleRect.midX, y: nozzleRect.minY),
+                endPoint: CGPoint(x: nozzleRect.midX, y: nozzleRect.maxY)
             )
         )
         context.stroke(
