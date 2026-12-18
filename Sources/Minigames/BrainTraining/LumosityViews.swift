@@ -1578,9 +1578,9 @@ struct LostInMigrationGameView: View {
 
     private func flockCenter(for trial: BirdFlockTrial, in size: CGSize) -> CGPoint {
         let unit = min(size.width, size.height)
-        let spread = unit * 0.72
-        let radius = unit * 0.076
-        let pad = radius * 1.65 + 14.0
+        let spread = unit * CGFloat(LostInMigrationEngine.flockSpreadFactor)
+        let radius = unit * CGFloat(LostInMigrationEngine.birdRadiusFactor)
+        let pad = radius * CGFloat(LostInMigrationEngine.birdMaxReachMultiplier + 0.08) + 8.0
         let ext = trial.formation.maxExtents
         let minX = CGFloat(ext.negX) * spread + pad
         let maxX = size.width - (CGFloat(ext.posX) * spread + pad)
@@ -1637,7 +1637,8 @@ struct LostInMigrationGameView: View {
         let inv = 1.0 - progress
         let ease = 1.0 - inv * inv * inv
         let unit = min(size.width, size.height)
-        let spread = unit * 0.72
+        let spread = unit * CGFloat(LostInMigrationEngine.flockSpreadFactor)
+        let birdRadius = unit * CGFloat(LostInMigrationEngine.birdRadiusFactor)
         let baseCenter = flockCenter(for: trial, in: size)
         let vec = departingSwipeDir.unitVector
 
@@ -1667,7 +1668,7 @@ struct LostInMigrationGameView: View {
             drawBird(
                 context: &layer,
                 at: CGPoint(x: px, y: py),
-                radius: unit * 0.076 * scale,
+                radius: birdRadius * scale,
                 angle: dir.angleRadians,
                 flap: sin(time * 18.0 + phase)
             )
@@ -1694,7 +1695,9 @@ struct LostInMigrationGameView: View {
         let entryShiftX: CGFloat = p < 1.0 ? -CGFloat(vec.dx) * unit * CGFloat(0.13 * (1.0 - ease)) : 0
         let entryShiftY: CGFloat = p < 1.0 ? -CGFloat(vec.dy) * unit * CGFloat(0.13 * (1.0 - ease)) : 0
 
-        let spread = unit * 0.72
+        let spread = unit * CGFloat(LostInMigrationEngine.flockSpreadFactor)
+        let birdRadius = unit * CGFloat(LostInMigrationEngine.birdRadiusFactor)
+        let bobAmp = Double(unit) * LostInMigrationEngine.birdBobAmplitudeFactor
         let baseCenter = flockCenter(for: trial, in: size)
         let dragOffset = effectiveDragOffset(at: time)
 
@@ -1706,14 +1709,14 @@ struct LostInMigrationGameView: View {
             let off = offsets[idx]
             let phase = Double(trial.index) * 1.7 + Double(idx) * 0.92
             let flap = isMotionOff ? 0.18 : sin(time * 10.2 + phase)
-            let bobY = isMotionOff ? CGFloat(0) : CGFloat(sin(time * 5.1 + phase) * Double(unit) * 0.008)
+            let bobY = isMotionOff ? CGFloat(0) : CGFloat(sin(time * 5.1 + phase) * bobAmp)
             let px = baseCenter.x + CGFloat(off.dx) * spread * popScale + entryShiftX + dragOffset.width
             let py = baseCenter.y + CGFloat(off.dy) * spread * popScale + entryShiftY + dragOffset.height + bobY
             let dir = (idx == 0) ? trial.centerDirection : trial.flankerDirection
             drawBird(
                 context: &layer,
                 at: CGPoint(x: px, y: py),
-                radius: unit * 0.076 * popScale,
+                radius: birdRadius * popScale,
                 angle: dir.angleRadians,
                 flap: flap
             )
@@ -2990,7 +2993,7 @@ struct EbbAndFlowGameView: View {
                 y: CGFloat(ny) * size.height + globalShiftY
             )
             let flutter = isMotionOff ? 0.0 : sin(driftTime * 3.1 + phase * 1.25) * 0.062
-            let scaledLen = leafLen * CGFloat(leaf.scale) * baseScale
+            let scaledLen = leafLen * baseScale
 
             drawLeafWake(
                 context: &layer,

@@ -173,10 +173,42 @@ final class BrainTrainingTests: XCTestCase {
     func testLostInMigrationFlockDeterminismAndCenterDirection() {
         var a = LostInMigrationEngine(seed: 9001, difficulty: 2)
         var b = LostInMigrationEngine(seed: 9001, difficulty: 2)
+        let spread = LostInMigrationEngine.flockSpreadFactor
+        let birdRadius = LostInMigrationEngine.birdRadiusFactor
+        let beakReach = birdRadius * LostInMigrationEngine.birdMaxReachMultiplier
+        let maxOppositeBob = 2.0 * LostInMigrationEngine.birdBobAmplitudeFactor
+        let minRequiredClearance = 2.0 * beakReach + maxOppositeBob + 0.02
+
         for formation in FlockFormation.allCases {
-            XCTAssertEqual(formation.relativeOffsets.count, 5)
-            XCTAssertEqual(formation.relativeOffsets[0].dx, 0)
-            XCTAssertEqual(formation.relativeOffsets[0].dy, 0)
+            let offsets = formation.relativeOffsets
+            XCTAssertEqual(offsets.count, 5)
+            XCTAssertEqual(offsets[0].dx, 0)
+            XCTAssertEqual(offsets[0].dy, 0)
+
+            // Verify maxExtents matches actual relativeOffsets exactly
+            let ext = formation.maxExtents
+            XCTAssertEqual(ext.negX, offsets.map { max(0.0, -$0.dx) }.max() ?? 0.0, accuracy: 1e-9)
+            XCTAssertEqual(ext.posX, offsets.map { max(0.0, $0.dx) }.max() ?? 0.0, accuracy: 1e-9)
+            XCTAssertEqual(ext.negY, offsets.map { max(0.0, -$0.dy) }.max() ?? 0.0, accuracy: 1e-9)
+            XCTAssertEqual(ext.posY, offsets.map { max(0.0, $0.dy) }.max() ?? 0.0, accuracy: 1e-9)
+
+            // Verify no two birds can overlap or obscure the center bird even beak-to-beak with opposite-phase bobbing
+            for i in 0..<offsets.count {
+                for j in (i + 1)..<offsets.count {
+                    let dx = (offsets[i].dx - offsets[j].dx) * spread
+                    let dy = (offsets[i].dy - offsets[j].dy) * spread
+                    let dist = hypot(dx, dy)
+                    XCTAssertGreaterThanOrEqual(
+                        dist,
+                        minRequiredClearance,
+                        "Formation \(formation) birds \(i) and \(j) are too close (\(dist) < \(minRequiredClearance))"
+                    )
+                }
+            }
+
+            // Verify outer beak tips fit strictly inside a unit 1.0 x 1.0 square canvas with margin
+            XCTAssertLessThan((ext.negX + ext.posX) * spread + 2.0 * beakReach, 0.96, "Formation \(formation) horizontal span overflows canvas")
+            XCTAssertLessThan((ext.negY + ext.posY) * spread + 2.0 * beakReach, 0.96, "Formation \(formation) vertical span overflows canvas")
         }
         for i in 0..<25 {
             XCTAssertEqual(a.currentTrial, b.currentTrial)
@@ -232,6 +264,7 @@ final class BrainTrainingTests: XCTestCase {
                 XCTAssertLessThan(leaf.baseX, 1.0)
                 XCTAssertGreaterThanOrEqual(leaf.baseY, 0.0)
                 XCTAssertLessThan(leaf.baseY, 1.0)
+                XCTAssertEqual(leaf.scale, 1.0, accuracy: 1e-9, "All Ebb & Flow leaves must have identical size")
             }
             if t.rule == .pointing {
                 sawPointing = true

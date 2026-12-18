@@ -342,24 +342,25 @@ public enum FlockFormation: Int, CaseIterable, Sendable {
     case vDown = 7
 
     /// Five normalized offsets relative to flock center; index `0` is ALWAYS the target center bird.
+    /// Every pair of birds has normalized separation `>= 0.24` so beaks, wings, and tails never overlap.
     public var relativeOffsets: [(dx: Double, dy: Double)] {
         switch self {
         case .vRight:
-            return [(0, 0), (-0.18, -0.15), (-0.18, 0.15), (-0.34, -0.29), (-0.34, 0.29)]
+            return [(0, 0), (-0.22, -0.18), (-0.22, 0.18), (-0.44, -0.36), (-0.44, 0.36)]
         case .vLeft:
-            return [(0, 0), (0.18, -0.15), (0.18, 0.15), (0.34, -0.29), (0.34, 0.29)]
+            return [(0, 0), (0.22, -0.18), (0.22, 0.18), (0.44, -0.36), (0.44, 0.36)]
         case .vUp:
-            return [(0, 0), (-0.17, 0.16), (0.17, 0.16), (-0.32, 0.30), (0.32, 0.30)]
+            return [(0, 0), (-0.19, 0.21), (0.19, 0.21), (-0.38, 0.42), (0.38, 0.42)]
         case .vDown:
-            return [(0, 0), (-0.17, -0.16), (0.17, -0.16), (-0.32, -0.30), (0.32, -0.30)]
+            return [(0, 0), (-0.19, -0.21), (0.19, -0.21), (-0.38, -0.42), (0.38, -0.42)]
         case .cross:
-            return [(0, 0), (0, -0.22), (0, 0.22), (-0.23, 0), (0.23, 0)]
+            return [(0, 0), (0, -0.26), (0, 0.26), (-0.26, 0), (0.26, 0)]
         case .diamond:
-            return [(0, 0), (-0.19, -0.19), (0.19, -0.19), (-0.19, 0.19), (0.19, 0.19)]
+            return [(0, 0), (-0.22, -0.22), (0.22, -0.22), (-0.22, 0.22), (0.22, 0.22)]
         case .horizontalLine:
-            return [(0, 0), (-0.19, 0), (-0.38, 0), (0.19, 0), (0.38, 0)]
+            return [(0, 0), (-0.24, 0), (-0.48, 0), (0.24, 0), (0.48, 0)]
         case .verticalLine:
-            return [(0, 0), (0, -0.17), (0, -0.34), (0, 0.17), (0, 0.34)]
+            return [(0, 0), (0, -0.24), (0, -0.48), (0, 0.24), (0, 0.48)]
         }
     }
 
@@ -380,14 +381,14 @@ public enum FlockFormation: Int, CaseIterable, Sendable {
     /// Maximum positive offset extents along each cardinal direction from `(0, 0)` for edge-safe clamping.
     public var maxExtents: (negX: Double, posX: Double, negY: Double, posY: Double) {
         switch self {
-        case .vRight: return (0.34, 0.0, 0.29, 0.29)
-        case .vLeft: return (0.0, 0.34, 0.29, 0.29)
-        case .vUp: return (0.32, 0.32, 0.0, 0.30)
-        case .vDown: return (0.32, 0.32, 0.30, 0.0)
-        case .cross: return (0.23, 0.23, 0.22, 0.22)
-        case .diamond: return (0.19, 0.19, 0.19, 0.19)
-        case .horizontalLine: return (0.38, 0.38, 0.0, 0.0)
-        case .verticalLine: return (0.0, 0.0, 0.34, 0.34)
+        case .vRight: return (0.44, 0.0, 0.36, 0.36)
+        case .vLeft: return (0.0, 0.44, 0.36, 0.36)
+        case .vUp: return (0.38, 0.38, 0.0, 0.42)
+        case .vDown: return (0.38, 0.38, 0.42, 0.0)
+        case .cross: return (0.26, 0.26, 0.26, 0.26)
+        case .diamond: return (0.22, 0.22, 0.22, 0.22)
+        case .horizontalLine: return (0.48, 0.48, 0.0, 0.0)
+        case .verticalLine: return (0.0, 0.0, 0.48, 0.48)
         }
     }
 }
@@ -406,6 +407,12 @@ public struct BirdFlockTrial: Equatable, Sendable {
 }
 
 public struct LostInMigrationEngine: Sendable, Equatable {
+    /// Shared layout constants guaranteeing clear sky separation between every bird in all 8 formations.
+    public static let flockSpreadFactor: Double = 0.80
+    public static let birdRadiusFactor: Double = 0.052
+    public static let birdMaxReachMultiplier: Double = 1.52
+    public static let birdBobAmplitudeFactor: Double = 0.004
+
     public let seed: UInt64
     public let difficulty: Int
     public private(set) var trialIndex: Int = 0
@@ -985,7 +992,7 @@ public struct EbbAndFlowEngine: Sendable, Equatable {
                     LeafSeed(
                         baseX: DeterministicMath.wrap(value: bx, minBound: 0.0, maxBound: 1.0),
                         baseY: DeterministicMath.wrap(value: by, minBound: 0.0, maxBound: 1.0),
-                        scale: rng.nextDouble(in: 0.86...1.14),
+                        scale: 1.0,
                         speedFactor: rng.nextDouble(in: 0.92...1.08)
                     )
                 )
