@@ -209,6 +209,15 @@ final class BrainTrainingTests: XCTestCase {
             // Verify outer beak tips fit strictly inside a unit 1.0 x 1.0 square canvas with margin
             XCTAssertLessThan((ext.negX + ext.posX) * spread + 2.0 * beakReach, 0.96, "Formation \(formation) horizontal span overflows canvas")
             XCTAssertLessThan((ext.negY + ext.posY) * spread + 2.0 * beakReach, 0.96, "Formation \(formation) vertical span overflows canvas")
+
+            // Verify sortedDrawOrder covers all 5 birds in strict spatial (dy, dx) order
+            let expectedOrder = (0..<offsets.count).sorted { lhs, rhs in
+                if abs(offsets[lhs].dy - offsets[rhs].dy) > 1e-9 {
+                    return offsets[lhs].dy < offsets[rhs].dy
+                }
+                return offsets[lhs].dx < offsets[rhs].dx
+            }
+            XCTAssertEqual(formation.sortedDrawOrder, expectedOrder, "Formation \(formation) draw order must remain purely spatial")
         }
         for i in 0..<25 {
             XCTAssertEqual(a.currentTrial, b.currentTrial)
