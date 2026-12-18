@@ -3,8 +3,8 @@
   "identifier": "com.andychenhub.minigames.source",
   "subtitle": "Zero-latency P2P iOS party minigames with Wanted! custom face cropping",
   "description": "Official automated release feed for Minigames. Add this source once in FlareStore, SideStore, or AltStore to receive updates straight from GitHub.",
-  "iconURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/icon.png?v=1.0.51",
-  "headerURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/icon.png?v=1.0.51",
+  "iconURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/icon.png?v=1.0.53",
+  "headerURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/icon.png?v=1.0.53",
   "website": "https://github.com/AndyChenHub/minigames",
   "tintColor": "#FFC138",
   "sourceURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/source.json",
@@ -18,19 +18,28 @@
       "developerName": "AndyChenHub",
       "subtitle": "15 Party & Brain Training Minigames",
       "localizedDescription": "Local zero-latency multiplayer party & brain-training minigames built natively for iOS with Mario, Luigi, Peach & Yoshi!\n\n\u2022 ARCADE CLASSICS \u2014 WANTED! (custom face cropping), TIMBER! (endless tree chop), and MATHLETICS (60s live math race).\n\u2022 LUMOSITY BRAIN GYM \u2014 Speed Match, Memory Matrix, Lost in Migration, Color Match, Chalkboard Challenge, and Ebb & Flow.\n\u2022 DS BRAIN AGE CLASSICS \u2014 Low to High, Head Count, Triangle Math, Connect Maze, Number Cruncher, and Time Lapse with 20\u201380 Brain Age stamps!\n\u2022 Direct P2P Wi-Fi / Bluetooth Multiplayer \u2014 Synchronized monotonic clocks, shared deterministic seeds & race-free scoring.",
-      "iconURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/icon.png?v=1.0.51",
+      "iconURL": "https://raw.githubusercontent.com/AndyChenHub/minigames/main/docs/icon.png?v=1.0.53",
       "tintColor": "#FFC138",
       "category": "games",
-      "version": "1.0.51",
-      "versionDate": "2026-12-14T05:14:03Z",
-      "versionDescription": "feat(setup,speedmatch): add pre-game difficulty and time/lives setup for all 18 games and Speed Match level intros (Build #51)",
-      "downloadURL": "https://github.com/AndyChenHub/minigames/releases/download/v1.0.51/Minigames-1.0.51.ipa",
-      "size": 8667855,
+      "version": "1.0.53",
+      "versionDate": "2026-12-18T04:55:30Z",
+      "versionDescription": "test(lostinmigration): verify spatial draw order across all flock formations (Build #53)",
+      "downloadURL": "https://github.com/AndyChenHub/minigames/releases/download/v1.0.53/Minigames-1.0.53.ipa",
+      "size": 8669016,
       "versions": [
+        {
+          "version": "1.0.53",
+          "buildVersion": "53",
+          "date": "2026-12-18T04:55:30Z",
+          "localizedDescription": "test(lostinmigration): verify spatial draw order across all flock formations (Build #53)",
+          "downloadURL": "https://github.com/AndyChenHub/minigames/releases/download/v1.0.53/Minigames-1.0.53.ipa",
+          "size": 8669016,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.0.51",
           "buildVersion": "51",
-          "date": "2026-12-14T05:14:03Z",
+          "date": "2026-12-14T05:14:08Z",
           "localizedDescription": "feat(setup,speedmatch): add pre-game difficulty and time/lives setup for all 18 games and Speed Match level intros (Build #51)",
           "downloadURL": "https://github.com/AndyChenHub/minigames/releases/download/v1.0.51/Minigames-1.0.51.ipa",
           "size": 8667855,
@@ -206,15 +215,6 @@
           "downloadURL": "https://github.com/AndyChenHub/minigames/releases/download/v1.0.18/Minigames-1.0.18.ipa",
           "size": 5200903,
           "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.0.14",
-          "buildVersion": "14",
-          "date": "2026-12-04T04:47:08Z",
-          "localizedDescription": "Fix Swift exclusive-access SIGABRT in PartySurvivalArbiter finish update (Build #14)",
-          "downloadURL": "https://github.com/AndyChenHub/minigames/releases/download/v1.0.14/Minigames-1.0.14.ipa",
-          "size": 5166777,
-          "minOSVersion": "17.0"
         }
       ],
       "appPermissions": {
@@ -229,10 +229,10 @@
   ],
   "news": [
     {
-      "title": "Minigames v1.0.51 Live",
-      "identifier": "release-1.0.51",
+      "title": "Minigames v1.0.53 Live",
+      "identifier": "release-1.0.53",
       "caption": "Auto-built and deployed straight from GitHub Actions.",
-      "date": "2026-12-14T05:14:03Z",
+      "date": "2026-12-18T04:55:30Z",
       "tintColor": "#FFC138",
       "appID": "com.andychenhub.minigames",
       "notify": true
