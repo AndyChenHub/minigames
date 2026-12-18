@@ -17,6 +17,7 @@ public final class AppState: ObservableObject {
     public let updater: GitHubUpdater
     public let wantedViewModel: WantedViewModel
     public let timberViewModel: TimberViewModel
+    public let colorDropViewModel: ColorDropViewModel
     public let mathleticsViewModel: MathleticsViewModel
     public let overloadViewModel: OverloadViewModel
     public let starSnatchViewModel: StarSnatchViewModel
@@ -40,6 +41,7 @@ public final class AppState: ObservableObject {
         let githubUpdater = GitHubUpdater()
         let wantedVM = WantedViewModel(faceStore: store, p2pSession: session)
         let timberVM = TimberViewModel(p2pSession: session)
+        let colorDropVM = ColorDropViewModel(p2pSession: session)
         let mathleticsVM = MathleticsViewModel(p2pSession: session)
         let overloadVM = OverloadViewModel(p2pSession: session)
         let starSnatchVM = StarSnatchViewModel(p2pSession: session)
@@ -50,6 +52,7 @@ public final class AppState: ObservableObject {
         self.updater = githubUpdater
         self.wantedViewModel = wantedVM
         self.timberViewModel = timberVM
+        self.colorDropViewModel = colorDropVM
         self.mathleticsViewModel = mathleticsVM
         self.overloadViewModel = overloadVM
         self.starSnatchViewModel = starSnatchVM
@@ -77,6 +80,12 @@ public final class AppState: ObservableObject {
             guard let self else { return }
             self.timberViewModel.attachAsMultiplayerClient(payload)
             self.presentGameSafely(.timber, requiresActiveMatch: true)
+        }
+
+        session.onColorDropMatchStarted = { [weak self] payload in
+            guard let self else { return }
+            self.colorDropViewModel.attachAsMultiplayerClient(payload)
+            self.presentGameSafely(.colorDrop, requiresActiveMatch: true)
         }
 
         session.onMathleticsMatchStarted = { [weak self] payload in
@@ -133,6 +142,8 @@ public final class AppState: ObservableObject {
                 wantedViewModel.handleScenePhase(phase)
             case .timber:
                 timberViewModel.handleScenePhase(phase)
+            case .colorDrop:
+                colorDropViewModel.handleScenePhase(phase)
             case .mathletics:
                 mathleticsViewModel.handleScenePhase(phase)
             case .overload:
@@ -151,6 +162,7 @@ public final class AppState: ObservableObject {
     private func cancelAllActiveMatches() {
         wantedViewModel.cancelActiveMatch()
         timberViewModel.cancelActiveMatch()
+        colorDropViewModel.cancelActiveMatch()
         mathleticsViewModel.cancelActiveMatch()
         overloadViewModel.cancelActiveMatch()
         starSnatchViewModel.cancelActiveMatch()
@@ -318,6 +330,10 @@ public final class AppState: ObservableObject {
         loadSavedConfig(TimberMatchConfig.self, for: .timber) ?? .standard
     }
 
+    public func savedSoloColorDropConfig() -> ColorDropMatchConfig {
+        loadSavedConfig(ColorDropMatchConfig.self, for: .colorDrop) ?? .standard
+    }
+
     public func savedSoloMathleticsConfig() -> MathleticsConfig {
         loadSavedConfig(MathleticsConfig.self, for: .mathletics) ?? .standard
     }
@@ -355,6 +371,16 @@ public final class AppState: ObservableObject {
         p2pSession.disconnect()
         timberViewModel.startSoloSprint(config: resolved)
         presentGameSafely(.timber)
+    }
+
+    public func launchSoloColorDrop(config: ColorDropMatchConfig? = nil) {
+        let resolved = config ?? savedSoloColorDropConfig()
+        if let config {
+            saveConfig(config, for: .colorDrop)
+        }
+        p2pSession.disconnect()
+        colorDropViewModel.startSolo(config: resolved)
+        presentGameSafely(.colorDrop)
     }
 
     public func launchSoloMathletics(config: MathleticsConfig? = nil) {
@@ -415,6 +441,9 @@ public final class AppState: ObservableObject {
         case .timber:
             timberViewModel.startMultiplayerAsHost()
             presentGameSafely(.timber, requiresActiveMatch: true)
+        case .colorDrop:
+            colorDropViewModel.startMultiplayerAsHost()
+            presentGameSafely(.colorDrop, requiresActiveMatch: true)
         case .mathletics:
             mathleticsViewModel.startMultiplayerAsHost()
             presentGameSafely(.mathletics, requiresActiveMatch: true)

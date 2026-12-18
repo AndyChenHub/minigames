@@ -73,7 +73,7 @@ public enum BrainAgeCalculator {
         case .connectMaze: return 42.0
         case .numberCruncher: return 16.0
         case .timeLapse: return 14.0
-        case .wanted, .timber, .mathletics, .overload, .starSnatch: return 30.0
+        case .wanted, .timber, .colorDrop, .mathletics, .overload, .starSnatch: return 30.0
         }
     }
 

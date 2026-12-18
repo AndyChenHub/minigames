@@ -48,6 +48,18 @@ public struct GameSetupSheetView: View {
             self._livesCount = State(initialValue: snappedLives)
             self._overloadTargetSectors = State(initialValue: 5)
 
+        case .colorDrop:
+            let cfg = appState.savedSoloColorDropConfig()
+            let snappedDiff = Self.snap(cfg.difficulty, to: [1, 2], fallback: 1)
+            let isLives = (cfg.durationSeconds == nil)
+            let snappedDur = Self.snap(cfg.durationSeconds ?? 60.0, to: [30.0, 60.0, 90.0], fallback: 60.0)
+            let snappedLives = Self.snap(cfg.livesCount, to: [1, 3, 5], fallback: 1)
+            self._difficulty = State(initialValue: snappedDiff)
+            self._useLivesMode = State(initialValue: isLives)
+            self._durationSeconds = State(initialValue: snappedDur)
+            self._livesCount = State(initialValue: snappedLives)
+            self._overloadTargetSectors = State(initialValue: 5)
+
         case .mathletics:
             let cfg = appState.savedSoloMathleticsConfig()
             let snappedDiff = Self.snap(cfg.level, to: [1, 2, 3], fallback: 2)
@@ -291,6 +303,10 @@ public struct GameSetupSheetView: View {
             return difficulty >= 2
                 ? "Frequent left/right branch switches and a tougher 0.7s stun on bonks."
                 : "Balanced branch rhythm with a 0.5s bonk stun."
+        case .colorDrop:
+            return difficulty >= 2
+                ? "Faster chain acceleration, more color switches, and heavier wrong-tap drops."
+                : "Steady progressive fall speed and smooth color chain rhythm."
         case .mathletics:
             switch difficulty {
             case 3: return "Fast mixed operations including division and larger values."
@@ -402,7 +418,7 @@ public struct GameSetupSheetView: View {
             }
             .pickerStyle(.segmented)
 
-        case .mathletics, .starSnatch:
+        case .colorDrop, .mathletics, .starSnatch:
             Picker("Time limit", selection: $durationSeconds) {
                 Text("30s").tag(30.0)
                 Text("60s").tag(60.0)
@@ -455,11 +471,19 @@ public struct GameSetupSheetView: View {
                 let shiftText = overloadTargetSectors == 0 ? "endless sectors" : "5 escalating sectors"
                 return "No shift timer. Survive \(shiftText) with \(livesCount) reactor \(unit)."
             }
+            if gameId == .colorDrop {
+                return livesCount == 1
+                    ? "Classic endless drop. Wrong taps push the chain closer; touching the laser ends the run."
+                    : "Untimed survival with \(livesCount) laser-threshold saves. Wrong taps push the chain closer."
+            }
             return "No countdown clock. Play until you run out of \(livesCount) \(unit)."
         } else {
             let secs = Int(durationSeconds.rounded())
             if gameId == .wanted {
                 return "Starts with \(secs)s on the clock. Spots add time; wrong taps cost time."
+            }
+            if gameId == .colorDrop {
+                return "Survive the accelerating chain for \(secs)s without hitting the laser threshold."
             }
             if gameId == .overload {
                 let unit = livesCount == 1 ? "shield" : "shields"
@@ -549,6 +573,15 @@ public struct GameSetupSheetView: View {
                 livesCount: livesCount
             )
             appState.launchSoloTimber(config: cfg)
+
+        case .colorDrop:
+            let cfg = ColorDropMatchConfig(
+                difficulty: difficulty,
+                targetClears: 0,
+                livesCount: useLivesMode ? livesCount : 1,
+                durationSeconds: useLivesMode ? nil : durationSeconds
+            )
+            appState.launchSoloColorDrop(config: cfg)
 
         case .mathletics:
             let cfg = MathleticsConfig(

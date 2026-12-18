@@ -740,6 +740,54 @@ final class MultiplayerSyncTests: XCTestCase {
         XCTAssertNotNil(appState.starSnatchViewModel.soloRemainingSeconds)
     }
 
+    // MARK: - 11. Color Drop!: Synchronized Last-Standing Single-Winner Race
+
+    func testColorDropMultiplayerLastStandingSingleWinnerRace() async throws {
+        let net = LoopbackP2PNetwork()
+        defer { net.teardown() }
+
+        let hostVM = ColorDropViewModel(p2pSession: net.hostSession)
+        let clientVM = ColorDropViewModel(p2pSession: net.clientSession)
+        defer {
+            hostVM.leaveMatch()
+            clientVM.leaveMatch()
+        }
+
+        net.clientSession.onColorDropMatchStarted = { payload in
+            clientVM.attachAsMultiplayerClient(payload)
+        }
+
+        net.hostSession.colorDropConfig = ColorDropMatchConfig(difficulty: 1, targetClears: 0, livesCount: 1, durationSeconds: nil)
+        hostVM.startMultiplayerAsHost(leadInMs: 40, seed: 55_888)
+
+        try await waitUntil(timeoutSeconds: 2.0) {
+            hostVM.phase == .playing && clientVM.phase == .playing
+        }
+        XCTAssertEqual(hostVM.engine.balls.prefix(8), clientVM.engine.balls.prefix(8), "Host and client must share the identical falling ball sequence")
+
+        // Host clears 4 balls cleanly
+        for _ in 0..<4 {
+            if let target = hostVM.engine.targetBall {
+                hostVM.handleColorTap(target.color)
+            }
+        }
+
+        // Client presses wrong colors until touching the laser threshold -> eliminated -> Host wins!
+        for _ in 0..<15 {
+            guard !clientVM.isLocalEliminated, let target = clientVM.engine.targetBall else { break }
+            let wrong = ColorDropBallColor.allCases.first { $0 != target.color }!
+            clientVM.handleColorTap(wrong)
+        }
+        XCTAssertTrue(clientVM.isLocalEliminated)
+
+        try await waitUntil(timeoutSeconds: 2.5) {
+            hostVM.phase == .finished && clientVM.phase == .finished
+        }
+        XCTAssertEqual(hostVM.standings.first?.playerId, "host-mario", "Surviving host must be crowned sole #1 winner")
+        XCTAssertEqual(clientVM.standings.first?.playerId, "host-mario", "Client standings must agree on the exact same sole winner")
+        XCTAssertEqual(hostVM.standings.last?.isEliminated, true)
+    }
+
     // MARK: - Async Helper
 
     private func waitUntil(timeoutSeconds: Double, condition: () -> Bool) async throws {

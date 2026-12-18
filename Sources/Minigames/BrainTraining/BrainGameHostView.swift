@@ -275,7 +275,7 @@ public struct BrainGameHostView: View {
             NumberCruncherGameView(session: session)
         case .timeLapse:
             TimeLapseGameView(session: session)
-        case .wanted, .timber, .mathletics, .overload, .starSnatch:
+        case .wanted, .timber, .colorDrop, .mathletics, .overload, .starSnatch:
             EmptyView()
         }
     }
@@ -296,7 +296,7 @@ public struct BrainGameHostView: View {
         case .connectMaze: base = "Link A, 1, B, 2, C, 3 in order"
         case .numberCruncher: base = "Read the prompt and count fast"
         case .timeLapse: base = "Find the elapsed time between clocks"
-        case .wanted, .timber, .mathletics, .overload, .starSnatch:
+        case .wanted, .timber, .colorDrop, .mathletics, .overload, .starSnatch:
             return "Get ready"
         }
         let rule = session.usesLives

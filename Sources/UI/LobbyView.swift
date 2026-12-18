@@ -1030,6 +1030,25 @@ public struct LobbyView: View {
                 .frame(minWidth: 156, maxWidth: pickerMaxWidth)
             }
 
+        case .colorDrop:
+            settingRow("Difficulty") {
+                Picker("Difficulty", selection: $p2p.colorDropConfig.difficulty) {
+                    Text("Normal").tag(1)
+                    Text("Hard").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .frame(minWidth: 156, maxWidth: pickerMaxWidth)
+            }
+            settingRow("Win rule") {
+                Picker("Win rule", selection: $p2p.colorDropConfig.targetClears) {
+                    Text("Survival").tag(0)
+                    Text("50 balls").tag(50)
+                    Text("80 balls").tag(80)
+                }
+                .pickerStyle(.segmented)
+                .frame(minWidth: 168, maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 204)
+            }
+
         case .mathletics:
             settingRow("Difficulty") {
                 Picker("Math level", selection: $p2p.mathleticsConfig.level) {
@@ -1242,6 +1261,12 @@ public struct LobbyView: View {
         case .timber:
             let diff = p2p.timberConfig.difficulty >= 2 ? "hard" : "normal"
             return "First to \(p2p.timberConfig.targetChops) chops within \(Int(p2p.timberConfig.durationSeconds))s (\(diff) difficulty)."
+        case .colorDrop:
+            let diff = p2p.colorDropConfig.difficulty >= 2 ? "hard" : "normal"
+            if p2p.colorDropConfig.targetClears > 0 {
+                return "First to clear \(p2p.colorDropConfig.targetClears) balls or last survivor wins (\(diff) difficulty)."
+            }
+            return "Last player standing wins (\(diff) difficulty). Wrong taps push the chain closer to the laser."
         case .mathletics:
             return "\(Int(p2p.mathleticsConfig.durationSeconds))-second mental math race at level \(p2p.mathleticsConfig.level)."
         case .overload:

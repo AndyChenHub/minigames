@@ -1077,6 +1077,176 @@ public struct SnatchRoundOutcome: Codable, Hashable, Sendable {
     }
 }
 
+// MARK: - Color Drop! Falling Color-Chain Race Payloads
+
+public struct ColorDropMatchConfig: Codable, Hashable, Sendable {
+    /// 1 = Normal, 2 = Hard (brisker start, faster acceleration, stronger wrong-tap push)
+    public var difficulty: Int
+    /// Multiplayer target clears (`0` = Last Standing survival race; `> 0` = first to clear N balls or sole survivor).
+    public var targetClears: Int
+    /// Threshold saves (`1` = classic one-strike threshold game over; `3` or `5` = extra threshold rebounds).
+    public var livesCount: Int
+    /// Optional solo countdown duration in seconds (`nil` = untimed survival until threshold breach).
+    public var durationSeconds: Double?
+
+    public static let standard = ColorDropMatchConfig(
+        difficulty: 1,
+        targetClears: 0,
+        livesCount: 1,
+        durationSeconds: nil
+    )
+
+    private enum CodingKeys: String, CodingKey {
+        case difficulty
+        case targetClears
+        case livesCount
+        case durationSeconds
+    }
+
+    public init(
+        difficulty: Int = 1,
+        targetClears: Int = 0,
+        livesCount: Int = 1,
+        durationSeconds: Double? = nil
+    ) {
+        self.difficulty = max(1, min(2, difficulty))
+        self.targetClears = targetClears <= 0 ? 0 : max(15, min(200, targetClears))
+        self.livesCount = max(1, min(5, livesCount))
+        if let durationSeconds {
+            self.durationSeconds = max(15.0, min(180.0, durationSeconds))
+        } else {
+            self.durationSeconds = nil
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let diff = try container.decodeIfPresent(Int.self, forKey: .difficulty) ?? 1
+        let target = try container.decodeIfPresent(Int.self, forKey: .targetClears) ?? 0
+        let lives = try container.decodeIfPresent(Int.self, forKey: .livesCount) ?? 1
+        let duration = try container.decodeIfPresent(Double.self, forKey: .durationSeconds)
+        self.init(
+            difficulty: diff,
+            targetClears: target,
+            livesCount: lives,
+            durationSeconds: duration
+        )
+    }
+}
+
+public struct ColorDropPlayerProgress: Codable, Hashable, Sendable, Identifiable {
+    public var id: String { playerId }
+    public let playerId: String
+    public var displayName: String
+    public var character: PlayableCharacter
+    public var cleared: Int
+    public var score: Int
+    public var currentStreak: Int
+    public var bestStreak: Int
+    public var mistakes: Int
+    /// Normalized proximity to the bottom laser threshold (`0...100`).
+    public var dangerPercent: Int
+    public var isEliminated: Bool
+    public var eliminatedElapsedMs: Int?
+    public var finishedElapsedMs: Int?
+
+    public init(
+        playerId: String,
+        displayName: String,
+        character: PlayableCharacter = .mario,
+        cleared: Int = 0,
+        score: Int = 0,
+        currentStreak: Int = 0,
+        bestStreak: Int = 0,
+        mistakes: Int = 0,
+        dangerPercent: Int = 34,
+        isEliminated: Bool = false,
+        eliminatedElapsedMs: Int? = nil,
+        finishedElapsedMs: Int? = nil
+    ) {
+        self.playerId = playerId
+        self.displayName = displayName
+        self.character = character
+        self.cleared = max(0, cleared)
+        self.score = max(0, score)
+        self.currentStreak = max(0, currentStreak)
+        self.bestStreak = max(0, bestStreak)
+        self.mistakes = max(0, mistakes)
+        self.dangerPercent = max(0, min(100, dangerPercent))
+        self.isEliminated = isEliminated
+        self.eliminatedElapsedMs = eliminatedElapsedMs
+        self.finishedElapsedMs = finishedElapsedMs
+    }
+}
+
+public struct ColorDropMatchStartPayload: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let config: ColorDropMatchConfig
+    public let seed: UInt64
+    public let hostStartUptimeMs: Int64
+    public let leadInMs: Int
+    public let standings: [ColorDropPlayerProgress]
+
+    public init(
+        epoch: UInt64,
+        config: ColorDropMatchConfig,
+        seed: UInt64,
+        hostStartUptimeMs: Int64,
+        leadInMs: Int = 3_000,
+        standings: [ColorDropPlayerProgress]
+    ) {
+        self.epoch = epoch
+        self.config = config
+        self.seed = seed
+        self.hostStartUptimeMs = hostStartUptimeMs
+        self.leadInMs = leadInMs
+        self.standings = standings
+    }
+}
+
+public struct ColorDropProgressPayload: Codable, Hashable, Sendable {
+    public let epoch: UInt64
+    public let playerId: String
+    public let cleared: Int
+    public let score: Int
+    public let currentStreak: Int
+    public let bestStreak: Int
+    public let mistakes: Int
+    public let dangerPercent: Int
+    public let isEliminated: Bool
+    public let eliminatedElapsedMs: Int?
+    public let finishedElapsedMs: Int?
+    public let seq: UInt32?
+
+    public init(
+        epoch: UInt64,
+        playerId: String,
+        cleared: Int,
+        score: Int,
+        currentStreak: Int,
+        bestStreak: Int,
+        mistakes: Int,
+        dangerPercent: Int,
+        isEliminated: Bool = false,
+        eliminatedElapsedMs: Int? = nil,
+        finishedElapsedMs: Int? = nil,
+        seq: UInt32? = nil
+    ) {
+        self.epoch = epoch
+        self.playerId = playerId
+        self.cleared = cleared
+        self.score = score
+        self.currentStreak = currentStreak
+        self.bestStreak = bestStreak
+        self.mistakes = mistakes
+        self.dangerPercent = max(0, min(100, dangerPercent))
+        self.isEliminated = isEliminated
+        self.eliminatedElapsedMs = eliminatedElapsedMs
+        self.finishedElapsedMs = finishedElapsedMs
+        self.seq = seq
+    }
+}
+
 // MARK: - Top-Level Wire Envelope
 
 public enum WireMessage: Codable, Sendable {
@@ -1092,7 +1262,8 @@ public enum WireMessage: Codable, Sendable {
         deckManifest: [FaceAsset],
         syncedPlayerIds: [String],
         overloadConfig: OverloadConfig? = nil,
-        starSnatchConfig: StarSnatchConfig? = nil
+        starSnatchConfig: StarSnatchConfig? = nil,
+        colorDropConfig: ColorDropMatchConfig? = nil
     )
     case playerReady(playerId: String, isReady: Bool)
     case clockPing(seq: UInt32, clientSendMs: Int64, clientRttMs: Int? = nil)
@@ -1121,6 +1292,10 @@ public enum WireMessage: Codable, Sendable {
     case timberProgress(update: TimberProgressPayload)
     case timberStandingsSync(epoch: UInt64, standings: [TimberPlayerProgress], snapshotSeq: UInt32? = nil)
     case timberMatchFinished(epoch: UInt64, finalStandings: [TimberPlayerProgress])
+    case colorDropMatchStarted(payload: ColorDropMatchStartPayload)
+    case colorDropProgress(update: ColorDropProgressPayload)
+    case colorDropStandingsSync(epoch: UInt64, standings: [ColorDropPlayerProgress], snapshotSeq: UInt32? = nil)
+    case colorDropMatchFinished(epoch: UInt64, finalStandings: [ColorDropPlayerProgress])
     case mathleticsMatchStarted(payload: MathleticsMatchStartPayload)
     case mathleticsProgress(update: MathleticsProgressPayload)
     case mathleticsStandingsSync(epoch: UInt64, standings: [MathleticsPlayerProgress], snapshotSeq: UInt32? = nil)

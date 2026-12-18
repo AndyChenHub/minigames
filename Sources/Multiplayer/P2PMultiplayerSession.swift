@@ -47,6 +47,7 @@ public final class P2PMultiplayerSession: ObservableObject {
 
     private enum StandingsStreamKind: Hashable {
         case timber
+        case colorDrop
         case mathletics
         case brain(MinigameID)
     }
@@ -79,6 +80,14 @@ public final class P2PMultiplayerSession: ObservableObject {
     @Published public var timberConfig: TimberMatchConfig = .standard {
         didSet {
             guard timberConfig != oldValue else { return }
+            if role == .host && phase == .inLobby {
+                broadcastLobbySnapshot()
+            }
+        }
+    }
+    @Published public var colorDropConfig: ColorDropMatchConfig = .standard {
+        didSet {
+            guard colorDropConfig != oldValue else { return }
             if role == .host && phase == .inLobby {
                 broadcastLobbySnapshot()
             }
@@ -179,6 +188,11 @@ public final class P2PMultiplayerSession: ObservableObject {
     public var onTimberProgressReceived: ((TimberProgressPayload, String) -> Void)?
     public var onTimberStandingsSync: ((UInt64, [TimberPlayerProgress]) -> Void)?
     public var onTimberMatchFinished: ((UInt64, [TimberPlayerProgress]) -> Void)?
+
+    public var onColorDropMatchStarted: ((ColorDropMatchStartPayload) -> Void)?
+    public var onColorDropProgressReceived: ((ColorDropProgressPayload, String) -> Void)?
+    public var onColorDropStandingsSync: ((UInt64, [ColorDropPlayerProgress]) -> Void)?
+    public var onColorDropMatchFinished: ((UInt64, [ColorDropPlayerProgress]) -> Void)?
 
     public var onMathleticsMatchStarted: ((MathleticsMatchStartPayload) -> Void)?
     public var onMathleticsProgressReceived: ((MathleticsProgressPayload, String) -> Void)?
@@ -690,6 +704,9 @@ public final class P2PMultiplayerSession: ObservableObject {
         case .timberStandingsSync(let epoch, let standings, nil):
             let seq = nextOutgoingSnapshotSeq(for: .timber, epoch: epoch)
             return .timberStandingsSync(epoch: epoch, standings: standings, snapshotSeq: seq)
+        case .colorDropStandingsSync(let epoch, let standings, nil):
+            let seq = nextOutgoingSnapshotSeq(for: .colorDrop, epoch: epoch)
+            return .colorDropStandingsSync(epoch: epoch, standings: standings, snapshotSeq: seq)
         case .mathleticsStandingsSync(let epoch, let standings, nil):
             let seq = nextOutgoingSnapshotSeq(for: .mathletics, epoch: epoch)
             return .mathleticsStandingsSync(epoch: epoch, standings: standings, snapshotSeq: seq)
@@ -764,7 +781,8 @@ public final class P2PMultiplayerSession: ObservableObject {
             deckManifest: deck,
             syncedPlayerIds: Array(syncedPlayerIds),
             overloadConfig: overloadConfig,
-            starSnatchConfig: starSnatchConfig
+            starSnatchConfig: starSnatchConfig,
+            colorDropConfig: colorDropConfig
         )
     }
 
@@ -936,7 +954,7 @@ public final class P2PMultiplayerSession: ObservableObject {
             scheduleDebouncedAdvertising()
             broadcastLobbySnapshot()
 
-        case .lobbySnapshot(let code, let game, let config, let tConfig, let mConfig, let bConfig, let roster, let deckManifest, let syncedIds, let oConfig, let sConfig):
+        case .lobbySnapshot(let code, let game, let config, let tConfig, let mConfig, let bConfig, let roster, let deckManifest, let syncedIds, let oConfig, let sConfig, let cConfig):
             guard isFromAuthoritativeHost(peer: peer) else { return }
             self.roomCode = code
             self.selectedGame = game
@@ -949,6 +967,9 @@ public final class P2PMultiplayerSession: ObservableObject {
             }
             if let sConfig {
                 self.starSnatchConfig = sConfig
+            }
+            if let cConfig {
+                self.colorDropConfig = cConfig
             }
             self.players = roster
             self.syncedPlayerIds = Set(syncedIds)
@@ -1081,6 +1102,28 @@ public final class P2PMultiplayerSession: ObservableObject {
         case .timberMatchFinished(let epoch, let finalStandings):
             guard isFromAuthoritativeHost(peer: peer) else { return }
             onTimberMatchFinished?(epoch, finalStandings)
+
+        case .colorDropMatchStarted(let payload):
+            guard isFromAuthoritativeHost(peer: peer) else { return }
+            incomingSnapshotSeqByKind.removeValue(forKey: .colorDrop)
+            phase = .inMatch
+            onColorDropMatchStarted?(payload)
+
+        case .colorDropProgress(let update):
+            guard role == .host else { return }
+            let senderId = resolvedSenderId(fallback: update.playerId)
+            onColorDropProgressReceived?(update, senderId)
+
+        case .colorDropStandingsSync(let epoch, let standings, let snapshotSeq):
+            guard isFromAuthoritativeHost(peer: peer),
+                  shouldAcceptSnapshot(kind: .colorDrop, epoch: epoch, seq: snapshotSeq) else {
+                return
+            }
+            onColorDropStandingsSync?(epoch, standings)
+
+        case .colorDropMatchFinished(let epoch, let finalStandings):
+            guard isFromAuthoritativeHost(peer: peer) else { return }
+            onColorDropMatchFinished?(epoch, finalStandings)
 
         case .mathleticsMatchStarted(let payload):
             guard isFromAuthoritativeHost(peer: peer) else { return }

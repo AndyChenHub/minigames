@@ -114,6 +114,20 @@ final class SwiftUILayoutTests: XCTestCase {
             )
             appState.timberViewModel.leaveMatch()
 
+            // 6b. ColorDropGameView & ColorDropResultsView
+            appState.colorDropViewModel.startSolo(seed: 4242)
+            assertRendersCleanly(
+                ColorDropGameView(viewModel: appState.colorDropViewModel, onExit: {}),
+                size: size,
+                label: "ColorDropGameView-\(deviceName)"
+            )
+            assertRendersCleanly(
+                ColorDropResultsView(viewModel: appState.colorDropViewModel, onPlayAgain: {}, onExit: {}),
+                size: size,
+                label: "ColorDropResultsView-\(deviceName)"
+            )
+            appState.colorDropViewModel.leaveMatch()
+
             // 7. MathleticsGameView & MathleticsResultsView
             appState.mathleticsViewModel.startSolo()
             assertRendersCleanly(

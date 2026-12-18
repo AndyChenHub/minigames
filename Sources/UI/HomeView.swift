@@ -101,6 +101,8 @@ public struct HomeView: View {
 
                                 timberSpotlightPoster
 
+                                colorDropSpotlightPoster
+
                                 mathleticsSpotlightPoster
 
                                 overloadSpotlightPoster
@@ -156,6 +158,10 @@ public struct HomeView: View {
                 }
             case .timber:
                 TimberGameView(viewModel: appState.timberViewModel) {
+                    appState.dismissGame()
+                }
+            case .colorDrop:
+                ColorDropGameView(viewModel: appState.colorDropViewModel) {
                     appState.dismissGame()
                 }
             case .mathletics:
@@ -834,6 +840,21 @@ public struct HomeView: View {
             accessibilityLabel: "Play Timber solo\(best > 0 ? ", best \(best) chops" : "")",
             onPlay: { appState.openGameSetup(for: .timber) },
             backdrop: { TimberSpotlightBackdrop() }
+        )
+    }
+
+    private var colorDropSpotlightPoster: some View {
+        let best = appState.colorDropViewModel.soloBestCleared
+        return arcadePoster(
+            title: "COLOR DROP!",
+            leadingCoopBadge: false,
+            ruleTag: "Race",
+            subtitle: best > 0 ? "Best \(best) cleared" : "Clear the falling color chain",
+            subtitleColor: best > 0 ? Color(hex: 0x67E8F9) : Color(hex: 0xF5CAD4),
+            buttonId: "home.colorDropSoloButton",
+            accessibilityLabel: "Play Color Drop solo\(best > 0 ? ", best \(best) cleared" : "")",
+            onPlay: { appState.openGameSetup(for: .colorDrop) },
+            backdrop: { ColorDropSpotlightBackdrop() }
         )
     }
 
@@ -1958,6 +1979,110 @@ private struct TimberSpotlightBackdrop: View {
                 }
                 for (fx, fy, fr) in [(0.26, 0.42, 4.0), (0.48, 0.28, 3.2), (0.58, 0.58, 3.8)] as [(CGFloat, CGFloat, CGFloat)] {
                     context.fill(Path(ellipseIn: CGRect(x: size.width * fx - fr, y: size.height * fy - fr, width: fr * 2, height: fr * 2)), with: .color(Color(hex: 0xFEF08A, alpha: 0.45)))
+                }
+            }
+
+            StageFilmGrainOverlay(opacity: 0.032)
+        }
+    }
+}
+
+private struct ColorDropSpotlightBackdrop: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(hex: 0x1E1B4B), Color(hex: 0x0F172A), Color(hex: 0x190915)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            Canvas { context, size in
+                let chuteX = size.width * 0.72
+                let chuteHalfW: CGFloat = 34
+                let thresholdY = size.height * 0.80
+
+                let cyanGlow = GraphicsContext.Shading.radialGradient(
+                    Gradient(colors: [Color(hex: 0x06B6D4, alpha: 0.34), Color(hex: 0x38BDF8, alpha: 0.08), Color.clear]),
+                    center: CGPoint(x: chuteX, y: size.height * 0.24),
+                    startRadius: 8,
+                    endRadius: 145
+                )
+                context.fill(Path(CGRect(origin: .zero, size: size)), with: cyanGlow)
+
+                let laserGlow = GraphicsContext.Shading.radialGradient(
+                    Gradient(colors: [Color(hex: 0xFF4757, alpha: 0.36), Color.clear]),
+                    center: CGPoint(x: chuteX, y: thresholdY),
+                    startRadius: 4,
+                    endRadius: 110
+                )
+                context.fill(Path(CGRect(origin: .zero, size: size)), with: laserGlow)
+
+                // Illuminated central chute lane & rails
+                let laneRect = CGRect(x: chuteX - chuteHalfW, y: 0, width: chuteHalfW * 2, height: thresholdY)
+                context.fill(Path(laneRect), with: .color(Color.black.opacity(0.42)))
+                for sign in [-1.0, 1.0] {
+                    let rx = chuteX + CGFloat(sign) * chuteHalfW
+                    var rail = Path()
+                    rail.move(to: CGPoint(x: rx, y: 0))
+                    rail.addLine(to: CGPoint(x: rx, y: thresholdY))
+                    context.stroke(rail, with: .color(Color(hex: 0x38BDF8, alpha: 0.45)), lineWidth: 1.8)
+                }
+
+                // Glowing crimson laser threshold beam
+                var laser = Path()
+                laser.move(to: CGPoint(x: chuteX - 66, y: thresholdY))
+                laser.addLine(to: CGPoint(x: chuteX + 66, y: thresholdY))
+                context.stroke(laser, with: .color(Color(hex: 0xFF4757, alpha: 0.42)), lineWidth: 7)
+                context.stroke(laser, with: .color(Color(hex: 0xFF6B7B, alpha: 0.95)), lineWidth: 2.2)
+
+                // Vertical spine behind falling jewel orbs
+                var spine = Path()
+                spine.move(to: CGPoint(x: chuteX, y: 12))
+                spine.addLine(to: CGPoint(x: chuteX, y: size.height * 0.62))
+                context.stroke(spine, with: .color(Color.white.opacity(0.22)), lineWidth: 4)
+
+                // Falling chain of 4 glossy jewel orbs (Gold, Green, Blue, Red active target)
+                let orbs: [(y: CGFloat, r: CGFloat, light: UInt32, mid: UInt32, deep: UInt32, isTarget: Bool)] = [
+                    (size.height * 0.14, 15, 0xFEF08A, 0xFFBE2E, 0xB45309, false),
+                    (size.height * 0.29, 15.5, 0xA7F3D0, 0x2ED47A, 0x0E7A40, false),
+                    (size.height * 0.44, 16, 0xBAE6FD, 0x38BDF8, 0x0C5B9E, false),
+                    (size.height * 0.60, 18.5, 0xFF9AA2, 0xFF4757, 0xA81628, true)
+                ]
+                for orb in orbs {
+                    let c = CGPoint(x: chuteX, y: orb.y)
+                    let rect = CGRect(x: c.x - orb.r, y: c.y - orb.r, width: orb.r * 2, height: orb.r * 2)
+                    if orb.isTarget {
+                        let ringR = orb.r + 5
+                        let ringRect = CGRect(x: c.x - ringR, y: c.y - ringR, width: ringR * 2, height: ringR * 2)
+                        context.stroke(
+                            Path(ellipseIn: ringRect),
+                            with: .color(Color.white.opacity(0.84)),
+                            style: StrokeStyle(lineWidth: 1.8, dash: [5, 4])
+                        )
+                    }
+                    context.fill(
+                        Path(ellipseIn: rect),
+                        with: .radialGradient(
+                            Gradient(colors: [Color(hex: orb.light), Color(hex: orb.mid), Color(hex: orb.deep)]),
+                            center: CGPoint(x: c.x - orb.r * 0.3, y: c.y - orb.r * 0.32),
+                            startRadius: 2,
+                            endRadius: orb.r * 1.15
+                        )
+                    )
+                    context.stroke(Path(ellipseIn: rect), with: .color(Color.white.opacity(orb.isTarget ? 0.90 : 0.44)), lineWidth: orb.isTarget ? 1.8 : 1.0)
+                }
+
+                // Luminous pop sparks floating left of the chute
+                let sparks: [(CGFloat, CGFloat, CGFloat, UInt32)] = [
+                    (0.24, 0.26, 4.5, 0xFF4757),
+                    (0.36, 0.38, 3.6, 0x38BDF8),
+                    (0.48, 0.22, 4.0, 0xFFBE2E),
+                    (0.42, 0.56, 3.4, 0x2ED47A),
+                    (0.18, 0.50, 3.2, 0xFF5E7E)
+                ]
+                for (xf, yf, sr, hex) in sparks {
+                    let rect = CGRect(x: size.width * xf - sr, y: size.height * yf - sr, width: sr * 2, height: sr * 2)
+                    context.fill(Path(ellipseIn: rect), with: .color(Color(hex: hex, alpha: 0.60)))
                 }
             }
 

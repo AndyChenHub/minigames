@@ -21,21 +21,22 @@ final class PartyMinigamesTests: XCTestCase {
         XCTAssertEqual(BuiltinMascotRenderer.specs.map(\.character), [.mario, .luigi, .peach, .yoshi])
     }
 
-    // MARK: - Minigame Catalog (18 Active Titles)
+    // MARK: - Minigame Catalog (19 Active Titles)
 
     func testCatalogContainsOnlyActiveMinigames() {
         let expected: [MinigameID] = [
-            .wanted, .timber, .mathletics, .overload, .starSnatch,
+            .wanted, .timber, .colorDrop, .mathletics, .overload, .starSnatch,
             .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow, .echoPulse,
             .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse
         ]
         XCTAssertEqual(MinigameID.allCases, expected)
         XCTAssertEqual(MinigameCatalog.all.map(\.id), expected)
-        XCTAssertEqual(MinigameCatalog.arcadeGames.count, 5)
+        XCTAssertEqual(MinigameCatalog.arcadeGames.count, 6)
         XCTAssertEqual(MinigameCatalog.lumosityGames.count, 7)
         XCTAssertEqual(MinigameCatalog.brainAgeGames.count, 6)
         XCTAssertTrue(MinigameCatalog.definition(for: .overload).isCooperative)
         XCTAssertFalse(MinigameCatalog.definition(for: .starSnatch).isCooperative)
+        XCTAssertFalse(MinigameCatalog.definition(for: .colorDrop).isCooperative)
     }
 
     // MARK: - Countdown Lead-In
@@ -57,6 +58,11 @@ final class PartyMinigamesTests: XCTestCase {
         XCTAssertEqual(appState.timberViewModel.phase, .readyLeadIn)
         XCTAssertEqual(appState.timberViewModel.countdownNumber, 3)
         appState.timberViewModel.leaveMatch()
+
+        appState.colorDropViewModel.startSolo()
+        XCTAssertEqual(appState.colorDropViewModel.phase, .readyLeadIn)
+        XCTAssertEqual(appState.colorDropViewModel.countdownNumber, 3)
+        appState.colorDropViewModel.leaveMatch()
 
         appState.mathleticsViewModel.startSolo()
         XCTAssertEqual(appState.mathleticsViewModel.phase, .readyLeadIn)

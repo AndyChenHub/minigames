@@ -24,6 +24,7 @@ public enum BrainSessionRule: Equatable, Hashable, Sendable {
 public enum MinigameID: String, Codable, Hashable, CaseIterable, Sendable, Identifiable {
     case wanted = "wanted"
     case timber = "timber"
+    case colorDrop = "colorDrop"
     case mathletics = "mathletics"
     case overload = "overload"
     case starSnatch = "starSnatch"
@@ -49,7 +50,7 @@ public enum MinigameID: String, Codable, Hashable, CaseIterable, Sendable, Ident
 
     public var isBrainTraining: Bool {
         switch self {
-        case .wanted, .timber, .mathletics, .overload, .starSnatch:
+        case .wanted, .timber, .colorDrop, .mathletics, .overload, .starSnatch:
             return false
         case .speedMatch, .memoryMatrix, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow, .echoPulse,
              .lowToHigh, .headCount, .triangleMath, .connectMaze, .numberCruncher, .timeLapse:
@@ -66,7 +67,7 @@ public enum MinigameID: String, Codable, Hashable, CaseIterable, Sendable, Ident
             return .lives(count: 3)
         case .speedMatch, .lostInMigration, .colorMatch, .chalkboardChallenge, .ebbAndFlow,
              .triangleMath, .connectMaze, .numberCruncher, .timeLapse,
-             .wanted, .timber, .mathletics, .overload, .starSnatch:
+             .wanted, .timber, .colorDrop, .mathletics, .overload, .starSnatch:
             return .timed
         }
     }
@@ -163,6 +164,22 @@ public enum MinigameCatalog {
         maxPlayers: 8,
         primaryHex: 0x38E08F,
         secondaryHex: 0x1E8C5A,
+        supportsCustomFaces: false
+    )
+
+    public static let colorDrop = MinigameDefinition(
+        id: .colorDrop,
+        category: .arcade,
+        skillTag: "Color Reflex",
+        title: "COLOR DROP!",
+        shortTitle: "Color Drop",
+        subtitle: "Clear the Falling Chain",
+        summary: "A chain of colored balls drops faster and faster. Tap the bottom ball's color to pop it—wrong taps push the chain closer to the laser threshold. Outlast rivals to be the sole winner!",
+        systemImage: "circle.hexagongrid.fill",
+        minPlayers: 1,
+        maxPlayers: 8,
+        primaryHex: 0xFF5E7E,
+        secondaryHex: 0x06B6D4,
         supportsCustomFaces: false
     )
 
@@ -430,6 +447,7 @@ public enum MinigameCatalog {
     public static let arcadeGames: [MinigameDefinition] = [
         wanted,
         timber,
+        colorDrop,
         mathletics,
         overload,
         starSnatch
@@ -460,6 +478,7 @@ public enum MinigameCatalog {
         switch id {
         case .wanted: return wanted
         case .timber: return timber
+        case .colorDrop: return colorDrop
         case .mathletics: return mathletics
         case .overload: return overload
         case .starSnatch: return starSnatch

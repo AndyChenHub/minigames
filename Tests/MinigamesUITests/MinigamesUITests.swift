@@ -273,6 +273,57 @@ final class MinigamesUITests: XCTestCase {
         XCTAssertTrue(timberExit.waitForNonExistence(timeout: 6))
         Thread.sleep(forTimeInterval: 0.45)
 
+        // 7b. Launch COLOR DROP! directly under Timber!, verify ZERO overlapping HUD/Chute/4-Color Pad, tap buttons, and exit!
+        let colorDropSoloBtn = app.buttons["home.colorDropSoloButton"]
+        scrollUntilHittable(colorDropSoloBtn, in: screenBounds)
+        XCTAssertTrue(colorDropSoloBtn.waitForExistence(timeout: 6), "Color Drop Solo button should exist right below Timber on Home")
+
+        let colorDropExit = app.buttons["colorDrop.exitButton"]
+        let colorDropScore = app.descendants(matching: .any)["colorDrop.scoreBadge"].firstMatch
+        let colorDropStatus = app.descendants(matching: .any)["colorDrop.statusBadge"].firstMatch
+        let colorDropArena = app.descendants(matching: .any)["colorDrop.arena"].firstMatch
+        let colorBtn0 = app.buttons["colorDrop.colorButton.0"]
+        let colorBtn1 = app.buttons["colorDrop.colorButton.1"]
+        let colorBtn2 = app.buttons["colorDrop.colorButton.2"]
+        let colorBtn3 = app.buttons["colorDrop.colorButton.3"]
+
+        XCTAssertTrue(
+            launchThroughSetupSheet(
+                from: colorDropSoloBtn,
+                expecting: colorDropExit,
+                screenBounds: screenBounds,
+                timeout: 10
+            ),
+            "Color Drop should open from pre-game setup sheet"
+        )
+        XCTAssertTrue(colorDropArena.waitForExistence(timeout: 6), "Color Drop chute arena should render")
+        XCTAssertTrue(colorBtn0.waitForExistence(timeout: 6), "Color Drop buttons should render")
+
+        assertNoOverlapsAndInBounds(
+            screen: "ColorDropGame",
+            elements: [
+                ("colorDrop.exitButton", colorDropExit),
+                ("colorDrop.scoreBadge", colorDropScore),
+                ("colorDrop.statusBadge", colorDropStatus),
+                ("colorDrop.arena", colorDropArena),
+                ("colorDrop.colorButton.0", colorBtn0),
+                ("colorDrop.colorButton.1", colorBtn1),
+                ("colorDrop.colorButton.2", colorBtn2),
+                ("colorDrop.colorButton.3", colorBtn3)
+            ],
+            screenBounds: screenBounds
+        )
+        attachScreenshot(named: "07b_ColorDropGameplay")
+        colorBtn0.tap()
+        colorBtn1.tap()
+
+        colorDropExit.tap()
+        let leaveColorDropConfirm = app.buttons["Leave Game"]
+        XCTAssertTrue(leaveColorDropConfirm.waitForExistence(timeout: 5))
+        leaveColorDropConfirm.tap()
+        XCTAssertTrue(colorDropExit.waitForNonExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 0.45)
+
         // 8. Launch MATHLETICS (Minigame #3), verify ZERO overlapping HUD, Equation, Stopwatch, Track & Number Pad!
         XCTAssertFalse(app.buttons["home.hotRopeSoloButton"].exists, "Hot Rope Jump must be removed from Home")
         XCTAssertFalse(app.buttons["home.snowballSoloButton"].exists, "Snowball Bumpers must be removed from Home")
